@@ -46,10 +46,11 @@ export class RecallScheduler {
 
   /**
    * `storage` answers keyForByte (held or not: HeldStorage, or a stand-in); `medium` is a
-   * StorageMedium. `blockIntervalSeconds` is the network's mean time between blocks.
+   * StorageMedium. `blockIntervalSeconds` is the network's mean time between blocks;
+   * `unpairedShare` is the share of the two-chunk value a range counts before its partner is read.
    */
-  constructor({ storage, medium, blockIntervalSeconds = RecallScheduler.BLOCK_INTERVAL_SECONDS }) {
-    Object.assign(this, { storage, medium, blockIntervalSeconds });
+  constructor({ storage, medium, blockIntervalSeconds = RecallScheduler.BLOCK_INTERVAL_SECONDS, unpairedShare = RecallScheduler.UNPAIRED_SHARE }) {
+    Object.assign(this, { storage, medium, blockIntervalSeconds, unpairedShare });
     this.waiting = []; // range reads not yet taken
     this.reader = RecallScheduler.newReader(); // the one reader, unless the caller has several
   }
@@ -147,10 +148,10 @@ export class RecallScheduler {
   }
 
   /** What a range read adds, before decay (see the class). */
-  static addedValue(read) {
+  addedValue(read) {
     const { entry } = read;
     const partnerRead = read.range === 1 ? entry.range2ReadAt !== null : entry.range1ReadAt !== null;
-    const twoChunkShare = partnerRead ? 1 : RecallScheduler.UNPAIRED_SHARE;
+    const twoChunkShare = partnerRead ? 1 : this.unpairedShare;
     return (read.range === 1 ? entry.oneChunkValue : 0) + entry.twoChunkValue * twoChunkShare;
   }
 
@@ -169,7 +170,7 @@ export class RecallScheduler {
     let best = null;
     for (const [index, read] of this.waiting.entries()) {
       const cost = this.readCost(read, reader.position);
-      const density = this.kept(RecallScheduler.addedValue(read), read.entry.arrivedAt, nowSeconds + cost.seconds) / Math.max(cost.seconds, 1e-9);
+      const density = this.kept(this.addedValue(read), read.entry.arrivedAt, nowSeconds + cost.seconds) / Math.max(cost.seconds, 1e-9);
       if (!best || density > best.density) best = { index, cost, density };
     }
     return best ? this.take(best.index, best.cost, nowSeconds, reader) : null;

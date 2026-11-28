@@ -10,15 +10,16 @@ export class StepPace {
    */
   static WINDOW_MS = 60_000;
 
-  constructor({ now = () => performance.now() } = {}) {
+  constructor({ now = () => performance.now(), windowMs = StepPace.WINDOW_MS } = {}) {
     this.now = now;
+    this.windowMs = windowMs;
     this.arrivals = [];
   }
 
   record(timings = null, { packingBusy = false } = {}) {
     const at = this.now();
     this.arrivals.push({ at, timings, packingBusy });
-    while (this.arrivals.length && at - this.arrivals[0].at > StepPace.WINDOW_MS) this.arrivals.shift();
+    while (this.arrivals.length && at - this.arrivals[0].at > this.windowMs) this.arrivals.shift();
   }
 
   reset() {

@@ -10,7 +10,9 @@ export class ArweaveGateway {
   // ar-io.net and permagate.io were in this list until the live check found neither answering.
   static DEFAULT_GATEWAY_URLS = ['https://arweave.net', 'https://turbo-gateway.com'];
 
-  constructor({ gatewayUrls = ArweaveGateway.DEFAULT_GATEWAY_URLS, timeoutMs = 20000, log = () => {} } = {}) {
+  constructor({ gatewayUrls = ArweaveGateway.DEFAULT_GATEWAY_URLS, timeoutMs = 20000, chunkMaxSources = ArweaveGateway.CHUNK_MAX_SOURCES, chunkTimeoutMs = ArweaveGateway.CHUNK_TIMEOUT_MS, log = () => {} } = {}) {
+    this.chunkMaxSources = chunkMaxSources;
+    this.chunkTimeoutMs = chunkTimeoutMs;
     // Sources are tried in three tiers: chosen first (a person's seeds, or tested sources
     // fastest first), then directly reachable nodes, then gateways.
     this.firstUrls = [];
@@ -96,7 +98,7 @@ export class ArweaveGateway {
    * whichever serve, nodes or gateways, are asked first, and ones that do not drop back.
    */
   async chunkJson(endOffset) {
-    return this.request(`/chunk/${endOffset.toString()}`, { maxSources: ArweaveGateway.CHUNK_MAX_SOURCES, timeoutMs: ArweaveGateway.CHUNK_TIMEOUT_MS, sourceRecord: this.chunkSources });
+    return this.request(`/chunk/${endOffset.toString()}`, { maxSources: this.chunkMaxSources, timeoutMs: this.chunkTimeoutMs, sourceRecord: this.chunkSources });
   }
 
   // ---- wallets ----

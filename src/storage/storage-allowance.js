@@ -26,9 +26,10 @@ export class StorageAllowance {
   /** Bytes Chrome adds to a site's usage to report its quota (its "predictable" figure, hiding incognito). */
   static CHROME_REPORTED_HEADROOM = 10 * 2 ** 30;
 
-  constructor({ estimate = null, setting = 'max' } = {}) {
+  constructor({ estimate = null, setting = 'max', usableShare = StorageAllowance.USABLE_SHARE } = {}) {
     this.estimate = estimate;
     this.setting = setting;
+    this.usableShare = usableShare;
   }
 
   /**
@@ -69,7 +70,7 @@ export class StorageAllowance {
   /** The usable share of the allowance in whole steps, or null before it is known. */
   get usableBytes() {
     const step = StorageAllowance.STEP_BYTES;
-    return this.quotaBytes ? Math.max(step, Math.floor(this.quotaBytes * StorageAllowance.USABLE_SHARE / step) * step) : null;
+    return this.quotaBytes ? Math.max(step, Math.floor(this.quotaBytes * this.usableShare / step) * step) : null;
   }
 
   /**
