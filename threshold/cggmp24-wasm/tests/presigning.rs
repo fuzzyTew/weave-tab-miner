@@ -1,6 +1,6 @@
-//! Presigning with the fixture's 2-of-3 shares (test/fixtures/threshold-shares.json): three
-//! signer pairs presign, then sign a message in one round from their partial signatures; the
-//! signature verifies under the shared key, and a tampered partial is caught and its signer
+//! Presigning with the fixture's 2-of-3 shares (test/fixtures/threshold-shares.json): four
+//! sets of signers presign, then sign a message in one round from their partial signatures;
+//! the signature verifies under the shared key, and a tampered partial is caught and its signer
 //! named. Optionally writes the presignatures to WEAVE_PRESIGNATURE_FIXTURE, so JavaScript
 //! tests can sign in milliseconds. Run: cargo test --release --test presigning -- --nocapture
 
@@ -32,9 +32,10 @@ fn presign_then_sign_in_one_round() {
     let public_key = fixture["publicKey"].as_str().unwrap();
     let mut stored = Vec::new();
 
-    for signers in [[0u16, 1u16], [1u16, 2u16], [0u16, 2u16]] {
+    // Parties 0 and 1 twice: one presignature for a block, another for a transaction.
+    for (set, signers) in [[0u16, 1u16], [1u16, 2u16], [0u16, 2u16], [0u16, 1u16]].into_iter().enumerate() {
         let started = Instant::now();
-        let id = format!("weave presign test {}-{}", signers[0], signers[1]);
+        let id = format!("weave presign test {set}: {}-{}", signers[0], signers[1]);
         let presignatures = run_all(signers.iter().enumerate()
             .map(|(position, &party)| Session::presign(id.as_bytes(), position as u16, &signers, &shares[party as usize]).unwrap())
             .collect());
@@ -59,7 +60,7 @@ fn presign_then_sign_in_one_round() {
 
         // Fresh ones for the fixture: these above have signed, so must not sign again.
         if std::env::var("WEAVE_PRESIGNATURE_FIXTURE").is_ok() {
-            let id = format!("weave presign fixture {}-{}", signers[0], signers[1]);
+            let id = format!("weave presign fixture {set}: {}-{}", signers[0], signers[1]);
             let fresh = run_all(signers.iter().enumerate()
                 .map(|(position, &party)| Session::presign(id.as_bytes(), position as u16, &signers, &shares[party as usize]).unwrap())
                 .collect());

@@ -1,8 +1,9 @@
-// src/network/threshold-block-party.js — one device's part in signing blocks with a key held
-// as shares: asking the others to sign a block it mined, and signing alongside them when
-// they ask, each checking the block against its own record of what the key has signed.
+// src/network/threshold-block-party.js — one device's part in signing with a key held as
+// shares: asking the others to sign a block it mined (or a transaction, such as a payout),
+// and signing alongside them when they ask, each checking what it signs for itself.
 import { BlockSigner } from '../blocks/signer.js';
 import { ThresholdBlockKey } from '../threshold/threshold-key.js';
+import { DataTransaction } from '../wallet/transaction.js';
 
 export class ThresholdBlockParty {
   /**
@@ -22,18 +23,24 @@ export class ThresholdBlockParty {
    * instead of every round (seconds). A block found while none is ready, or that another
    * signer has no copy of, is signed the slow way.
    *
+   * `transactionProblemWith(transactionJson)` answers (or resolves) why this party will not
+   * sign a transaction (text) or null; by default it signs none, since a transaction moves
+   * the group's money: a payout's policy checks it against this party's own ledger.
+   *
    * `onEvidence(evidence)` hears proof of a member's misconduct, found here or sent by
    * another party with its refusal: unverified, so pass it to GroupMembership, which
    * checks it before acting.
    *
    * Messages on `requests`: { kind: 'sign-block', requestId, block, signers,
-   * presignatureId (or null) }, { kind: 'presign', requestId, signers } and { kind:
+   * presignatureId (or null) }, the same with kind 'sign-transaction' and `transaction`
+   * (DataTransaction.fieldsJson with data) for `block`, { kind: 'presign', requestId,
+   * signers } and { kind:
    * 'refused', requestId, reason, evidence (or absent) }. The transport must authenticate senders and should
    * encrypt (docs/ARCHITECTURE.md, "Transports must be authenticated").
    */
-  constructor({ engine, keyShare, partyIndex, requests, transportFor, guard, presignatures = null, problemWith, onEvidence = () => {}, timeoutMs = 60_000 }) {
+  constructor({ engine, keyShare, partyIndex, requests, transportFor, guard, presignatures = null, problemWith, transactionProblemWith = () => 'this party signs no transactions', onEvidence = () => {}, timeoutMs = 60_000 }) {
     if (typeof problemWith !== 'function') throw new Error('problemWith is required: () => null to sign every block, or ThresholdBlockParty.checkingSolutions');
-    Object.assign(this, { engine, keyShare, partyIndex, requests, transportFor, guard, presignatures, problemWith, onEvidence, timeoutMs });
+    Object.assign(this, { engine, keyShare, partyIndex, requests, transportFor, guard, presignatures, problemWith, transactionProblemWith, onEvidence, timeoutMs });
     this.running = new Map(); // request id -> AbortController of a run this party is in
     requests.onMessage((message) => this.receive(message));
   }
@@ -47,6 +54,20 @@ export class ThresholdBlockParty {
       // A signer without that presignature: every copy used here is gone, so sign afresh.
       if (!presignatureId || !/holds no presignature/.test(error.message)) throw error;
       return this.request({ kind: 'sign-block', block, signers, presignatureId: null });
+    }
+  }
+
+  /**
+   * Signs `transaction` (DataTransaction.fieldsJson with `data`) with the parties
+   * `signers`; resolves the signed transaction's JSON, as POST /tx takes it.
+   */
+  async signTransaction(transaction, signers) {
+    const presignatureId = this.presignatures?.firstIdFor(signers) ?? null;
+    try {
+      return await this.request({ kind: 'sign-transaction', transaction, signers, presignatureId });
+    } catch (error) {
+      if (!presignatureId || !/holds no presignature/.test(error.message)) throw error;
+      return this.request({ kind: 'sign-transaction', transaction, signers, presignatureId: null });
     }
   }
 
@@ -80,7 +101,7 @@ export class ThresholdBlockParty {
   }
 
   /** The method that does each kind of request's work here. */
-  static WORK = { 'sign-block': 'signBlock', presign: 'presign' };
+  static WORK = { 'sign-block': 'signBlock', 'sign-transaction': 'signTransactionHere', presign: 'presign' };
 
   /**
    * Runs this party's side of `request`, telling every other party at once if it fails
@@ -100,14 +121,26 @@ export class ThresholdBlockParty {
     }
   }
 
-  async signBlock({ block, signers, presignatureId = null }, signal) {
-    const problem = await this.problemWith(block);
-    if (problem) throw new Error(problem);
+  /** The group key, signing as this party among `signers` (one round with a presignature, else every round). */
+  keyFor({ signers, presignatureId }, signal) {
     const shared = { keyShare: this.keyShare, partyIndex: this.partyIndex, signers, transportFor: this.transportFor, timeoutMs: this.timeoutMs, signal };
     const signer = presignatureId
       ? this.engine.presignedSigner({ ...shared, presignatures: this.presignatures, presignatureId })
       : this.engine.signer(shared);
-    return new BlockSigner({ key: new ThresholdBlockKey({ signer }), guard: this.guard }).sign(block);
+    return new ThresholdBlockKey({ signer });
+  }
+
+  async signBlock({ block, signers, presignatureId = null }, signal) {
+    const problem = await this.problemWith(block);
+    if (problem) throw new Error(problem);
+    return new BlockSigner({ key: this.keyFor({ signers, presignatureId }, signal), guard: this.guard }).sign(block);
+  }
+
+  async signTransactionHere({ transaction, signers, presignatureId = null }, signal) {
+    const problem = await this.transactionProblemWith(transaction);
+    if (problem) throw new Error(problem);
+    const signed = await DataTransaction.fromJson(transaction).sign(this.keyFor({ signers, presignatureId }, signal));
+    return signed.toJson();
   }
 
   /**

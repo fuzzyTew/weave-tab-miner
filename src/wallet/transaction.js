@@ -107,6 +107,15 @@ export class DataTransaction {
     this.owner = null;
   }
 
+  /** A transaction from its fields as transaction JSON (fieldsJson's, with `data` base64url): to sign one another party drew up. */
+  static fromJson(json) {
+    const text = (encoded) => new TextDecoder().decode(Bytes.fromBase64Url(encoded));
+    return new DataTransaction({
+      data: Bytes.fromBase64Url(json.data ?? ''), anchor: json.last_tx, rewardWinston: BigInt(json.reward), target: json.target ?? '',
+      quantityWinston: BigInt(json.quantity ?? 0), tags: (json.tags ?? []).map((tag) => [text(tag.name), text(tag.value)]),
+    });
+  }
+
   /** A 33-byte owner is a compressed secp256k1 key; RSA owners are 512-byte moduli. */
   static isSecp256k1(ownerBytes) {
     return ownerBytes.length === 33;

@@ -2,6 +2,7 @@
 // build, the 3 test key shares and presignatures made ahead (both fixtures, from
 // threshold/cggmp24-wasm's native tests): party 0 asks party 1 to sign a localnet block in
 // one round (ThresholdBlockParty), which passes BlockVerifier and uses up the presignature;
+// a payout transaction is signed under each party's policy;
 // party 1 checks the block's solution first, and refuses a junk one; party 1's guard
 // then refuses a competing block; a cheating signer is named, with proof the group
 // checks for itself; a bad partial signature is caught with
@@ -9,6 +10,7 @@
 // stalling) are in threshold-cggmp24-slow.test.mjs.
 // Run: node test/threshold-cggmp24.test.mjs [fixtures directory]
 import { BlockVerifier } from '../src/blocks/block-verifier.js';
+import { BlockTransactions } from '../src/blocks/block-transactions.js';
 import { BlockHash } from '../src/blocks/hash.js';
 import { NetworkRules } from '../src/blocks/network-rules.js';
 import { BlockSolutionCheck } from '../src/blocks/solution-check.js';
@@ -19,6 +21,7 @@ import { ThresholdBlockParty } from '../src/network/threshold-block-party.js';
 import { MisconductError } from '../src/threshold/cggmp24-engine.js';
 import { StoredRandomx } from './file-result-store.mjs';
 import { LocalnetProofs } from './localnet-proofs.mjs';
+import { DataTransaction } from '../src/wallet/transaction.js';
 import { TestCase } from './test-case.mjs';
 import { ThresholdFixtures } from './threshold-fixtures.mjs';
 
@@ -61,8 +64,8 @@ class Cggmp24Test extends TestCase {
         };
       },
     });
-    for (const { signers, presignatures } of presigned.sets) {
-      signers.forEach((partyIndex, position) => parties[partyIndex].presignatures.add({ id: `fixture-${signers.join('-')}`, signers, presignature: JSON.stringify(presignatures[position]) }));
+    for (const [set, { signers, presignatures }] of presigned.sets.entries()) {
+      signers.forEach((partyIndex, position) => parties[partyIndex].presignatures.add({ id: `fixture-${set}`, signers, presignature: JSON.stringify(presignatures[position]) }));
     }
 
     // Party 1 checks each block's solution for real before signing (RandomX results cached).
@@ -81,11 +84,22 @@ class Cggmp24Test extends TestCase {
     const problem = await BlockVerifier.problem(signed);
     this.report('a block party 0 asks party 1 to sign passes BlockVerifier', problem === null, problem ?? '');
     this.report('signed in one round from a presignature (with party 1 checking the solution), in well under a second', signingMs < 500, `${Math.round(signingMs)} ms`);
-    this.report('both used-up presignatures are gone', parties[0].presignatures.countFor([0, 1]) === 0 && parties[1].presignatures.countFor([0, 1]) === 0);
+    const blockPartials = [...partials]; // this run's, before later runs overwrite them
+    this.report('both used-up presignatures are gone, the other pair\'s kept', parties[0].presignatures.countFor([0, 1]) === 1 && parties[1].presignatures.countFor([0, 1]) === 1);
+
+    // A payout: parties 0 and 1 sign a transfer from the group key, each under its own policy.
+    const payoutPolicy = (transaction) => (BigInt(transaction.quantity) <= 1_000_000n ? null : 'more than this party\'s ledger owes');
+    parties.forEach((party) => { party.transactionProblemWith = payoutPolicy; });
+    const transfer = new DataTransaction({ data: new Uint8Array(0), anchor: Bytes.toBase64Url(new Uint8Array(48)), rewardWinston: 1000n, target: Bytes.toBase64Url(new Uint8Array(32).fill(5)), quantityWinston: 1000n });
+    const payout = await parties[0].signTransaction({ ...transfer.fieldsJson(), data: '' }, [0, 1]);
+    const fromGroup = await BlockTransactions.accountChange(payout);
+    this.report('a payout the group signs reads back as from the group\'s address', payout.owner === '' && Bytes.toBase64Url(fromGroup.ownerAddressBytes) === signed.reward_addr && fromGroup.quantity === 1000n);
+    const tooMuch = await parties[1].signTransaction({ ...transfer.fieldsJson(), quantity: '5000000', data: '' }, [1, 2]).then(() => 'signed', (error) => error.message);
+    this.report('a payout a party\'s policy refuses is not signed', /more than this party/.test(tooMuch), tooMuch);
 
     // A partial that does not fit its signer's commitment names that signer.
     const preimage = BlockHash.signaturePreimage(signed);
-    const forged = [partials[0], partials[0]];
+    const forged = [blockPartials[0], blockPartials[0]];
     let caught = 'combined';
     try {
       engine.bindings.combinePartialSignatures(JSON.stringify(presigned.sets[0].presignatures[0]), JSON.stringify(forged), preimage);
