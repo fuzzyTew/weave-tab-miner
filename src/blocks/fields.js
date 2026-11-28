@@ -49,7 +49,9 @@ export class NextBlockFields {
   /**
    * The fields a block takes from its parent and the time alone (reward, prices, the
    * endowment, debt and Kryder+ state, cumulative difficulty), as ar_block:compute_* and
-   * ar_pricing do; compared with the localnet's own blocks in test/block-fields.test.mjs.
+   * ar_pricing do. Kryder+ is the multiplier that raises storage fees while the endowment
+   * (the fund that pays for storage in future) is short; it is named for Kryder's law,
+   * the observation that storage gets cheaper each year. Compared compared with the localnet's own blocks in test/block-fields.test.mjs.
    */
   static RESET_KRYDER_PLUS_LATCH_THRESHOLD = 10_000_000_000_000_000n; // 10,000 AR (ar_pricing.hrl)
 

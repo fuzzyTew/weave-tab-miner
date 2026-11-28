@@ -39,8 +39,10 @@ export class DataMerkle {
 
   /**
    * The root of a Merkle tree over leaves { dataHash, endOffset } in order (ar_merkle:
-   * generate_tree): a leaf commits to its data hash and end offset, a branch to its two
-   * children and the split point, and an unpaired node passes up as it is. Data roots use
+   * generate_tree). A Merkle tree is a tree of hashes, each node hashing its children,
+   * so the root commits to every leaf and any one leaf is proven by the short path of
+   * hashes up to it. Here a leaf commits to its data hash and end offset, a branch to its
+   * two children and the split point, and an unpaired node passes up as it is. Data roots use
    * chunk hashes as leaves; a block's tx_root uses its transactions' data roots.
    */
   static rootOfLeaves(leaves) {

@@ -6,8 +6,9 @@ import { Sha256 } from '../core/sha256.js';
 
 export class VdfChain {
   /**
-   * Arweave's verifiable delay function: a chain of salted SHA-256 hashes
-   * (c_src/vdf/vdf.cpp _vdf_sha2; src/ar_vdf.erl). A "step" is 25 checkpoints; each
+   * Arweave's verifiable delay function (VDF: a computation that takes a known time,
+   * since each step needs the one before, yet is quick to check): a chain of salted
+   * SHA-256 hashes (c_src/vdf/vdf.cpp _vdf_sha2; src/ar_vdf.erl). A "step" is 25 checkpoints; each
    * checkpoint hashes (salt ‖ previous) `iterationsPerCheckpoint` times with one salt,
    * and the salt — a 256-bit big-endian counter — rises by one per checkpoint.
    * A step's output is its last checkpoint.

@@ -1,5 +1,5 @@
 // src/threshold/cggmp24-engine.js — threshold ECDSA (cggmp24, built to WebAssembly from
-// threshold/cggmp24-wasm) run over a transport: making a shared key, and signing with it.
+// threshold/cggmp24-wasm) run over a transport: making a shared key, presigning, and signing.
 import { Bytes } from '../core/bytes.js';
 import { Sha256 } from '../core/sha256.js';
 import { ProtocolDriver } from './protocol-driver.js';
@@ -7,12 +7,15 @@ import { ProtocolDriver } from './protocol-driver.js';
 export class Cggmp24Engine {
   /**
    * `bindings` are the WebAssembly module's exports once initialized (vendor/threshold-
-   * cggmp24: { ThresholdSession, generatePrimes, completeKeyShare, sharedPublicKey }); how
-   * the module is loaded is the caller's (a page and Node load bytes differently).
+   * cggmp24: { ThresholdSession, generatePrimes, completeKeyShare, sharedPublicKey,
+   * issuePartialSignature, combinePartialSignatures }); how the module is loaded is the
+   * caller's (a page and Node load bytes differently).
    *
-   * Making a key takes three protocols in turn: auxiliary info (each party's Paillier keys;
-   * its primes take a minute or so per party, so make them ahead with makePrimes), key
-   * generation, and completing each party's share from the two. Signing takes `threshold`
+   * Making a key takes three protocols in turn: auxiliary info (each party's Paillier
+   * keys: an encryption whose ciphertexts can be added and scaled without decrypting,
+   * which lets parties multiply their secret shares without showing them; its primes
+   * take a minute or so per party, so make them ahead with makePrimes), key generation,
+   * and completing each party's share from the two. Signing takes `threshold`
    * of the parties, each running sign with its own share.
    *
    * Key shares are secret: whoever holds `threshold` of them can sign as the key. Keep each
@@ -40,7 +43,10 @@ export class Cggmp24Engine {
     };
   }
 
-  /** Safe primes for one party's auxiliary info, as JSON text. Slow: a minute or so. */
+  /**
+   * Safe primes for one party's auxiliary info (primes p with (p − 1)/2 also prime, from
+   * which its Paillier key is made), as JSON text. Slow: a minute or so.
+   */
   makePrimes() {
     return this.bindings.generatePrimes();
   }

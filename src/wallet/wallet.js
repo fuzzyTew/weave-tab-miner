@@ -5,7 +5,9 @@ import { Sha256 } from '../core/sha256.js';
 export class ArweaveWallet {
   /**
    * An Arweave key: RSA-4096, signing with RSA-PSS over SHA-256 with a 32-byte salt
-   * (as arweave-js does). The address is SHA-256 of the public modulus; the "owner"
+   * (as arweave-js does). RSA-PSS is RSA signing with the "probabilistic signature
+   * scheme": random salt mixed into each signature, so one message signs differently
+   * each time. The address is SHA-256 of the public modulus; the "owner"
    * field of a transaction is the modulus itself. Nothing here is saved anywhere.
    */
   static ALGORITHM = { name: 'RSA-PSS', hash: 'SHA-256' };
