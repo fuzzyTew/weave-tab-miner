@@ -17,7 +17,6 @@ export class ChunkShareBridge {
   static MESSAGE_TYPE = 'weave-tab-miner/chunk-share';
   static SHARE_HASH = '#share-chunks';
   static DEFAULT_SOURCE_URL = 'https://fuzzytew.github.io/weave-tab-miner/';
-  static CHUNKS_PER_BATCH = 32; // 8 MiB a message
 
   /** Whether this window was opened by another copy asking for chunks. */
   static isShareRequest(windowObject = globalThis) {
@@ -64,9 +63,10 @@ export class ChunkShareBridge {
 
   /**
    * Sending side, in the window opened with SHARE_HASH. `store` is a PackedChunkStore.
-   * Sends every saved address's chunks to the opener, waiting for each batch's ack.
+   * Sends every saved address's chunks to the opener, waiting for each batch's ack,
+   * `chunksPerBatch` at a time (32: 8 MiB a message).
    */
-  static async send({ store, target = globalThis.opener, onProgress = () => {} }) {
+  static async send({ store, target = globalThis.opener, onProgress = () => {}, chunksPerBatch = 32 }) {
     const addresses = await store.addresses();
     const post = (message, transfer = []) => target.postMessage({ type: ChunkShareBridge.MESSAGE_TYPE, ...message }, '*', transfer);
     const nextAck = () => new Promise((resolve) => {
@@ -82,8 +82,8 @@ export class ChunkShareBridge {
     for (const { address } of addresses) {
       // A batch at a time from storage, so a large store never sits in memory whole.
       const offsets = await store.offsets(address);
-      for (let start = 0; start < offsets.length; start += ChunkShareBridge.CHUNKS_PER_BATCH) {
-        const batch = (await store.loadSome(address, offsets.slice(start, start + ChunkShareBridge.CHUNKS_PER_BATCH)))
+      for (let start = 0; start < offsets.length; start += chunksPerBatch) {
+        const batch = (await store.loadSome(address, offsets.slice(start, start + chunksPerBatch)))
           .map(([offset, chunk]) => [offset.toString(), chunk.buffer.slice(chunk.byteOffset, chunk.byteOffset + chunk.byteLength)]);
         const acknowledged = nextAck();
         post({ kind: 'batch', address, entries: batch }, batch.map(([, buffer]) => buffer));

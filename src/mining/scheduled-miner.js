@@ -15,16 +15,14 @@ export class ScheduledMiner {
    *
    * By default the medium is measured, not assumed: browser storage has no visible layout,
    * so it is positionless, with each range read costing what reads have recently cost here
-   * (a moving average, MEASURE_WEIGHT given to the newest). A `medium` given (a
+   * (a moving average, `measureWeight` given to the newest). A `medium` given (a
    * StorageMedium preset, for files kept in weave order) is used as it is, with
    * `learnMedium` false. `stepBudgetSeconds` is how long to read before giving the next
    * step its turn. `clock()` gives seconds.
    */
-  static MEASURE_WEIGHT = 0.2;
-
-  constructor({ miner, stepBudgetSeconds = 1, clock = () => performance.now() / 1000, medium = null }) {
+  constructor({ miner, stepBudgetSeconds = 1, clock = () => performance.now() / 1000, medium = null, measureWeight = 0.2 }) {
     const learnMedium = medium === null;
-    Object.assign(this, { miner, stepBudgetSeconds, clock, learnMedium, medium: medium ?? StorageMedium.measured({ secondsPerRead: 0.005 }) });
+    Object.assign(this, { miner, stepBudgetSeconds, clock, learnMedium, measureWeight, medium: medium ?? StorageMedium.measured({ secondsPerRead: 0.005 }) });
     this.scheduler = new RecallScheduler({ storage: miner.storage, medium: this.medium });
   }
 
@@ -62,6 +60,6 @@ export class ScheduledMiner {
   measure(report, rangeReads) {
     if (!this.learnMedium || !report.timings.chunksRead) return; // a named medium, or in memory already
     const secondsPerRead = report.timings.loadMs / 1000 / rangeReads;
-    this.medium.seekBaseSeconds += ScheduledMiner.MEASURE_WEIGHT * (secondsPerRead - this.medium.seekBaseSeconds);
+    this.medium.seekBaseSeconds += this.measureWeight * (secondsPerRead - this.medium.seekBaseSeconds);
   }
 }

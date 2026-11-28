@@ -20,18 +20,18 @@ export class AccountTree {
    * `sha384(bytes)` may return a Uint8Array or a Promise of one; the default is the
    * library's synchronous Sha384 (about 50 s for 300,000 accounts in Node); Node's own
    * crypto is about three times faster; WebCrypto's asynchronous digest far slower.
+   * Hashing pauses every `leavesPerPause` leaves, letting other work run (a page stays
+   * responsive and its miner on pace); fewer means smoother, at some cost in speed.
    */
   static ROOT = 'root';
 
-  constructor({ sha384 = Sha384.hash } = {}) {
-    this.sha384 = sha384;
+  constructor({ sha384 = Sha384.hash, leavesPerPause = 2000 } = {}) {
+    Object.assign(this, { sha384, leavesPerPause });
     this.nodes = new Map([[AccountTree.ROOT, { parent: null, children: [], hash: null, suffix: null, value: undefined }]]);
     this.size = 0;
     this.leavesSinceYield = 0;
     this.tagHashes = new Map();
   }
-
-  static LEAVES_PER_YIELD = 2000;
 
   static toByteString(bytes) {
     let text = '';
@@ -340,9 +340,7 @@ export class AccountTree {
     const fullKey = () => AccountTree.fromByteString(key + node.suffix);
     if (node.children.length === 0) {
       node.hash = yield* this.leafHashSteps(fullKey(), node.value);
-      // Hashing a whole tree takes many seconds; letting other work run every so often
-      // keeps a page responsive (and its miner on pace) meanwhile.
-      if (++this.leavesSinceYield >= AccountTree.LEAVES_PER_YIELD) {
+      if (++this.leavesSinceYield >= this.leavesPerPause) {
         this.leavesSinceYield = 0;
         yield AccountTree.PAUSE;
       }
