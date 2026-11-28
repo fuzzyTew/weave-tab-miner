@@ -3,9 +3,12 @@
 //   node apps/node/miner.mjs --address <43-char address> [--partition 62] [--chunks 16]
 //                       [--vdf server|local|replay] [--sample data/sample-block.json]
 //                       [--stub-randomx] [--test-ease 1000000000] [--aim-at-held]
+//                       [--store /path/to/folder]
 //
 // --sample uses a saved block (and its two chunks) instead of the network.
 // --stub-randomx swaps real RandomX for SHA-256 stand-ins (fast, but finds nothing real).
+// --store keeps packed chunks in that folder (FileChunkStore), so they outlast the run and
+// can live on any drive; without it they are held in memory for this run only.
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -16,6 +19,7 @@ import { StubH0Hasher } from '../../src/mining/mining-math.js';
 import { HeldStorage } from '../../src/mining/held-storage.js';
 import { Miner } from '../../src/mining/miner.js';
 import { ScheduledMiner } from '../../src/mining/scheduled-miner.js';
+import { FileChunkStore } from './file-chunk-store.mjs';
 import { VdfSession, VdfChain } from '../../src/mining/vdf.js';
 import { SolutionOdds } from '../../src/mining/odds.js';
 import { ArweaveGateway } from '../../src/network/gateway.js';
@@ -28,7 +32,7 @@ class CommandLineOptions {
   /**
    * `--name value` pairs and bare `--flag`s, with defaults.
    */
-  static DEFAULTS = { partition: null, chunks: '8', vdf: 'server', sample: null, testEase: '1', aimAtHeld: false, stubRandomx: false, address: null };
+  static DEFAULTS = { partition: null, chunks: '8', vdf: 'server', sample: null, testEase: '1', aimAtHeld: false, stubRandomx: false, address: null, store: null };
 
   static parse(argv) {
     const options = { ...CommandLineOptions.DEFAULTS };
@@ -62,7 +66,9 @@ class ServerMiner {
     this.options = options;
     this.gateway = new ArweaveGateway({ log: (message) => console.error(`warn: ${message}`) });
     this.identity = MiningIdentity.fromAddress(options.address);
-    this.storage = new HeldStorage();
+    // With a store, chunks leave memory once saved and are read back when a step needs them.
+    this.store = options.store ? new FileChunkStore({ directory: options.store, log: (message) => console.error(`warn: ${message}`) }) : null;
+    this.storage = this.store ? new HeldStorage({ loadChunk: (end) => this.store.loadOne(options.address, end) }) : new HeldStorage();
     this.lastMinedStep = -1;
     if (options.stubRandomx) {
       this.h0Hasher = new StubH0Hasher();
@@ -81,19 +87,29 @@ class ServerMiner {
     this.partitionNumber = Number(this.options.partition ?? this.block.partition_number ?? 0);
   }
 
+  /** Takes up the chunks the store already keeps for this address (none without a store). */
+  async restoreChunks() {
+    if (!this.store) return;
+    this.storage.addSavedIndex(await this.store.savedIndex(this.options.address));
+    if (this.storage.chunkCount) console.log(`restored ${this.storage.chunkCount} packed chunks from ${this.options.store}`);
+  }
+
   async holdChunks() {
+    await this.restoreChunks();
     const filler = new ChunkFiller({
       gateway: this.gateway, identity: this.identity, entropySource: this.entropySource, storage: this.storage,
+      save: this.store ? (entries) => this.store.save(this.options.address, entries) : undefined,
       onPackProgress: (done, total) => process.stdout.write(`\rpacking: entropy ${done}/${total}`),
       onSkip: (weaveByte, error) => console.error(`chunk at ${weaveByte} failed: ${error.message}`),
       onBatchHeld: ({ count, seconds }) => console.log(`\npacked and held ${count} chunks in ${seconds.toFixed(0)} s`),
     });
     if (this.options.sample) {
-      // The saved block's two chunks, from its own proofs.
-      await filler.packAndHold(['poa', 'poa2'].map((proof, index) => ({
+      // The saved block's two chunks, from its own proofs, unless the store has them already.
+      const chunks = ['poa', 'poa2'].map((proof, index) => ({
         bytes: Bytes.fromBase64Url(this.block[proof].unpacked_chunk),
         endOffset: Replica29Layout.bucketEndOffsetForByte(BigInt(this.block[['recall_byte', 'recall_byte2'][index]])),
-      })));
+      })).filter(({ endOffset }) => !this.storage.holds(endOffset.toString()));
+      if (chunks.length) await filler.packAndHold(chunks);
       return;
     }
     await filler.fill({ partitionNumber: this.partitionNumber, partitionUpperBound: this.session.partitionUpperBound, wanted: Number(this.options.chunks) });

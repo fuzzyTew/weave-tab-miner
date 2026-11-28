@@ -67,5 +67,7 @@ swaps, not bytes, are its limit.
 - On the real clock, a plan's two ranges are read together when it is tried (browser
   storage has no positions to exploit); reading them apart needs a cache holding range 1
   until range 2 arrives.
-- The node program keeps chunks in memory; mining from a drive needs a file-backed store.
+- The node program keeps chunks on a drive with `--store <folder>` (apps/node/file-chunk-store.mjs:
+  one sparse file per partition, chunks in weave order); the scheduler does not yet plan
+  with that drive's real positions, only with measured read times.
 - Each choice scans every waiting read (O(n)); an index by position would make it O(log n).
