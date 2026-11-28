@@ -6,21 +6,32 @@ export class MemoryTransportHub {
   /**
    * Parties in one program (tests, or a page holding several shares to show how it works):
    * each connect() gives a party's transport, and messages pass between them in memory,
-   * delivered asynchronously as a network would.
+   * delivered asynchronously as a network would. A party that connects late still gets
+   * every message sent for it before (parties start their side of a run at different
+   * moments), so the hub keeps all of them: one hub per run, not for ever.
    */
   constructor() {
     this.parties = new Map(); // party index -> MemoryTransport
+    this.sent = []; // every message, for parties that connect after it was sent
   }
 
   connect(partyIndex) {
     const transport = new MemoryTransport(this, partyIndex);
     this.parties.set(partyIndex, transport);
+    for (const message of this.sent) {
+      if (MemoryTransportHub.isFor(message, partyIndex)) queueMicrotask(() => transport.receive(message));
+    }
     return transport;
   }
 
+  static isFor(message, partyIndex) {
+    return partyIndex !== message.from && (message.to === null || message.to === partyIndex);
+  }
+
   deliver(message) {
+    this.sent.push(message);
     for (const [index, transport] of this.parties) {
-      if (index !== message.from && (message.to === null || message.to === index)) queueMicrotask(() => transport.receive(message));
+      if (MemoryTransportHub.isFor(message, index)) queueMicrotask(() => transport.receive(message));
     }
   }
 }
