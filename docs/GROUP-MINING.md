@@ -49,12 +49,35 @@ The trade:
   Monero's P2Pool pays every member straight from the block itself. Arweave cannot do
   that, because a block pays one address. Here the group's threshold key receives the
   reward, and payouts are transactions the members sign together.
-- **Why a loan.** Arweave keeps each block's reward locked for 21,600 blocks, about 30
-  days (`RewardHistory.LOCKED_REWARDS_BLOCKS`, from ar_rewards.erl), so that a banned key
-  forfeits it. Paying members at once therefore needs a balance ahead of rewards. A loan
-  of one block reward, repaid from the first released reward, covers this. The lender's
-  risk is that the group finds no block, and the group's expected wait (from its combined
-  storage) prices that risk.
+- **Why a loan, and how big.** Arweave keeps each block's reward locked for 21,600
+  blocks, about 30 days (`RewardHistory.LOCKED_REWARDS_BLOCKS`, from ar_rewards.erl), so
+  that a banned key forfeits it. Paying members at once therefore needs a balance ahead
+  of rewards. Built: `ShareLedger`, Shared Maximum Pay Per Share (SMPPS; Rosenfeld). Each
+  share is paid its expected value at once while the balance covers it, and what the
+  balance cannot cover is owed and paid, oldest first, as rewards arrive, so the group
+  never pays out more than it has. Simulating it (`test/share-ledger.test.mjs`; one-off
+  runs, numbers below) showed what the loan must be:
+  - **A float, not a bridge.** Because of the lock, about one lock period's rewards are
+    always in flight. Paying at once needs a standing float of the group's expected
+    rewards over the lock, plus a reserve for bad luck. A float of one lock period's
+    expected rewards (720 blocks in a run where the group expected 720) paid only 24% to
+    44% of shares at once; 800 paid 100%.
+  - **Repaid from surplus only.** Repaying the loan out of the float undoes it: shares go
+    back to waiting. So the loan is repaid only from what the group holds beyond the
+    float (locked rewards counted), and a fee on each share (2% by default, while the loan
+    is outstanding) builds that surplus. Without a fee, any pay-per-share balance runs
+    dry in time (Rosenfeld's result for PPS).
+  - **The reserve does not shrink with the group.** Rosenfeld's reserve, ln(1/δ)/(2f)
+    rewards for fee f and ruin chance δ (`ShareLedger.floatNeeded`), is counted in block
+    rewards whatever the group's size. For a small group, expecting about one block per
+    30 days, simulated over many years: a one-reward float paid 40% of shares at once (56%
+    at a 20% fee), 12 rewards paid 60% (82%), and 50 paid 100%. At a 2% fee the formula
+    asks for 116, which is cautious; at 20% it asks for 13, which is not enough, because
+    few, large rewards swing more than the formula assumes.
+  - **So, for a single-reward loan.** It pays the first shares at once and keeps the
+    group solvent. After that, a small group's members are paid partly at once and
+    partly when rewards release. Paying everything at once takes a float of tens of
+    rewards, from a larger loan, a higher fee, or a float the group builds over time.
 
 ### Detecting and surviving misbehaviour (goal 2)
 
@@ -158,6 +181,35 @@ implements both phases.
   it (`PresignatureStore.take`). Each member also signs only a message it has seen whole,
   never a bare hash, because with presignatures a crafted hash can forge a signature on
   another message (Groth and Shoup, eprint 2021/1330, section 1.1.2).
+
+## Status
+
+Built and tested, as library pieces (`src/group`, `src/threshold`, `src/blocks`):
+
+- Block signing by a threshold key, with presignatures, each co-signer's guard, and
+  co-signers that check a block's solution first (`ThresholdBlockParty.checkingSolutions`,
+  `BlockSolutionCheck`, `MerklePath`, `WeaveBlockIndex`).
+- Misconduct evidence that anyone can check (`MisconductEvidence`), sent with every
+  refusal it causes. A real cheat is tested: a member alters its partial signature, is
+  named, and the group verifies the proof itself before putting it out.
+- `GroupMembership`: a proven attacker is out for good, re-forming is called for, and
+  each proven attack doubles the history newcomers need and raises the next threshold.
+- `GroupShare`, which counts a share once, only for the group's address and only while
+  it is recent; and `ShareLedger`, which pays shares from a float.
+
+Not yet built:
+
+- **Agreement on shares.** Each member's ledger is the same if all of them see the same
+  shares, so a sharechain (as P2Pool's) is the next piece. Until then, members could
+  disagree about who is owed what.
+- **Re-forming.** Key making is built (`Cggmp24Engine.makeKeyShare`), but nothing yet
+  runs it among the remaining members when membership calls for it. Moving the balance
+  needs a transfer signed by the old key, and threshold-signed transactions are not
+  built yet (only blocks).
+- **Payouts as transactions**, for the same reason.
+- **Transport between devices** (libp2p), and **sharing VDF steps.**
+- **The strict Merkle rulesets**, on which `MerklePath` refuses rebased paths rather
+  than reading them, and chunk borders after the strict data split threshold.
 
 ## What would make it reviewable
 
