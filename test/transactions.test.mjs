@@ -2,8 +2,6 @@
 // Run: node test/transactions.test.mjs
 import { createRequire } from 'node:module';
 import { randomBytes } from 'node:crypto';
-import { pathToFileURL } from 'node:url';
-import path from 'node:path';
 import { TestCase } from './test-case.mjs';
 
 

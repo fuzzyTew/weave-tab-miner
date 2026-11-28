@@ -9,7 +9,7 @@ import { Difficulty } from '../src/mining/difficulty.js';
 import { Replica29Layout, ChunkPacker } from '../src/mining/packing.js';
 import { RepeatedHashEntropySource } from './repeated-hash-entropy.mjs';
 import { ConsensusConstants } from '../src/core/constants.js';
-import { MiningMath, StubH0Hasher } from '../src/mining/mining-math.js';
+import { StubH0Hasher } from '../src/mining/mining-math.js';
 import { MiningIdentity } from '../src/mining/identity.js';
 import { HeldStorage } from '../src/mining/held-storage.js';
 import { Miner } from '../src/mining/miner.js';

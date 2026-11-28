@@ -5,7 +5,6 @@
 //   git fetch origin localnet-fixtures && git archive FETCH_HEAD | tar x
 // Run: node test/account-tree.test.mjs [fixtures directory]   (default: ./localnet_fixtures)
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
-import { AccountTree } from '../src/blocks/account-tree.js';
 import { RewardHistory } from '../src/blocks/rewards.js';
 import { Bytes } from '../src/core/bytes.js';
 import { FixtureAccountTree } from './fixture-account-tree.mjs';

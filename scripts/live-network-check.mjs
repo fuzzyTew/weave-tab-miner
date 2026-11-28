@@ -3,7 +3,6 @@
 // a machine that can reach Arweave (GitHub's runners can; the machine this was written on
 // could not). Run: node scripts/live-network-check.mjs
 import { Bytes } from '../src/core/bytes.js';
-import { ConsensusConstants } from '../src/core/constants.js';
 import { Difficulty } from '../src/mining/difficulty.js';
 import { Replica29Layout } from '../src/mining/packing.js';
 import { VdfChain, VdfSession } from '../src/mining/vdf.js';

@@ -5,7 +5,6 @@
 // runs in CI's live-network job; it prints SKIP when no gateway answers. Following the chain
 // and rebuilding blocks run offline from a capture: test/mainnet-follow.test.mjs.
 // Run: node test/mainnet-blocks.test.mjs [gateway URL ...]
-import { Bytes } from '../src/core/bytes.js';
 import { DifficultyRetarget, PriceAdjustment } from '../src/blocks/adjustments.js';
 import { NextBlockFields } from '../src/blocks/fields.js';
 import { BlockTimeHistory } from '../src/blocks/history.js';
