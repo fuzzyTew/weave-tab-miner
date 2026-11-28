@@ -68,4 +68,5 @@ export * from './storage/saved-chunk-index.js';
 export * from './storage/storage-allowance.js';
 export * from './wallet/bundle.js';
 export * from './wallet/transaction.js';
+export * from './wallet/secp256k1-key.js';
 export * from './wallet/wallet.js';

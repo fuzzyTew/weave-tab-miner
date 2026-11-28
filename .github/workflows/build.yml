@@ -93,6 +93,7 @@ jobs:
           node test/publishing-node.test.mjs
           node test/step-sources.test.mjs
           node test/step-pace.test.mjs
+          node test/vendored-noble.test.mjs
 
       - name: Check the wait estimate's arithmetic
         run: node test/odds.test.mjs
@@ -118,7 +119,7 @@ jobs:
         run: node test/block-fields.test.mjs localnet_fixtures
 
       - name: Check block ids, signatures and signing against the localnet's blocks
-        run: node test/block-hash.test.mjs localnet_fixtures && node test/block-signer.test.mjs localnet_fixtures
+        run: node test/block-hash.test.mjs localnet_fixtures && node test/block-signer.test.mjs localnet_fixtures && node test/secp256k1-key.test.mjs localnet_fixtures
 
       - name: Assemble whole blocks and compare them with the localnet's
         run: node test/block-assembler.test.mjs localnet_fixtures

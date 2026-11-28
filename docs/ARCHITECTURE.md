@@ -142,10 +142,14 @@ of devices to sign, so only one block per height can get a signature.
   stream of incoming messages and a sink for outgoing ones). Both are Rust, so in the
   page they would run as WebAssembly, as RandomX does now.
 - **Prerequisite.** `BlockSigner` now takes a block key (address, addressBytes,
-  ownerBytes, sign) rather than a wallet, so any signer fits. Still needed: a secp256k1
-  key that signs (the verifier already checks such blocks, from the localnet). Signing
-  must be constant-time, so it should come from an audited library (noble-secp256k1, say,
-  vendored as RandomX is) rather than `src/core/secp256k1.js`, which only recovers keys.
+  ownerBytes, sign) rather than a wallet, so any signer fits, and `Secp256k1Key`
+  (`src/wallet/secp256k1-key.js`) signs blocks with secp256k1, through the audited
+  noble-secp256k1, vendored with its provenance checked (vendor/noble-secp256k1/README.md).
+  A localnet block re-signed with it passes BlockVerifier. Not yet tried: posting such a
+  block to the localnet, and the page offering secp256k1 keys (the single-file build
+  concatenates modules, so noble's top-level names must not clash with ours).
+  Copying has costs (porting forward, no history of its own): the pinned dev dependency
+  and the byte-identity test keep the link to the registry's copy and its versions.
 - **Where it goes.** `src/threshold/`, with no Arweave imports: a `ThresholdSigner`
   interface (key generation among parties, signing a message) and a transport interface
   (messages in, messages out). First implementation: one party holding the whole key,
