@@ -54,8 +54,8 @@ jobs:
       - name: Check real RandomX H0 and packing against block 2,040,257
         run: node test/randomx-against-block.test.mjs && node test/randomx-host.test.mjs
 
-      - name: Check the library exports every module, and its layers
-        run: node test/library-index.test.mjs && node test/library-layers.test.mjs
+      - name: Check the library exports every module, its layers, and no logic at global scope
+        run: node test/library-index.test.mjs && node test/library-layers.test.mjs && node test/no-global-logic.test.mjs
 
       - name: Check the VDF server reply parser
         run: node test/vdf-update.test.mjs && node test/vdf-spot-check.test.mjs
@@ -192,7 +192,7 @@ jobs:
       - name: Check the built page in the runner's Chrome
         env:
           PLAYWRIGHT_CHANNEL: chrome
-        run: node test/check-page.cjs dist/weave-tab-miner.html
+        run: node test/check-page.mjs dist/weave-tab-miner.html
 
       - name: Screenshot the page at desktop and phone widths, for review
         env:
