@@ -39,7 +39,7 @@ class RandomxBlockTests extends TestCase {
    * The block proves one packed sub-chunk per recall chunk, and each needs only its own
    * 8 MiB entropy (about a second), not the 32 a whole chunk takes. Grouping and XOR in
    * ChunkPacker are covered by against-block.test.mjs, and real whole-chunk packing by
-   * check-page.cjs.
+   * check-page.mjs.
    */
   async testPacking(entropySource, address) {
     const subChunkIndex = this.nonce % ConsensusConstants.SUB_CHUNK_COUNT;
