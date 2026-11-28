@@ -46,12 +46,17 @@ export class Inflation {
 }
 
 export class NextBlockFields {
+  /**
+   * The fields a block takes from its parent and the time alone (reward, prices, the
+   * endowment, debt and Kryder+ state, cumulative difficulty), as ar_block:compute_* and
+   * ar_pricing do; compared with the localnet's own blocks in test/block-fields.test.mjs.
+   */
   static N_REPLICATIONS = 20n; // from fork 2.6
   static RESET_KRYDER_PLUS_LATCH_THRESHOLD = 10_000_000_000_000_000n; // 10,000 AR (ar_pricing.hrl)
 
   /**
    * The average block interval the reward is priced over (compute_block_interval): the
-   * mean of the parent's latest HISTORY_BLOCKS intervals, rounded down.
+   * mean of the parent's latest ConsensusConstants.BLOCK_TIME_HISTORY_BLOCKS intervals, rounded down.
    */
   static blockInterval(parentBlockTimeHistory) {
     const latest = parentBlockTimeHistory.entries.slice(0, ConsensusConstants.BLOCK_TIME_HISTORY_BLOCKS);
