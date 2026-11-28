@@ -105,7 +105,11 @@ export class Miner {
     // (HeldStorage.ensureLoaded). The next pair is read while this one is hashed.
     const subChunkCount = ConsensusConstants.SUB_CHUNK_COUNT;
     const chunksPerRange = ConsensusConstants.noncesPerRecallRange / subChunkCount;
-    const chunkPairBytes = (chunk) => [range1Start, range2Start].map((start) => MiningMath.recallByteForNonce(start, chunk * subChunkCount)[0]);
+    // Range 2's chunk only where range 1's is held: H2 is built from H1, so alone it gives nothing.
+    const chunkPairBytes = (chunk) => {
+      const [byte1, byte2] = [range1Start, range2Start].map((start) => MiningMath.recallByteForNonce(start, chunk * subChunkCount)[0]);
+      return this.storage.keyForByte(byte1) === null ? [] : [byte1, byte2];
+    };
     let pending = this.storage.ensureLoaded(chunkPairBytes(0));
     for (let chunk = 0; chunk < chunksPerRange && !report.solution; chunk++) {
       const loadStarted = performance.now();
