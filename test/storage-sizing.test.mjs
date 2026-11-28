@@ -26,10 +26,14 @@ class StorageSizingTest extends TestCase {
 
     const limits = full.limits();
     this.report('limits come smallest first', limits.every((limit, index) => index === 0 || limits[index - 1].bytes <= limit.bytes), limits.map((limit) => limit.name).join());
-    this.report('on a fast disk only the partition binds', limits.map((limit) => limit.name).join() === 'partition', limits.map((limit) => limit.name).join());
+    this.report('on a fast disk, reads bind first, many partitions in', limits.map((limit) => limit.name).join() === 'reads,weave' && limits[0].bytes > 10 * StorageSizing.partitionBytes, `${limits.map((limit) => limit.name).join()}: ${PrettyNumber.bytes(limits[0].bytes)}`);
+    const atReadLimit = new StorageSizing({ heldBytes: limits[0].bytes, weaveBytes: WEAVE_BYTES });
+    this.report('where they bind, reading takes half of each step', Math.abs(atReadLimit.readShareOfStep - 0.5) < 1e-9, atReadLimit.readShareOfStep.toFixed(6));
     const slowDisk = new StorageSizing({ heldBytes: 0, weaveBytes: WEAVE_BYTES, measured: { readMsPerChunk: 60 } });
     const readLimit = slowDisk.limits().find((limit) => limit.name === 'reads').bytes;
     this.report('a disk at 60 ms a chunk binds reads below a partition', readLimit < StorageSizing.partitionBytes && Math.abs(new StorageSizing({ heldBytes: readLimit, weaveBytes: WEAVE_BYTES, measured: { readMsPerChunk: 60 } }).readShareOfStep - 0.5) < 1e-6, PrettyNumber.bytes(readLimit));
+    const halfWeave = new StorageSizing({ heldBytes: WEAVE_BYTES / 2, weaveBytes: WEAVE_BYTES });
+    this.report('range 2 is read only where range 1 is: half the weave reads 1.5 ranges a partition', Math.abs(halfWeave.chunksReadPerStep - 10 * halfWeave.partitionsHeld * 1.5) < 1e-9);
     this.checkIndexCost();
     this.finish();
   }

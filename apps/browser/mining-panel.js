@@ -375,7 +375,7 @@ export class MiningPanel {
   }
 
   /**
-   * How big a disk: what holding the whole partition would cost here, and the held sizes
+   * How big a disk: what holding one whole partition would cost here, and the held sizes
    * where this app's limits bind (StorageSizing), from rates measured in this tab where
    * there are any.
    */
@@ -390,7 +390,7 @@ export class MiningPanel {
     const readSource = readMsPerChunk === null ? 'estimated for a fast disk, until mining reads some held chunks' : 'as measured while mining here';
     const fill = full.fillSeconds === null ? 'filling it takes as long as fetching and packing allow (measured once a fill runs)'
       : `filling it would take about ${PageView.formatDuration(full.fillSeconds)} at the ${PageView.formatBytes(full.measured.fillBytesPerSecond)}/s measured here`;
-    this.view.setText('sizingNote', `The wait shrinks in step with the share of partition ${this.partitionNumber} held (twice the data, half the wait), up to the whole partition, ${PageView.formatBytes(StorageSizing.partitionBytes)}. Holding all of it here would mean reading about ${full.chunksReadPerStep.toFixed(0)} chunks a step (${PageView.formatBytes(full.readBytesPerSecond)}/s; about ${Math.round(full.readMsPerStep)} ms of each step, ${readSource}), an index of ${PageView.formatBytes(full.indexMemoryBytes)} in memory, about ${PageView.formatDuration(full.startupSeconds)} listing chunks at each start; ${fill}. Chrome allows a site about ${Math.round(StorageSizing.CHROME_DISK_SHARE * 100)}% of its disk, so that needs a disk of about ${PageView.formatBytes(full.chromeDiskBytes)}. Where this app's limits bind first:`);
+    this.view.setText('sizingNote', `The wait shrinks in step with the data held (twice the data, half the wait), across as many partitions as it fills, each mined every step. One whole partition is ${PageView.formatBytes(StorageSizing.partitionBytes)}: holding it here would mean reading about ${full.chunksReadPerStep.toFixed(0)} chunks a step (${PageView.formatBytes(full.readBytesPerSecond)}/s; about ${Math.round(full.readMsPerStep)} ms of each step, ${readSource}), an index of ${PageView.formatBytes(full.indexMemoryBytes)} in memory, about ${PageView.formatDuration(full.startupSeconds)} listing chunks at each start; ${fill}. Chrome allows a site about ${Math.round(full.diskShare * 100)}% of its disk, so each partition needs about ${PageView.formatBytes(full.chromeDiskBytes)} of disk. Where this app's limits bind first, past which another device does better than more storage here:`);
     this.view.fillLabeledList('sizingLimits', full.limits().map((limit) => ({ label: `about ${PageView.formatBytes(limit.bytes)} held`, text: limit.explanation, className: this.storage.byteCount >= limit.bytes ? 'limit-reached' : '' })));
   }
 

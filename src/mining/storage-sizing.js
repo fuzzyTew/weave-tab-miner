@@ -7,14 +7,22 @@ import { PrettyNumber } from '../core/pretty-number.js';
 
 export class StorageSizing {
   /**
-   * Costs of holding `heldBytes` in one partition, for a miner like this app's: one
-   * partition per mining address, chunks kept one per record (in Chrome, one file each),
-   * every held offset indexed in memory.
+   * Costs of holding `heldBytes`, spread over as many partitions as it fills, for a miner
+   * like this app's: every partition held is mined each step, chunks are kept one per
+   * record (in Chrome, one file each), and every held offset is indexed in memory.
    *
    * The defaults are measured (scripts/storage-bench.mjs in headless Chrome on a cloud
    * SSD, file cache dropped; test/storage-sizing.test.mjs times the index); a page passes
    * its own measured rates instead where it has them, since disks differ by 10× and more
    * (a USB hard drive spends roughly 10 ms per chunk moving its head; flash, about 1 ms).
+   *
+   * Where a browser's own limits bind: Chrome lets a site use about `diskShare` (60%) of
+   * the disk holding the profile (Firefox, up to half the free disk once storage is
+   * kept), and this app leaves the last tenth of that unused (`usableShare`, as in
+   * StorageAllowance). Past `memoryComfortBytes` of index (Chrome's per-tab heap is about
+   * 4 GiB) the browser may stop the tab; past `startupComfortSeconds` of listing chunks,
+   * each visit keeps a person waiting; past `readShareComfort` of each step spent
+   * reading, mining falls behind the network's pace.
    */
   static MEASURED = {
     readMsPerChunk: 1.5, // cold read of one 256 KiB chunk through IndexedDB
@@ -25,25 +33,12 @@ export class StorageSizing {
     fillBytesPerSecond: null, // fetch and pack: depends on the network and CPU; unknown until measured
   };
 
-  /**
-   * Where a browser's own limits bind. Chrome lets a site use about 60% of the disk
-   * holding the profile; Firefox, up to half the free disk once storage is kept
-   * (persisted). This app leaves the last tenth of that unused (StorageAllowance).
-   */
-  static CHROME_DISK_SHARE = 0.6;
-  static USABLE_SHARE = 0.9;
-  /** A tab's memory past which the browser may stop it; Chrome's per-tab heap is about 4 GiB. */
-  static TAB_MEMORY_COMFORT_BYTES = 1 * 2 ** 30;
-  /** A startup longer than this keeps a person waiting on each visit. */
-  static STARTUP_COMFORT_SECONDS = 60;
-  /** Reading may take this share of a step before it slows mining below the network's pace. */
-  static READ_SHARE_COMFORT = 0.5;
-
-  constructor({ heldBytes, weaveBytes, measured = {}, stepSeconds = 1 }) {
-    this.heldBytes = heldBytes;
-    this.weaveBytes = weaveBytes;
+  constructor({
+    heldBytes, weaveBytes, measured = {}, stepSeconds = 1,
+    diskShare = 0.6, usableShare = 0.9, memoryComfortBytes = 2 ** 30, startupComfortSeconds = 60, readShareComfort = 0.5,
+  }) {
+    Object.assign(this, { heldBytes, weaveBytes, stepSeconds, diskShare, usableShare, memoryComfortBytes, startupComfortSeconds, readShareComfort });
     this.measured = { ...StorageSizing.MEASURED, ...Object.fromEntries(Object.entries(measured).filter(([, value]) => value != null)) };
-    this.stepSeconds = stepSeconds;
   }
 
   static get partitionBytes() {
@@ -54,18 +49,26 @@ export class StorageSizing {
     return Math.ceil(this.heldBytes / ConsensusConstants.DATA_CHUNK_SIZE);
   }
 
-  /** The share of its one partition held: the storage factor of the wait is its inverse. */
-  get partitionFraction() {
-    return Math.min(1, this.heldBytes / StorageSizing.partitionBytes);
+  /** Partitions' worth held (3.6 TB each): the wait is inversely proportional to it. */
+  get partitionsHeld() {
+    return this.heldBytes / StorageSizing.partitionBytes;
+  }
+
+  static get chunksPerRange() {
+    return ConsensusConstants.recallRangeSize / ConsensusConstants.DATA_CHUNK_SIZE;
   }
 
   /**
-   * Chunks read per step, on average: range 1's chunks that are held, plus range 2's
-   * (range 2 lands anywhere in the weave, so it is held at the weave fraction).
+   * Chunks read per step, on average, for `heldBytes` held: each partition mined reads
+   * its held part of range 1, and range 2 (anywhere in the weave, so held at the weave
+   * fraction) only where its range 1 is held, since range 2 alone is worth nothing.
    */
+  chunksReadPerStepFor(heldBytes) {
+    return StorageSizing.chunksPerRange * (heldBytes / StorageSizing.partitionBytes) * (1 + Math.min(1, heldBytes / this.weaveBytes));
+  }
+
   get chunksReadPerStep() {
-    const chunksPerRange = ConsensusConstants.recallRangeSize / ConsensusConstants.DATA_CHUNK_SIZE;
-    return chunksPerRange * (this.partitionFraction + Math.min(1, this.heldBytes / this.weaveBytes));
+    return this.chunksReadPerStepFor(this.heldBytes);
   }
 
   get readBytesPerSecond() {
@@ -96,29 +99,38 @@ export class StorageSizing {
 
   /** The disk a Chrome profile needs for the site to be allowed this much. */
   get chromeDiskBytes() {
-    return this.heldBytes / StorageSizing.USABLE_SHARE / StorageSizing.CHROME_DISK_SHARE;
+    return this.heldBytes / this.usableShare / this.diskShare;
+  }
+
+  /**
+   * The held size at which reading takes `readShareComfort` of each step on this disk, or
+   * Infinity if even the whole weave reads faster. Solves k·x·(1 + x/r) = share for x
+   * partitions held, k the share of a step one partition's reads take and r the weave in
+   * partitions (exact while x ≤ r, beyond which there is nothing more to hold).
+   */
+  get readLimitBytes() {
+    const readShareAt = (bytes) => this.chunksReadPerStepFor(bytes) * this.measured.readMsPerChunk / (this.stepSeconds * 1000);
+    if (readShareAt(this.weaveBytes) <= this.readShareComfort) return Infinity;
+    const perPartition = StorageSizing.chunksPerRange * this.measured.readMsPerChunk / (this.stepSeconds * 1000);
+    const weavePartitions = this.weaveBytes / StorageSizing.partitionBytes;
+    const partitions = weavePartitions * (Math.sqrt(1 + 4 * this.readShareComfort / (perPartition * weavePartitions)) - 1) / 2;
+    return partitions * StorageSizing.partitionBytes;
   }
 
   /**
    * The held sizes at which limits bind, smallest first: [{ name, bytes, explanation }]:
-   * the partition, and any other limit reached before it. Past the partition, held data
-   * adds nothing to range 1 (one partition per address here); the others are soft: past
-   * them the tab still works, with the cost named.
+   * the whole weave, and any other limit reached before it. The others are soft: past
+   * them the tab still works, with the cost named, and another device (mining for the
+   * same address) carries on where this one stops.
    */
   limits() {
     const chunk = ConsensusConstants.DATA_CHUNK_SIZE;
     const { readMsPerChunk, indexBytesPerChunk, startupMicrosecondsPerChunk } = this.measured;
-    const chunksPerRange = ConsensusConstants.recallRangeSize / chunk;
-    const partition = StorageSizing.partitionBytes;
-    // Reads per step grow with the partition fraction (range 1) and weave fraction (range 2).
-    const readShareAt = (bytes) => chunksPerRange * (Math.min(1, bytes / partition) + Math.min(1, bytes / this.weaveBytes)) * readMsPerChunk / (this.stepSeconds * 1000);
-    const readLimitBytes = readShareAt(partition) <= StorageSizing.READ_SHARE_COMFORT ? Infinity
-      : StorageSizing.READ_SHARE_COMFORT * this.stepSeconds * 1000 / (chunksPerRange * readMsPerChunk * (1 / partition + 1 / this.weaveBytes));
     return [
-      { name: 'partition', bytes: partition, explanation: 'one partition per address: more held data there is impossible, and data elsewhere only helps two-chunk tries' },
-      { name: 'memory', bytes: StorageSizing.TAB_MEMORY_COMFORT_BYTES / indexBytesPerChunk * chunk, explanation: `the in-memory index of held chunks passes ${PrettyNumber.bytes(StorageSizing.TAB_MEMORY_COMFORT_BYTES)}` },
-      { name: 'startup', bytes: StorageSizing.STARTUP_COMFORT_SECONDS * 1e6 / startupMicrosecondsPerChunk * chunk, explanation: `listing held chunks at each start takes over ${StorageSizing.STARTUP_COMFORT_SECONDS} s` },
-      { name: 'reads', bytes: readLimitBytes, explanation: `reading takes over half of each step on this disk (${readMsPerChunk.toFixed(1)} ms a chunk), so mining falls behind the network` },
-    ].filter((limit) => limit.bytes <= partition).sort((left, right) => left.bytes - right.bytes);
+      { name: 'weave', bytes: this.weaveBytes, explanation: 'the whole weave: nothing more to hold' },
+      { name: 'memory', bytes: this.memoryComfortBytes / indexBytesPerChunk * chunk, explanation: `the in-memory index of held chunks passes ${PrettyNumber.bytes(this.memoryComfortBytes)}` },
+      { name: 'startup', bytes: this.startupComfortSeconds * 1e6 / startupMicrosecondsPerChunk * chunk, explanation: `listing held chunks at each start takes over ${this.startupComfortSeconds} s` },
+      { name: 'reads', bytes: this.readLimitBytes, explanation: `reading takes over ${Math.round(this.readShareComfort * 100)}% of each step on this disk (${readMsPerChunk.toFixed(1)} ms a chunk), so mining falls behind the network` },
+    ].filter((limit) => limit.bytes <= this.weaveBytes).sort((left, right) => left.bytes - right.bytes);
   }
 }
