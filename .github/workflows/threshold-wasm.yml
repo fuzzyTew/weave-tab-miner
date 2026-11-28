@@ -1,7 +1,9 @@
 # Builds the threshold signing library (threshold/cggmp24-wasm: cggmp24, audited lineage, pure-Rust
 # numbers) to WebAssembly, tests it natively, and checks the copy vendored at
-# vendor/threshold-cggmp24 is what this source builds to. The build is uploaded as an artifact;
-# to update the vendored copy, download it and copy the files in (see that folder's README).
+# vendor/threshold-cggmp24 is what this source builds to. The build is uploaded as an artifact,
+# and also committed to the branch threshold-cggmp24-build (named for its source commit), for
+# fetching with git where artifact downloads are not reachable; to update the vendored copy,
+# copy the files in from either (see that folder's README).
 name: Threshold WebAssembly
 
 on:
@@ -11,6 +13,9 @@ on:
       - 'threshold/**'
       - 'vendor/threshold-cggmp24/**'
       - '.github/workflows/threshold-wasm.yml'
+
+permissions:
+  contents: write
 
 jobs:
   build:
@@ -55,6 +60,16 @@ jobs:
         with:
           name: threshold-cggmp24
           path: build/threshold-cggmp24
+
+      - name: Commit the build to the threshold-cggmp24-build branch
+        if: github.ref == 'refs/heads/main'
+        working-directory: build/threshold-cggmp24
+        run: |
+          git init -q -b threshold-cggmp24-build
+          git add threshold-cggmp24.js threshold-cggmp24_bg.wasm
+          git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
+            commit -q -m "cggmp24 WebAssembly build of ${GITHUB_SHA} (workflow run ${GITHUB_RUN_ID})"
+          git push -f "https://x-access-token:${{ github.token }}@github.com/${GITHUB_REPOSITORY}.git" threshold-cggmp24-build
 
       - name: Check the vendored copy is this build
         working-directory: .
