@@ -12,10 +12,10 @@ export class ThresholdBlockParty {
    * `transportFor(runIdHex, position)` gives the transport for one protocol run.
    * `guard` is this device's DoubleSigningGuard: every party checks it before taking
    * part, so no quorum can sign two blocks for one place in the chain while enough
-   * guards are honest. `problemWith(block)` answers why this party will not sign a block
-   * (text) or null; by default it accepts every block, and a co-signer among strangers
-   * should check the block's solution, since a signed junk block still uses up its
-   * height in every honest guard.
+   * guards are honest. `problemWith(block)` answers (or resolves) why this party will not
+   * sign a block (text) or null. There is no default, so each party decides: among one
+   * person's own devices `() => null` will do; among strangers use checkingSolutions,
+   * since a signed junk block still uses up its height in every honest guard.
    *
    * `presignatures` (a PresignatureStore, or null) holds presignatures made ahead with
    * keepPresigned: with one for the signers, a block is signed in one round (milliseconds)
@@ -27,7 +27,8 @@ export class ThresholdBlockParty {
    * 'refused', requestId, reason }. The transport must authenticate senders and should
    * encrypt (docs/ARCHITECTURE.md, "Transports must be authenticated").
    */
-  constructor({ engine, keyShare, partyIndex, requests, transportFor, guard, presignatures = null, problemWith = () => null, timeoutMs = 60_000 }) {
+  constructor({ engine, keyShare, partyIndex, requests, transportFor, guard, presignatures = null, problemWith, timeoutMs = 60_000 }) {
+    if (typeof problemWith !== 'function') throw new Error('problemWith is required: () => null to sign every block, or ThresholdBlockParty.checkingSolutions');
     Object.assign(this, { engine, keyShare, partyIndex, requests, transportFor, guard, presignatures, problemWith, timeoutMs });
     this.running = new Map(); // request id -> AbortController of a run this party is in
     requests.onMessage((message) => this.receive(message));
@@ -94,13 +95,27 @@ export class ThresholdBlockParty {
   }
 
   async signBlock({ block, signers, presignatureId = null }, signal) {
-    const problem = this.problemWith(block);
+    const problem = await this.problemWith(block);
     if (problem) throw new Error(problem);
     const shared = { keyShare: this.keyShare, partyIndex: this.partyIndex, signers, transportFor: this.transportFor, timeoutMs: this.timeoutMs, signal };
     const signer = presignatureId
       ? this.engine.presignedSigner({ ...shared, presignatures: this.presignatures, presignatureId })
       : this.engine.signer(shared);
     return new BlockSigner({ key: new ThresholdBlockKey({ signer }), guard: this.guard }).sign(block);
+  }
+
+  /**
+   * A problemWith that checks each block's solution (a BlockSolutionCheck) before signing,
+   * refusing any block with a problem or with checks left unrun (its proofs, without a
+   * block index). `seedFor(block)` resolves the VDF seed of the block's parent (from the
+   * chain this device follows; H0 takes the parent's seed).
+   */
+  static checkingSolutions({ solutionCheck, seedFor }) {
+    return async (block) => {
+      const { problem, unchecked } = await solutionCheck.check(block, { seed: await seedFor(block) });
+      if (problem) return `its solution fails: ${problem}`;
+      return unchecked.length ? `its solution could not be fully checked: ${unchecked.join(', ')} not checked` : null;
+    };
   }
 
   async presign({ requestId, signers }, signal) {

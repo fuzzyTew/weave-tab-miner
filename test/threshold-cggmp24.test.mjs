@@ -2,13 +2,19 @@
 // build, the 3 test key shares and presignatures made ahead (both fixtures, from
 // threshold/cggmp24-wasm's native tests): party 0 asks party 1 to sign a localnet block in
 // one round (ThresholdBlockParty), which passes BlockVerifier and uses up the presignature;
-// party 1's guard then refuses a competing block; a bad partial signature is caught with
+// party 1 checks the block's solution first, and refuses a junk one; party 1's guard
+// then refuses a competing block; a bad partial signature is caught with
 // its signer named. The slow protocols (presigning, signing every round, one party alone
 // stalling) are in threshold-cggmp24-slow.test.mjs.
 // Run: node test/threshold-cggmp24.test.mjs [fixtures directory]
 import { BlockVerifier } from '../src/blocks/block-verifier.js';
 import { BlockHash } from '../src/blocks/hash.js';
+import { NetworkRules } from '../src/blocks/network-rules.js';
+import { BlockSolutionCheck } from '../src/blocks/solution-check.js';
 import { Bytes } from '../src/core/bytes.js';
+import { ThresholdBlockParty } from '../src/network/threshold-block-party.js';
+import { StoredRandomx } from './file-result-store.mjs';
+import { LocalnetProofs } from './localnet-proofs.mjs';
 import { TestCase } from './test-case.mjs';
 import { ThresholdFixtures } from './threshold-fixtures.mjs';
 
@@ -26,7 +32,9 @@ class Cggmp24Test extends TestCase {
     const publicKeys = shares.shares.map((share) => Bytes.toHex(engine.publicKeyOf(share)));
     this.report('each share holds the fixture\'s shared public key', publicKeys.every((key) => key === shares.publicKey));
 
-    const child = ThresholdFixtures.child(process.argv[2] ?? 'localnet_fixtures');
+    const fixtures = process.argv[2] ?? 'localnet_fixtures';
+    const child = ThresholdFixtures.child(fixtures);
+    const parent = ThresholdFixtures.parentOfChild(fixtures);
     if (!child) {
       console.log('SKIP  signing a block: no localnet fixtures');
       return this.finish();
@@ -48,12 +56,22 @@ class Cggmp24Test extends TestCase {
       signers.forEach((partyIndex, position) => parties[partyIndex].presignatures.add({ id: `fixture-${signers.join('-')}`, signers, presignature: JSON.stringify(presignatures[position]) }));
     }
 
+    // Party 1 checks each block's solution for real before signing (RandomX results cached).
+    const { h0Hasher, entropySource } = StoredRandomx.create();
+    const seedFor = async () => Bytes.fromBase64Url(parent.block.nonce_limiter_info.seed);
+    const solutionCheck = new BlockSolutionCheck({ h0Hasher, entropySource, boundsForByte: LocalnetProofs.boundsFor(child), rules: NetworkRules.LOCALNET });
+    parties[1].problemWith = ThresholdBlockParty.checkingSolutions({ solutionCheck, seedFor });
+    const junk = await parties[1].problemWith({ ...child, hash: child.previous_solution_hash });
+    this.report('a co-signer checking solutions refuses a junk block', /solution fails/.test(junk ?? ''), junk ?? 'accepted');
+    const unindexed = await ThresholdBlockParty.checkingSolutions({ solutionCheck: new BlockSolutionCheck({ h0Hasher, entropySource, rules: NetworkRules.LOCALNET }), seedFor })(child);
+    this.report('and refuses one whose proofs it has no block index to check', /could not be fully checked/.test(unindexed ?? ''), unindexed ?? 'accepted');
+
     const started = performance.now();
     const signed = await parties[0].sign(child, [0, 1]);
     const signingMs = performance.now() - started;
     const problem = await BlockVerifier.problem(signed);
     this.report('a block party 0 asks party 1 to sign passes BlockVerifier', problem === null, problem ?? '');
-    this.report('signed in one round from a presignature, in well under a second', signingMs < 500, `${Math.round(signingMs)} ms`);
+    this.report('signed in one round from a presignature (with party 1 checking the solution), in well under a second', signingMs < 500, `${Math.round(signingMs)} ms`);
     this.report('both used-up presignatures are gone', parties[0].presignatures.countFor([0, 1]) === 0 && parties[1].presignatures.countFor([0, 1]) === 0);
 
     // A partial that does not fit its signer's commitment names that signer.

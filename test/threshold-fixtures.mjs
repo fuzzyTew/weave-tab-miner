@@ -32,11 +32,19 @@ export class ThresholdFixtures {
     return JSON.parse(readFileSync(`${fixtures}/${readdirSync(fixtures).filter((file) => file.startsWith('block_')).sort()[0]}`, 'utf8')).child;
   }
 
+  /** The parent saved with that child ({ block, ... }), or null. */
+  static parentOfChild(fixtures) {
+    if (!existsSync(fixtures)) return null;
+    return JSON.parse(readFileSync(`${fixtures}/${readdirSync(fixtures).filter((file) => file.startsWith('block_')).sort()[0]}`, 'utf8')).parent;
+  }
+
   /**
    * Three ThresholdBlockParty objects over memory, each with its own guard and store;
    * `onRun(runIdHex, position, transport)` may watch each protocol run's transport.
+   * `problemWith` is every party's block check: by default none, as among one person's
+   * devices, since these tests are about signing, not about checking solutions.
    */
-  static parties({ engine, shares, timeoutMs, onRun = () => {} }) {
+  static parties({ engine, shares, timeoutMs, onRun = () => {}, problemWith = () => null }) {
     const requestHub = new MemoryTransportHub();
     const runHubs = new Map(); // run id (hex) -> MemoryTransportHub
     const transportFor = (runIdHex, position) => {
@@ -46,7 +54,7 @@ export class ThresholdFixtures {
       return transport;
     };
     return shares.map((keyShare, partyIndex) => new ThresholdBlockParty({
-      engine, keyShare, partyIndex, requests: requestHub.connect(partyIndex), transportFor, timeoutMs,
+      engine, keyShare, partyIndex, requests: requestHub.connect(partyIndex), transportFor, timeoutMs, problemWith,
       guard: new DoubleSigningGuard({ storage: new MemoryStorage() }),
       presignatures: new PresignatureStore({ storage: new MemoryStorage(), keyName: `test.${partyIndex}` }),
     }));
