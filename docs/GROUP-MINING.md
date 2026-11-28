@@ -196,17 +196,22 @@ Built and tested, as library pieces (`src/group`, `src/threshold`, `src/blocks`)
   each proven attack doubles the history newcomers need and raises the next threshold.
 - `GroupShare`, which counts a share once, only for the group's address and only while
   it is recent; and `ShareLedger`, which pays shares from a float.
+- Transactions signed by the group key (payouts, transfers), each co-signer under its own
+  policy, refusing all by default. A signed payout reads back as from the group's
+  address, though no node has taken one yet.
+- `GroupReform`: after a proven attack, the survivors make a new key without the
+  attacker, at the raised threshold, and each signs only a move of the balance to it.
+  Tested with key making stood in for, since the real one takes minutes.
 
 Not yet built:
 
 - **Agreement on shares.** Each member's ledger is the same if all of them see the same
   shares, so a sharechain (as P2Pool's) is the next piece. Until then, members could
   disagree about who is owed what.
-- **Re-forming.** Key making is built (`Cggmp24Engine.makeKeyShare`), but nothing yet
-  runs it among the remaining members when membership calls for it. Moving the balance
-  needs a transfer signed by the old key, and threshold-signed transactions are not
-  built yet (only blocks).
-- **Payouts as transactions**, for the same reason.
+- **Re-forming for real**: running key making among the survivors' devices (primes take
+  about a minute each, so each member should keep some made ahead), posting the move,
+  moving locked rewards across as they release, and repacking for the new address.
+- **A node taking a group-signed transaction**, tried on the localnet, as blocks were.
 - **Transport between devices** (libp2p), and **sharing VDF steps.**
 - **The strict Merkle rulesets**, on which `MerklePath` refuses rebased paths rather
   than reading them, and chunk borders after the strict data split threshold.

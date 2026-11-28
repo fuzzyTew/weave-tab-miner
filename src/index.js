@@ -38,6 +38,7 @@ export * from './core/sha256.js';
 export * from './core/sha384.js';
 export * from './core/throughput-meter.js';
 export * from './group/group-membership.js';
+export * from './group/group-reform.js';
 export * from './group/group-share.js';
 export * from './group/misconduct-evidence.js';
 export * from './group/share-ledger.js';
