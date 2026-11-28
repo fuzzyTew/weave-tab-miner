@@ -2,23 +2,35 @@
 //! are JSON text: the shape src/threshold/protocol-driver.js drives (proceed, receive), so
 //! a page can run each party's side over any transport.
 //!
-//! Each protocol (key generation, auxiliary info, signing) becomes a [`Session`]. `proceed`
+//! Each protocol (key generation, auxiliary info, signing, presigning) becomes a [`Session`]. `proceed`
 //! answers one of `{"send":{"to":<party or null>,"payload":<message>}}`, `{"wait":true}`,
 //! `{"output":<result>}` or `{"error":"…"}`; `receive` takes a message another party sent.
+//!
+//! Presigning (CGGMP21's presigning phase) runs the slow rounds of signing before the
+//! message is known; signing with a presignature is then one round, in which each signer
+//! issues a partial signature ([`issue_partial_signature`]) and anyone combines them
+//! ([`combine_partial_signatures`]). A presignature must sign at most one message: two
+//! messages signed with one leak the private key. Partial signatures are made from the
+//! whole message, never a bare hash, because with presignatures a crafted hash can forge a
+//! signature on another message (cggmp24's `PrehashedDataToSign` docs; Groth and Shoup,
+//! eprint 2021/1330, section 1.1.2).
+//!
 //! Plain Rust below; the wasm-bindgen layer at the end only forwards to it, so the same code
 //! is tested natively (tests/protocols.rs) and run in browsers.
 
 use cggmp24::key_share::{AuxInfo, IncompleteKeyShare, KeyShare};
 use cggmp24::security_level::SecurityLevel128;
-use cggmp24::signing::PrehashedDataToSign;
+use cggmp24::signing::{DataToSign, PartialSignature, PrehashedDataToSign, Presignature, PresignatureCommitment, PresignaturePublicData};
 use cggmp24::supported_curves::Secp256k1;
 use cggmp24::{ExecutionId, PregeneratedPrimes};
-use cggmp24::generic_ec::Scalar;
+use cggmp24::generic_ec::coords::AlwaysHasAffineX;
+use cggmp24::generic_ec::{NonZero, Point, Scalar};
 use cggmp24::round_based::state_machine::{ProceedResult, StateMachine};
 use cggmp24::round_based::{Incoming, MessageDestination, MessageType};
 use rand_core::OsRng;
 use serde::{de::DeserializeOwned, Serialize};
 use serde_json::{json, Value};
+use sha2::Sha256;
 
 /// A message as it travels: whether it went to all parties, and the protocol's own message.
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -142,6 +154,20 @@ impl Session {
         }))
     }
 
+    /// Presigning as signer `i` among `signers`, as for [`Session::sign`] but before the
+    /// message is known. Output: this signer's presignature as JSON (secret, and for one
+    /// message only), holding its public data too, which every signer's copy shares.
+    pub fn presign(execution_id: &[u8], i: u16, signers: &[u16], key_share_json: &str) -> Result<Session, String> {
+        let key_share: KeyShare<Secp256k1, SecurityLevel128> = serde_json::from_str(key_share_json).map_err(|error| format!("the key share could not be read: {error}"))?;
+        let eid = ExecutionId::new(kept(execution_id.to_vec()));
+        let signers = kept(signers.to_vec());
+        let key_share = kept(key_share);
+        let machine = cggmp24::signing(eid, i, signers, key_share).generate_presignature_sync(kept_rng());
+        Ok(Session::erased(machine, |(presignature, public): (Presignature<Secp256k1>, PresignaturePublicData<Secp256k1>)| {
+            serde_json::to_value(StoredPresignature { presignature, public: PublicData::from(public) }).map_err(|error| error.to_string())
+        }))
+    }
+
     fn erased<S, M, O, E, F>(machine: S, finish: F) -> Session
     where
         S: StateMachine<Msg = M, Output = Result<O, E>> + 'static,
@@ -186,6 +212,78 @@ pub fn shared_public_key(key_share_json: &str) -> Result<String, String> {
     Ok(hex::encode(incomplete.shared_public_key.to_bytes(true)))
 }
 
+/// A presignature as stored: the secret part and the public data (cggmp24's
+/// `PresignaturePublicData` has no serde, so its fields are copied into [`PublicData`]).
+#[derive(serde::Serialize, serde::Deserialize)]
+struct StoredPresignature {
+    presignature: Presignature<Secp256k1>,
+    public: PublicData,
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct PublicData {
+    #[serde(rename = "Gamma")]
+    gamma: NonZero<Point<Secp256k1>>,
+    /// (tilde Delta, tilde S) per signer, in signing order: what each partial must match.
+    commitments: Vec<(Point<Secp256k1>, Point<Secp256k1>)>,
+}
+
+impl From<PresignaturePublicData<Secp256k1>> for PublicData {
+    fn from(public: PresignaturePublicData<Secp256k1>) -> Self {
+        PublicData { gamma: public.Gamma, commitments: public.commitments.into_iter().map(|c| (c.tilde_Delta, c.tilde_S)).collect() }
+    }
+}
+
+impl PublicData {
+    fn to_cggmp(&self) -> PresignaturePublicData<Secp256k1> {
+        PresignaturePublicData {
+            Gamma: self.gamma,
+            commitments: self.commitments.iter().map(|(tilde_delta, tilde_s)| PresignatureCommitment { tilde_Delta: *tilde_delta, tilde_S: *tilde_s }).collect(),
+        }
+    }
+}
+
+fn read_presignature(presignature_json: &str) -> Result<StoredPresignature, String> {
+    serde_json::from_str(presignature_json).map_err(|error| format!("the presignature could not be read: {error}"))
+}
+
+/// This signer's partial signature on `message` (the whole message, hashed here with
+/// SHA-256), from its presignature, as JSON. The caller must have destroyed every other
+/// copy of the presignature first: it must never sign a second message.
+pub fn issue_partial_signature(presignature_json: &str, message: &[u8]) -> Result<String, String> {
+    let stored = read_presignature(presignature_json)?;
+    let partial = stored.presignature.issue_partial_signature(DataToSign::digest::<Sha256>(message));
+    serde_json::to_string(&partial).map_err(|error| error.to_string())
+}
+
+/// The signature from every signer's partial signature on `message` (a JSON array, in
+/// signing order) and the presignature's public data (any signer's presignature JSON, or
+/// its "public" part): `{"r":"<hex>","s":"<hex>"}`. A partial that does not match its
+/// signer's commitment is an error naming that signer's position: a cheating or broken
+/// party, identified.
+pub fn combine_partial_signatures(presignature_json: &str, partials_json: &str, message: &[u8]) -> Result<String, String> {
+    let value: Value = serde_json::from_str(presignature_json).map_err(|error| error.to_string())?;
+    let public: PublicData = serde_json::from_value(value.get("public").unwrap_or(&value).clone()).map_err(|error| format!("the presignature's public data could not be read: {error}"))?;
+    let partials: Vec<PartialSignature<Secp256k1>> = serde_json::from_str(partials_json).map_err(|error| format!("the partial signatures could not be read: {error}"))?;
+    if partials.len() != public.commitments.len() {
+        return Err(format!("{} partial signatures for {} signers", partials.len(), public.commitments.len()));
+    }
+    let data = DataToSign::<Secp256k1>::digest::<Sha256>(message);
+    let public = public.to_cggmp();
+    // The same check combine makes, one signer at a time, to name who failed it.
+    let r = public.Gamma.x().to_scalar();
+    let m = data.to_scalar();
+    let bad: Vec<String> = partials.iter().zip(&public.commitments).enumerate()
+        .filter(|(_, (partial, commitment))| partial.sigma * public.Gamma != m * commitment.tilde_Delta + r * commitment.tilde_S)
+        .map(|(position, _)| position.to_string())
+        .collect();
+    if !bad.is_empty() {
+        return Err(format!("bad partial signature from signer position {}", bad.join(", ")));
+    }
+    let signature = PartialSignature::combine(&partials, &public, data).ok_or("the partial signatures did not combine")?;
+    Ok(json!({ "r": hex::encode(signature.r.to_be_bytes()), "s": hex::encode(signature.s.to_be_bytes()) }).to_string())
+}
+
 #[cfg(target_arch = "wasm32")]
 mod web {
     //! The same API for JavaScript (wasm-bindgen): errors become thrown strings.
@@ -206,6 +304,9 @@ mod web {
         pub fn sign(execution_id: &[u8], i: u16, signers: &[u16], key_share_json: &str, digest: &[u8]) -> Result<ThresholdSession, JsError> {
             super::Session::sign(execution_id, i, signers, key_share_json, digest).map(ThresholdSession).map_err(|error| JsError::new(&error))
         }
+        pub fn presign(execution_id: &[u8], i: u16, signers: &[u16], key_share_json: &str) -> Result<ThresholdSession, JsError> {
+            super::Session::presign(execution_id, i, signers, key_share_json).map(ThresholdSession).map_err(|error| JsError::new(&error))
+        }
         pub fn proceed(&mut self) -> String {
             self.0.proceed()
         }
@@ -222,6 +323,16 @@ mod web {
     #[wasm_bindgen(js_name = completeKeyShare)]
     pub fn complete_key_share(incomplete_json: &str, aux_json: &str) -> Result<String, JsError> {
         super::complete_key_share(incomplete_json, aux_json).map_err(|error| JsError::new(&error))
+    }
+
+    #[wasm_bindgen(js_name = issuePartialSignature)]
+    pub fn issue_partial_signature(presignature_json: &str, message: &[u8]) -> Result<String, JsError> {
+        super::issue_partial_signature(presignature_json, message).map_err(|error| JsError::new(&error))
+    }
+
+    #[wasm_bindgen(js_name = combinePartialSignatures)]
+    pub fn combine_partial_signatures(presignature_json: &str, partials_json: &str, message: &[u8]) -> Result<String, JsError> {
+        super::combine_partial_signatures(presignature_json, partials_json, message).map_err(|error| JsError::new(&error))
     }
 
     #[wasm_bindgen(js_name = sharedPublicKey)]
