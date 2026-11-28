@@ -1,4 +1,4 @@
-//! Presigning with the fixture's 2-of-3 shares (test/fixtures/threshold-shares.json): two
+//! Presigning with the fixture's 2-of-3 shares (test/fixtures/threshold-shares.json): three
 //! signer pairs presign, then sign a message in one round from their partial signatures; the
 //! signature verifies under the shared key, and a tampered partial is caught and its signer
 //! named. Optionally writes the presignatures to WEAVE_PRESIGNATURE_FIXTURE, so JavaScript
@@ -32,7 +32,7 @@ fn presign_then_sign_in_one_round() {
     let public_key = fixture["publicKey"].as_str().unwrap();
     let mut stored = Vec::new();
 
-    for signers in [[0u16, 1u16], [1u16, 2u16]] {
+    for signers in [[0u16, 1u16], [1u16, 2u16], [0u16, 2u16]] {
         let started = Instant::now();
         let id = format!("weave presign test {}-{}", signers[0], signers[1]);
         let presignatures = run_all(signers.iter().enumerate()

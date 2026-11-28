@@ -26,10 +26,10 @@ export class ThresholdFixtures {
     return JSON.parse(readFileSync(url, 'utf8'));
   }
 
-  /** The first localnet block's unsigned child, or null without the fixtures. */
-  static child(fixtures) {
+  /** The localnet fixture's `index`th block's unsigned child (the first by default), or null without the fixtures. */
+  static child(fixtures, index = 0) {
     if (!existsSync(fixtures)) return null;
-    return JSON.parse(readFileSync(`${fixtures}/${readdirSync(fixtures).filter((file) => file.startsWith('block_')).sort()[0]}`, 'utf8')).child;
+    return JSON.parse(readFileSync(`${fixtures}/${readdirSync(fixtures).filter((file) => file.startsWith('block_')).sort()[index]}`, 'utf8')).child;
   }
 
   /** The parent saved with that child ({ block, ... }), or null. */
