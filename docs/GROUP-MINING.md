@@ -27,7 +27,8 @@ The trade:
    balance straight away, rather than when the group next finds a block.
 2. **Surviving a bad member.** A member that built up a false reputation and then
    misbehaves is detected, and the honest members carry on without it automatically,
-   with the same key and funds.
+   with the funds: under a new key at first (repacking), and later under the same key
+   (resharing). Each attack makes the next one harder.
 3. **Shared resources.** Members provide each other what some lack: VDF steps for those
    without a VDF server, chunks for those filling storage, and later relays to nodes.
 
@@ -57,29 +58,76 @@ The trade:
 
 ### Detecting and surviving misbehaviour (goal 2)
 
-- **Naming who broke a run.** CGGMP21 (Canetti, Gennaro, Goldfeder, Makriyannis and
-  Peled, *UC Non-Interactive, Proactive, Threshold ECDSA with Identifiable Aborts*, CCS
-  2020) has *identifiable aborts*: a member that sends a bad message is named, not just
-  noticed. Built so far: signing with a presignature checks each member's partial
-  signature against its commitment and names any member whose partial fails.
-- **Refusing competing blocks.** Each member keeps its own DoubleSigningGuard and refuses
-  to sign a second block at a height, so a quorum with enough honest members never signs
-  two. Built, and tested.
-- **Refreshing shares.** In *proactive* security, shares are re-randomised now and then
-  while the key stays the same, so shares stolen earlier become useless. cggmp24 has key
-  refresh for this.
-- **Removing a member, keeping the key.** Excluding a member while keeping the same key
-  needs *resharing*: honest members hand out fresh shares of the same key to a new set.
-  Keeping the key matters, because a new key is a new address and all held data would
-  have to be packed again. Studied protocols: Desmedt and Jajodia, *Redistributing
-  secret shares to new access structures* (1997); Wong, Wang and Wing, *Verifiable
-  secret redistribution* (2002); CHURP (Maram et al., CCS 2019), for committees that
-  change often. cggmp24 does not reshare today, so this is the main piece still to choose
-  and build.
-- **False reputation.** A sharechain records each member's past work, but a patient
-  attacker can still build reputation. A bond held by the group and forfeited on a named
-  abort makes misbehaviour cost something. With `t` set above any likely coalition,
-  misbehaviour short of a quorum can delay the group but not rob it.
+Survival comes first. The first way to survive uses only pieces already built or in
+cggmp24, and accepts repacking. Resharing, which avoids repacking, is a later saving.
+
+**What an attacker can do.** With `t` of the `n` shares, an attacker can sign anything
+and take the balance; nothing at the signing layer stops that, so it must be prevented
+by who holds shares, and limited by how much the key holds (below). With fewer than
+`t`, an attacker cannot sign or spend, and can only:
+
+- send bad protocol messages, to stall signing;
+- stay silent, so a signer set it belongs to cannot finish;
+- ask honest members to sign a junk block, using up that height in their guards;
+- claim work it did not do, to be paid for shares it never found;
+- keep its share, and wait to collude with others until they hold `t` between them.
+
+**Each of these, and the answer.**
+
+- **Bad messages: named, with proof anyone can check.** CGGMP21 (Canetti, Gennaro,
+  Goldfeder, Makriyannis and Peled, *UC Non-Interactive, Proactive, Threshold ECDSA with
+  Identifiable Aborts*, CCS 2020) has *identifiable aborts*: a member that sends a bad
+  message is named, not just noticed. Built so far: signing with a presignature checks
+  each partial signature against its signer's commitment. The partials, the commitments
+  and the message are themselves the proof, so every member, and other groups, can check
+  an accusation for themselves instead of trusting the accuser.
+- **Silence: route around it.** Any `t` of the `n` members can sign, so a silent member
+  only costs the time to try another signer set. Silence cannot be proven, so it lowers a
+  member's place in the order sets are tried, rather than removing it.
+- **Junk blocks: checked before signing.** Each co-signer checks a block's solution
+  before signing it, and each keeps its own DoubleSigningGuard, so a quorum with enough
+  honest members never signs two blocks at one height.
+- **False work: shares checked like solutions.** A share is verified exactly as a
+  block's solution is, against an easier difficulty.
+- **A share kept for later: re-form without it.** Excluding a member only means
+  something once its share no longer works. So, on a proven attack:
+  1. The other members make a new key among themselves (key generation and auxiliary
+     info, already built), leaving the attacker out.
+  2. A quorum of the old key, which the attacker alone cannot block, signs a transfer of
+     the balance to the new key's address. The old key's locked rewards keep releasing
+     to the old address for about 30 days, and are moved across as they arrive.
+  3. Members repack their data for the new address and carry on. A new address means new
+     packing, so this costs a refill. That is accepted at first.
+
+  Later, *resharing* hands fresh shares of the same key to the members who remain, with
+  the old shares made useless, so the address, and the packing, stay. Studied protocols:
+  Desmedt and Jajodia, *Redistributing secret shares to new access structures* (1997);
+  Wong, Wang and Wing, *Verifiable secret redistribution* (2002); CHURP (Maram et al.,
+  CCS 2019). cggmp24 does not reshare today. *Proactive refresh* (in cggmp24) re-randomises
+  every share while members stay the same, so shares stolen earlier become useless; run
+  it now and then anyway.
+
+**Making each attack make the next harder.**
+
+- **A proven attacker is out for good.** Its member key is listed with the proof, so it
+  cannot rejoin, and the proof can be published for other groups to check.
+- **Its bond pays for the damage.** Each member's unpaid earnings are held back for a
+  while as a bond, and forfeited on a proven attack. Attacking then costs the attacker
+  its own work.
+- **Admission tightens after each attack.** The work history a newcomer needs before
+  holding a share doubles with each proven attack, and relaxes slowly as time passes
+  without one. Each attempt costs more than the last. Shares are the history, so a seat
+  costs real storage held over real time. Douceur's *The Sybil Attack* (IPTPS 2002) shows
+  why identities must cost a resource like this.
+- **The threshold rises after each attack.** `t` moves up toward the share of members with
+  long histories, so a coalition must be larger, and older, to reach it.
+- **Less to steal.** Payouts leave the group key often, to each member's own key, so the
+  balance a `t`-coalition could take stays near the loan and recent rewards. The locked
+  rewards stay exposed: someone with the key could sign two blocks at one height and get
+  the address banned, so they forfeit. The thresholds above are what protect those.
+
+None of these protect against an attacker that already holds `t` shares. That is why
+admission is the main defence, and why it should get stricter as attacks are seen.
 
 ### Shared resources (goal 3)
 

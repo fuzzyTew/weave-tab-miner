@@ -185,8 +185,8 @@ of devices to sign, so only one block per height can get a signature.
   every round. Each presignature is deleted before it signs, since two messages signed
   with one leak the key, and partial signatures are checked so a cheating member is
   named. Signing every round remains the fallback.
-- **Next.** The group protocol: shares, payouts from a loan-seeded balance, resharing to
-  drop a bad member, shared VDF steps (docs/GROUP-MINING.md, a draft for review, with the
+- **Next.** The group protocol: shares, payouts from a loan-seeded balance, re-forming
+  without a proven attacker (a new key at first, resharing later), shared VDF steps (docs/GROUP-MINING.md, a draft for review, with the
   studied work each part rests on). Before then: a co-signer that checks a block's
   solution before signing (a signed junk block still uses up its height in every honest
   guard), key making in the page (primes take about a minute per party, so make them
