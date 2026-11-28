@@ -94,6 +94,7 @@ jobs:
           node test/step-sources.test.mjs
           node test/step-pace.test.mjs
           node test/recall-scheduler.test.mjs
+          node test/scheduled-miner.test.mjs
           node test/vendored-noble.test.mjs
 
       - name: Check the wait estimate's arithmetic

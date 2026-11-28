@@ -80,13 +80,27 @@ export class Miner {
       partitionReports.push(report);
       if (report.solution) break;
     }
+    return Miner.mergedReport(partitionReports, performance.now() - startedAt);
+  }
+
+  /**
+   * One report for several tried plans: the solving one's fields (else the first's),
+   * counts and timings summed, each in `partitionReports`; totalMs as given.
+   */
+  static mergedReport(partitionReports, totalMs) {
     const main = partitionReports.find((report) => report.solution) ?? partitionReports[0];
     const sum = (field) => partitionReports.reduce((total, report) => total + report[field], 0);
     const sumTiming = (field) => partitionReports.reduce((total, report) => total + report.timings[field], 0);
     return {
       ...main, noncesTried: sum('noncesTried'), h2Tried: sum('h2Tried'), partitionReports,
-      timings: { h0Ms: sumTiming('h0Ms'), loadMs: sumTiming('loadMs'), hashMs: sumTiming('hashMs'), chunksRead: sumTiming('chunksRead'), totalMs: performance.now() - startedAt },
+      timings: { h0Ms: sumTiming('h0Ms'), loadMs: sumTiming('loadMs'), hashMs: sumTiming('hashMs'), chunksRead: sumTiming('chunksRead'), totalMs },
     };
+  }
+
+  /** A report for a plan tried on nothing (no held data), so a step still reports its H0 and ranges. */
+  static emptyReport(plan) {
+    const { stepNumber, partitionNumber, h0, range1Start, range2Start, trace, h0Ms } = plan;
+    return { stepNumber, partitionNumber, h0, range1Start, range2Start, noncesTried: 0, h2Tried: 0, solution: null, trace, timings: { h0Ms, loadMs: 0, hashMs: 0, chunksRead: 0, totalMs: h0Ms } };
   }
 
   /**

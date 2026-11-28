@@ -15,6 +15,7 @@ import { MiningIdentity } from '../../src/mining/identity.js';
 import { StubH0Hasher } from '../../src/mining/mining-math.js';
 import { HeldStorage } from '../../src/mining/held-storage.js';
 import { Miner } from '../../src/mining/miner.js';
+import { ScheduledMiner } from '../../src/mining/scheduled-miner.js';
 import { VdfSession, VdfChain } from '../../src/mining/vdf.js';
 import { SolutionOdds } from '../../src/mining/odds.js';
 import { ArweaveGateway } from '../../src/network/gateway.js';
@@ -107,7 +108,10 @@ class ServerMiner {
 
   /** Mines one step; returns true when a solution was found. */
   async mineStep(stepNumber, output) {
-    const report = await this.makeMiner().mineStep(this.session, stepNumber, output);
+    // The scheduled miner keeps plans waiting between steps when storage falls behind.
+    this.scheduledMiner ??= new ScheduledMiner({ miner: this.makeMiner() });
+    this.scheduledMiner.miner = this.makeMiner();
+    const report = await this.scheduledMiner.mineStep(this.session, stepNumber, output);
     this.lastMinedStep = Math.max(this.lastMinedStep, stepNumber);
     console.log(`step ${stepNumber}  h0 ${Bytes.toHex(report.h0).slice(0, 12)}  range1 ${report.range1Start}  range2 ${report.range2Start}  h1 ${report.noncesTried}  h2 ${report.h2Tried}`);
     if (!report.solution) return false;

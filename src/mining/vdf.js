@@ -68,9 +68,11 @@ export class VdfSession {
    * The VDF context a miner works in, taken from a block's nonce_limiter_info: the
    * seed for H0, the weave-size bound for recall ranges, the difficulty, and step
    * outputs. A block's `checkpoints` list holds one output per step, newest first.
+   * `tipStepNumber` is the tip block's own step: solutions for it or earlier steps can no
+   * longer make a block.
    */
-  constructor({ seed, nextSeed, partitionUpperBound, vdfDifficulty, latestStepNumber, stepOutputsNewestFirst, networkDiff, height, blockRewardWinston }) {
-    Object.assign(this, { seed, nextSeed, partitionUpperBound, vdfDifficulty, latestStepNumber, stepOutputsNewestFirst, networkDiff, height, blockRewardWinston });
+  constructor({ seed, nextSeed, partitionUpperBound, vdfDifficulty, latestStepNumber, stepOutputsNewestFirst, networkDiff, height, blockRewardWinston, tipStepNumber = latestStepNumber }) {
+    Object.assign(this, { seed, nextSeed, partitionUpperBound, vdfDifficulty, latestStepNumber, stepOutputsNewestFirst, networkDiff, height, blockRewardWinston, tipStepNumber });
   }
 
   static fromBlock(block) {

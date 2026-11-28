@@ -109,6 +109,11 @@ branch).
    packing slowed H0 (StepPace.packingEffect, in `src/mining/step-pace.js`). Done; a
    later page-story run mined 279 steps in its first 5 minutes while filling.
 
+## Mining from slow storage
+
+Every partition held is mined each step, and reads are scheduled by expected value per
+second of reading; see [SLOW-STORAGE-MINING.md](SLOW-STORAGE-MINING.md).
+
 ## User stories
 
 Each is checked by a script where it can be, and by the page-story screenshots.

@@ -46,6 +46,7 @@ export * from './mining/packing.js';
 export * from './mining/randomx.js';
 export * from './mining/recall-scheduler.js';
 export * from './mining/recall-simulation.js';
+export * from './mining/scheduled-miner.js';
 export * from './mining/step-pace.js';
 export * from './mining/step-sources.js';
 export * from './mining/storage-medium.js';

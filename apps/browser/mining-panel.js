@@ -3,6 +3,7 @@
 import { Bytes } from '../../src/core/bytes.js';
 import { ConsensusConstants } from '../../src/core/constants.js';
 import { Miner } from '../../src/mining/miner.js';
+import { ScheduledMiner } from '../../src/mining/scheduled-miner.js';
 import { VdfSession } from '../../src/mining/vdf.js';
 import { SolutionOdds } from '../../src/mining/odds.js';
 import { StorageSizing } from '../../src/mining/storage-sizing.js';
@@ -22,6 +23,16 @@ export class MiningPanel {
     return this.view.elements.aimCheckbox.checked || Number(this.view.elements.easeSelect.value) !== 1;
   }
 
+  /**
+   * The ScheduledMiner, kept between steps (it holds the plans still waiting), with a
+   * Miner made from the current settings each time.
+   */
+  scheduledMiner() {
+    this.scheduledMinerState ??= new ScheduledMiner({ miner: this.makeMiner() });
+    this.scheduledMinerState.miner = this.makeMiner();
+    return this.scheduledMinerState;
+  }
+
   /** A Miner with the test settings, and whatever the network's rules allow on top (a localnet's). */
   makeMiner() {
     const allowed = this.network.rules.minerAllowance();
@@ -37,9 +48,10 @@ export class MiningPanel {
   async mineOne(stepNumber, output, source) {
     // Packing work queued in the RandomX worker as the step begins: its H0 may wait for it.
     const packingBusy = (this.randomxHost?.queuedCount ?? 0) > 0;
-    const report = await this.makeMiner().mineStep(this.session, stepNumber, output);
+    const report = await this.scheduledMiner().mineStep(this.session, stepNumber, output);
     this.stepsMined++;
     this.pace.record(report.timings, { packingBusy });
+    this.waitingRangeReads = report.waitingPlans ?? 0;
     this.lastMinedStep = Math.max(this.lastMinedStep, stepNumber);
     this.view.setText('stepsMined', this.stepsMined.toLocaleString());
     this.view.addStepRow(report, source, () => this.explorer.show(report));
@@ -343,7 +355,8 @@ export class MiningPanel {
     const seconds = SolutionOdds.expectedSecondsPerSolution(odds);
     this.view.setText('expectedWait', PageView.formatDuration(seconds));
     const { fullSpeedSeconds, factors } = SolutionOdds.waitBreakdown({ ...odds, quotaBytes: this.storageQuotaBytes });
-    const pace = this.running ? `Measured pace: ${stepsPerSecond.toFixed(2)} steps a second. ${this.pace.describe(SolutionOdds.NETWORK_STEPS_PER_SECOND)}${this.vdfServerNote()}` : 'Assumes the network\'s pace of one step a second until mining starts.';
+    const behind = this.waitingRangeReads ? ` Storage is behind: ${this.waitingRangeReads} range reads wait, and those likely to pay most are read first (two-chunk chances before one-chunk ones, near reads before far).` : '';
+    const pace = this.running ? `Measured pace: ${stepsPerSecond.toFixed(2)} steps a second. ${this.pace.describe(SolutionOdds.NETWORK_STEPS_PER_SECOND)}${behind}${this.vdfServerNote()}` : 'Assumes the network\'s pace of one step a second until mining starts.';
     this.view.setText('limitHeadline', `${partitionNumbers.length > 1 ? `Mining ${partitionNumbers.length} partitions each step (${partitionNumbers.join(', ')}). ` : ''}A miner holding one whole partition and the whole weave would wait about ${PageView.formatDuration(fullSpeedSeconds)}. Each shortfall below multiplies that; they compound. ${pace}`);
     this.view.fillLimits(factors);
     const hitChance = SolutionOdds.heldRangeHitChance(odds);
