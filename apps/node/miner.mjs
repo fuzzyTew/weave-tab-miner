@@ -3,12 +3,14 @@
 //   node apps/node/miner.mjs --address <43-char address> [--partition 62] [--chunks 16]
 //                       [--vdf server|local|replay] [--sample data/sample-block.json]
 //                       [--stub-randomx] [--test-ease 1000000000] [--aim-at-held]
-//                       [--store /path/to/folder]
+//                       [--store /path/to/folder] [--medium nvme|hard-drive|usb-flash|disc-library]
 //
 // --sample uses a saved block (and its two chunks) instead of the network.
 // --stub-randomx swaps real RandomX for SHA-256 stand-ins (fast, but finds nothing real).
 // --store keeps packed chunks in that folder (FileChunkStore), so they outlast the run and
 // can live on any drive; without it they are held in memory for this run only.
+// --medium plans reads for that kind of drive (StorageMedium presets, positions in weave
+// order as the store keeps them); without it, read times are measured as mining goes.
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -20,6 +22,7 @@ import { HeldStorage } from '../../src/mining/held-storage.js';
 import { Miner } from '../../src/mining/miner.js';
 import { ScheduledMiner } from '../../src/mining/scheduled-miner.js';
 import { FileChunkStore } from './file-chunk-store.mjs';
+import { StorageMedium } from '../../src/mining/storage-medium.js';
 import { VdfSession, VdfChain } from '../../src/mining/vdf.js';
 import { SolutionOdds } from '../../src/mining/odds.js';
 import { ArweaveGateway } from '../../src/network/gateway.js';
@@ -32,7 +35,7 @@ class CommandLineOptions {
   /**
    * `--name value` pairs and bare `--flag`s, with defaults.
    */
-  static DEFAULTS = { partition: null, chunks: '8', vdf: 'server', sample: null, testEase: '1', aimAtHeld: false, stubRandomx: false, address: null, store: null };
+  static DEFAULTS = { partition: null, chunks: '8', vdf: 'server', sample: null, testEase: '1', aimAtHeld: false, stubRandomx: false, address: null, store: null, medium: null };
 
   static parse(argv) {
     const options = { ...CommandLineOptions.DEFAULTS };
@@ -122,10 +125,19 @@ class ServerMiner {
     });
   }
 
+  /** The StorageMedium --medium names (kebab-case of a preset), or null to measure. */
+  namedMedium() {
+    if (!this.options.medium) return null;
+    const presets = StorageMedium.presets(Number(this.session.partitionUpperBound));
+    const key = this.options.medium.replace(/-([a-z])/g, (_, letter) => letter.toUpperCase());
+    if (!presets[key]) throw new Error(`unknown --medium ${this.options.medium}; known: ${Object.keys(presets).map((name) => name.replace(/[A-Z]/g, (letter) => `-${letter.toLowerCase()}`)).join(', ')}`);
+    return presets[key];
+  }
+
   /** Mines one step; returns true when a solution was found. */
   async mineStep(stepNumber, output) {
     // The scheduled miner keeps plans waiting between steps when storage falls behind.
-    this.scheduledMiner ??= new ScheduledMiner({ miner: this.makeMiner() });
+    this.scheduledMiner ??= new ScheduledMiner({ miner: this.makeMiner(), medium: this.namedMedium() });
     this.scheduledMiner.miner = this.makeMiner();
     const report = await this.scheduledMiner.mineStep(this.session, stepNumber, output);
     this.lastMinedStep = Math.max(this.lastMinedStep, stepNumber);

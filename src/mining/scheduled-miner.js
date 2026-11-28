@@ -13,16 +13,19 @@ export class ScheduledMiner {
    * the same plans as Miner.mineStep would; slower storage reads what pays most first
    * (see RecallScheduler) and leaves the rest waiting, until a new block drops them.
    *
-   * The medium is measured, not assumed: browser storage has no visible layout, so it is
-   * positionless, with each range read costing what reads have recently cost here (a
-   * moving average, MEASURE_WEIGHT given to the newest). `stepBudgetSeconds` is how long
-   * to read before giving the next step its turn. `clock()` gives seconds.
+   * By default the medium is measured, not assumed: browser storage has no visible layout,
+   * so it is positionless, with each range read costing what reads have recently cost here
+   * (a moving average, MEASURE_WEIGHT given to the newest). A `medium` given (a
+   * StorageMedium preset, for files kept in weave order) is used as it is, with
+   * `learnMedium` false. `stepBudgetSeconds` is how long to read before giving the next
+   * step its turn. `clock()` gives seconds.
    */
   static MEASURE_WEIGHT = 0.2;
 
-  constructor({ miner, stepBudgetSeconds = 1, clock = () => performance.now() / 1000, medium = StorageMedium.measured({ secondsPerRead: 0.005 }) }) {
-    Object.assign(this, { miner, stepBudgetSeconds, clock, medium });
-    this.scheduler = new RecallScheduler({ storage: miner.storage, medium });
+  constructor({ miner, stepBudgetSeconds = 1, clock = () => performance.now() / 1000, medium = null }) {
+    const learnMedium = medium === null;
+    Object.assign(this, { miner, stepBudgetSeconds, clock, learnMedium, medium: medium ?? StorageMedium.measured({ secondsPerRead: 0.005 }) });
+    this.scheduler = new RecallScheduler({ storage: miner.storage, medium: this.medium });
   }
 
   /**
@@ -57,7 +60,7 @@ export class ScheduledMiner {
 
   /** Moves the medium's cost per range read toward what this plan's reads took. */
   measure(report, rangeReads) {
-    if (!report.timings.chunksRead) return; // in memory already: says nothing of the medium
+    if (!this.learnMedium || !report.timings.chunksRead) return; // a named medium, or in memory already
     const secondsPerRead = report.timings.loadMs / 1000 / rangeReads;
     this.medium.seekBaseSeconds += ScheduledMiner.MEASURE_WEIGHT * (secondsPerRead - this.medium.seekBaseSeconds);
   }
