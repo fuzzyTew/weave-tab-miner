@@ -4,20 +4,13 @@
 import { readFileSync } from 'node:fs';
 import { Bytes } from '../src/core/bytes.js';
 import { DataItem } from '../src/wallet/bundle.js';
+import { TestCase } from './test-case.mjs';
 
-class DataItemTest {
-  run() {
-    return this.check().then((failures) => { process.exitCode = failures ? 1 : 0; });
-  }
-
-  async check() {
+class DataItemTest extends TestCase {
+  async run() {
     const fixture = JSON.parse(readFileSync(new URL('./fixtures/data-item.json', import.meta.url), 'utf8'));
     const referenceBytes = Uint8Array.from(Buffer.from(fixture.base64, 'base64'));
-    let failures = 0;
-    const report = (name, passed, detail = '') => {
-      if (!passed) failures++;
-      console.log(`${passed ? 'PASS' : 'FAIL'}  ${name}${detail ? ' — ' + detail : ''}`);
-    };
+    const report = this.report.bind(this);
 
     const parsed = await DataItem.parseAndVerify(referenceBytes);
     report('arbundles item verifies', parsed.valid);
@@ -33,7 +26,7 @@ class DataItemTest {
     const tampered = referenceBytes.slice();
     tampered[tampered.length - 1] ^= 1;
     report('a changed byte fails verification', !(await DataItem.parseAndVerify(tampered)).valid);
-    return failures;
+    this.finish();
   }
 }
 

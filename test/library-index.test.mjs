@@ -4,8 +4,9 @@
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { TestCase } from './test-case.mjs';
 
-class LibraryIndexTest {
+class LibraryIndexTest extends TestCase {
   static SOURCE = fileURLToPath(new URL('../src', import.meta.url));
 
   /** Every module path under src/, relative to it, except the index and workers. */
@@ -20,15 +21,16 @@ class LibraryIndexTest {
   async run() {
     const index = readFileSync(join(LibraryIndexTest.SOURCE, 'index.js'), 'utf8');
     const missing = LibraryIndexTest.modules().filter((path) => !index.includes(`'./${path}'`));
-    console.log(`${missing.length ? 'FAIL' : 'PASS'}  src/index.js exports every module${missing.length ? ` — missing: ${missing.join(', ')}` : ''}`);
+    this.report('src/index.js exports every module', !missing.length, missing.length ? `missing: ${missing.join(', ')}` : '');
     let loaded = false;
+    let failure = '';
     try {
       loaded = Object.keys(await import('../src/index.js')).length > 0;
     } catch (error) {
-      console.log(`      ${error.message}`);
+      failure = error.message;
     }
-    console.log(`${loaded ? 'PASS' : 'FAIL'}  importing the whole library works`);
-    process.exitCode = missing.length || !loaded ? 1 : 0;
+    this.report('importing the whole library works', loaded, failure);
+    this.finish();
   }
 }
 

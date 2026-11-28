@@ -3,8 +3,9 @@
 // chunks are fetched in order from its seeded start. Run: node test/network-target.test.mjs
 import { NetworkTarget } from '../src/network/network-target.js';
 import { Miner } from '../src/mining/miner.js';
+import { TestCase } from './test-case.mjs';
 
-class NetworkTargetTest {
+class NetworkTargetTest extends TestCase {
   run() {
     const mainnet = NetworkTarget.fromPageAddress('file:///tmp/weave-tab-miner.html');
     const localnet = NetworkTarget.fromPageAddress('file:///tmp/weave-tab-miner.html?localnet=http://127.0.0.1:1985/');
@@ -17,12 +18,8 @@ class NetworkTargetTest {
       ['a localnet\'s chunks are fetched in order through its seeded bytes', positions.length === 84 && positions[1] === 262144n],
       ['the mainnet fetches the positions it is given', [...mainnet.chunkPositions(0n, [5n, 9n][Symbol.iterator](), 262144)].join() === '5,9'],
     ];
-    let failures = 0;
-    for (const [name, passed] of checks) {
-      if (!passed) failures++;
-      console.log(`${passed ? 'PASS' : 'FAIL'}  ${name}`);
-    }
-    process.exitCode = failures ? 1 : 0;
+    for (const [name, passed] of checks) this.report(name, passed);
+    this.finish();
   }
 }
 

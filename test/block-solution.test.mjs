@@ -9,14 +9,15 @@ import { BlockSolution } from '../src/blocks/solution.js';
 import { Bytes } from '../src/core/bytes.js';
 import { MiningIdentity } from '../src/mining/identity.js';
 import { StoredRandomx } from './file-result-store.mjs';
+import { TestCase } from './test-case.mjs';
 
-class BlockSolutionTest {
+class BlockSolutionTest extends TestCase {
   static COMPARED_FIELDS = ['nonce', 'hash', 'recall_byte', 'partition_number', 'poa', 'chunk_hash', 'unpacked_chunk_hash', 'packing_difficulty', 'replica_format'];
   static TWO_CHUNK_FIELDS = ['recall_byte2', 'poa2', 'chunk2_hash', 'unpacked_chunk2_hash'];
 
   constructor(fixturesDirectory) {
+    super();
     this.fixturesDirectory = fixturesDirectory;
-    this.failures = 0;
   }
 
   async run() {
@@ -45,11 +46,10 @@ class BlockSolutionTest {
           h0Hasher, entropySource,
         });
         const differing = compared.filter((field) => JSON.stringify(solution[field]) !== JSON.stringify(child[field]));
-        if (differing.length) this.failures++;
-        console.log(`${differing.length ? 'FAIL' : 'PASS'}  block ${child.height}, ${chunkName}: ${twoChunks ? 'two' : 'one'}-chunk solution fields match the node's${differing.length ? ' — differ: ' + differing.join(', ') : ''}`);
+        this.report(`block ${child.height}, ${chunkName}: ${twoChunks ? 'two' : 'one'}-chunk solution fields match the node's`, !differing.length, differing.length ? `differ: ${differing.join(', ')}` : '');
       }
     }
-    process.exitCode = this.failures ? 1 : 0;
+    this.finish();
   }
 }
 

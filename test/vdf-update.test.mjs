@@ -5,8 +5,9 @@
 import { Bytes } from '../src/core/bytes.js';
 import { VdfServerPool, VdfStepRecord, VdfUpdate } from '../src/network/vdf-client.js';
 import { VdfSession } from '../src/mining/vdf.js';
+import { TestCase } from './test-case.mjs';
 
-class VdfUpdateTest {
+class VdfUpdateTest extends TestCase {
   static encodeInt(value) {
     if (value === 0n) return new Uint8Array([0]);
     let hex = value.toString(16);
@@ -76,15 +77,11 @@ class VdfUpdateTest {
     const unreachable = await VdfServerPool.connect(['http://127.0.0.1:9'], { timeoutMs: 2000 });
     checks.push(['connecting to no answering server gives no pool and each one\'s reason', unreachable.pool === null && unreachable.failures.length === 1 && /could not connect/.test(unreachable.failures[0].reason)]);
 
-    let failures = 0;
-    for (const [name, passed] of checks) {
-      console.log(`${passed ? 'PASS' : 'FAIL'}  ${name}`);
-      if (!passed) failures++;
-    }
+    for (const [name, passed] of checks) this.report(name, passed);
     let threw = false;
     try { VdfUpdate.parse(body.subarray(0, 100)); } catch { threw = true; }
-    console.log(`${threw ? 'PASS' : 'FAIL'}  truncated update is refused`);
-    process.exitCode = failures === 0 && threw ? 0 : 1;
+    this.report('truncated update is refused', threw);
+    this.finish();
   }
 }
 

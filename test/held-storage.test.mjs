@@ -6,18 +6,11 @@ import { HeldStorage } from '../src/mining/held-storage.js';
 import { Replica29Layout } from '../src/mining/packing.js';
 import { Miner } from '../src/mining/miner.js';
 import { StubH0Hasher } from '../src/mining/mining-math.js';
+import { TestCase } from './test-case.mjs';
 
-class HeldStorageTest {
-  run() {
-    return this.check().then((failures) => { process.exitCode = failures ? 1 : 0; });
-  }
-
-  async check() {
-    let failures = 0;
-    const report = (name, passed, detail = '') => {
-      if (!passed) failures++;
-      console.log(`${passed ? 'PASS' : 'FAIL'}  ${name}${detail ? ' — ' + detail : ''}`);
-    };
+class HeldStorageTest extends TestCase {
+  async run() {
+    const report = this.report.bind(this);
     const chunkSize = ConsensusConstants.DATA_CHUNK_SIZE;
     const base = ConsensusConstants.STRICT_DATA_SPLIT_THRESHOLD;
     const endOffset = (index) => base + BigInt((index + 1) * chunkSize);
@@ -77,7 +70,7 @@ class HeldStorageTest {
       unaligned.chunkForByte(1000n)?.[0] === 1 && unaligned.chunkForByte(1000n + bucket)?.[0] === 2
       && unaligned.chunkForByte(1000n + 2n * bucket) === null && unaligned.chunkForByte(1000n + 4n * bucket + 5n)?.[0] === 3
       && unaligned.chunkForByte(999n) === null);
-    return failures;
+    this.finish();
   }
 }
 

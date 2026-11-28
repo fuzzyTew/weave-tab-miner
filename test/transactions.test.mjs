@@ -4,21 +4,17 @@ import { createRequire } from 'node:module';
 import { randomBytes } from 'node:crypto';
 import { pathToFileURL } from 'node:url';
 import path from 'node:path';
+import { TestCase } from './test-case.mjs';
 
 const require = createRequire(import.meta.url);
 const Arweave = require('arweave');
 const arweaveMerkle = require('arweave/node/lib/merkle');
 
-class TransactionCrossCheck {
+class TransactionCrossCheck extends TestCase {
   constructor() {
+    super();
     this.moduleUrl = (name) => new URL(`../src/${name}`, import.meta.url).href;
     this.arweave = Arweave.init({});
-    this.failures = 0;
-  }
-
-  check(name, passed, detail = '') {
-    console.log(`${passed ? 'PASS' : 'FAIL'}  ${name}${detail ? ' — ' + detail : ''}`);
-    if (!passed) this.failures++;
   }
 
   async run() {
@@ -30,12 +26,12 @@ class TransactionCrossCheck {
     for (const size of [1, 1000, 262144, 262244, 600000, 786432, 1048576 + 5]) {
       const data = new Uint8Array(randomBytes(size));
       const expected = await arweaveMerkle.computeRootHash(data);
-      this.check(`data_root for ${size} bytes matches arweave-js`, Bytes.equal(DataMerkle.root(data), new Uint8Array(expected)));
+      this.report(`data_root for ${size} bytes matches arweave-js`, Bytes.equal(DataMerkle.root(data), new Uint8Array(expected)));
     }
 
     const jwk = await this.arweave.wallets.generate();
     const wallet = await ArweaveWallet.fromJwk(jwk);
-    this.check('address from a keyfile matches arweave-js', wallet.address === await this.arweave.wallets.jwkToAddress(jwk), wallet.address);
+    this.report('address from a keyfile matches arweave-js', wallet.address === await this.arweave.wallets.jwkToAddress(jwk), wallet.address);
 
     const data = new TextEncoder().encode('a small permanent record');
     const anchor = Bytes.toBase64Url(new Uint8Array(randomBytes(48)));
@@ -46,20 +42,19 @@ class TransactionCrossCheck {
     for (const [name, value] of tags) theirs.addTag(name, value);
     const theirSignatureData = await theirs.getSignatureData();
     const ourSignatureData = await ours.signatureData(wallet.ownerBytes);
-    this.check('signature data (deep hash) matches arweave-js', Bytes.equal(ourSignatureData, new Uint8Array(theirSignatureData)));
+    this.report('signature data (deep hash) matches arweave-js', Bytes.equal(ourSignatureData, new Uint8Array(theirSignatureData)));
 
     await ours.sign(wallet);
     const ourJson = ours.toJson();
     const reloaded = this.arweave.transactions.fromRaw({ ...ourJson });
-    this.check('arweave-js verifies our signed transaction', await this.arweave.transactions.verify(reloaded), `id ${ours.id}`);
-    this.check('our JSON id equals arweave-js id rule', ourJson.id === Bytes.toBase64Url(new Uint8Array(await this.arweave.crypto.hash(Bytes.fromBase64Url(ourJson.signature)))));
+    this.report('arweave-js verifies our signed transaction', await this.arweave.transactions.verify(reloaded), `id ${ours.id}`);
+    this.report('our JSON id equals arweave-js id rule', ourJson.id === Bytes.toBase64Url(new Uint8Array(await this.arweave.crypto.hash(Bytes.fromBase64Url(ourJson.signature)))));
 
     const generated = await ArweaveWallet.generate();
     const exported = await generated.exportJwk();
-    this.check('generated wallet exports a keyfile arweave-js accepts', await this.arweave.wallets.jwkToAddress(exported) === generated.address, generated.address);
+    this.report('generated wallet exports a keyfile arweave-js accepts', await this.arweave.wallets.jwkToAddress(exported) === generated.address, generated.address);
 
-    console.log(this.failures === 0 ? 'all checks passed' : `${this.failures} check(s) failed`);
-    process.exitCode = this.failures === 0 ? 0 : 1;
+    this.finish();
   }
 }
 

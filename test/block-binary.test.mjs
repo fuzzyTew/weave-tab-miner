@@ -4,11 +4,12 @@
 // Run: node test/block-binary.test.mjs [fixtures directory]   (default: ./localnet_fixtures)
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { BlockBinary } from '../src/blocks/binary.js';
+import { TestCase } from './test-case.mjs';
 
-class BlockBinaryTest {
+class BlockBinaryTest extends TestCase {
   constructor(fixturesDirectory) {
+    super();
     this.fixturesDirectory = fixturesDirectory;
-    this.failures = 0;
   }
 
   run() {
@@ -25,10 +26,9 @@ class BlockBinaryTest {
       for (let index = 0; index < Math.max(ours.length, theirs.length); index++) {
         if (ours[index] !== theirs[index]) { firstDifference = index; break; }
       }
-      if (firstDifference >= 0) this.failures++;
-      console.log(`${firstDifference < 0 ? 'PASS' : 'FAIL'}  block ${child.height}: ${ours.length} bytes${firstDifference < 0 ? ', identical to the node\'s' : `, first difference at byte ${firstDifference} of ${theirs.length}`}`);
+      this.report(`block ${child.height}: ${ours.length} bytes, identical to the node's`, firstDifference < 0, firstDifference < 0 ? '' : `first difference at byte ${firstDifference} of ${theirs.length}`);
     }
-    process.exitCode = this.failures ? 1 : 0;
+    this.finish();
   }
 }
 

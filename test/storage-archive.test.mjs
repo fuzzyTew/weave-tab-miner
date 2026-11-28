@@ -1,14 +1,11 @@
 // test/storage-archive.test.mjs — round-trips packed chunks through PackedChunkArchive and
 // checks that damaged or foreign files are refused. Run: node test/storage-archive.test.mjs
 import { PackedChunkArchive } from '../src/storage/chunk-store.js';
+import { TestCase } from './test-case.mjs';
 
-class ArchiveTest {
+class ArchiveTest extends TestCase {
   async run() {
-    let failures = 0;
-    const report = (name, passed, detail = '') => {
-      if (!passed) failures++;
-      console.log(`${passed ? 'PASS' : 'FAIL'}  ${name}${detail ? ' — ' + detail : ''}`);
-    };
+    const report = this.report.bind(this);
     const address = 'wYnRY0GUYWkoisS45Djguy5DZ5Xt3z1bE0KDPnq66c4';
     const entries = [3n, 7n, 123456789012345n].map((offset, index) => [offset, new Uint8Array(PackedChunkArchive.CHUNK_SIZE).fill(index + 1)]);
     const blob = PackedChunkArchive.toBlob(address, entries);
@@ -39,7 +36,7 @@ class ArchiveTest {
       missing = error.message;
     }
     report('a chunk missing from storage stops the export with its offset', /chunk at 1 is missing/.test(missing), missing);
-    process.exitCode = failures ? 1 : 0;
+    this.finish();
   }
 }
 

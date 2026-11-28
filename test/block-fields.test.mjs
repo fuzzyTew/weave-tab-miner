@@ -6,11 +6,12 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { BlockTimeHistory } from '../src/blocks/history.js';
 import { NextBlockFields } from '../src/blocks/fields.js';
 import { Bytes } from '../src/core/bytes.js';
+import { TestCase } from './test-case.mjs';
 
-class BlockFieldsTest {
+class BlockFieldsTest extends TestCase {
   constructor(fixturesDirectory) {
+    super();
     this.fixturesDirectory = fixturesDirectory;
-    this.failures = 0;
   }
 
   run() {
@@ -24,11 +25,11 @@ class BlockFieldsTest {
         parent: parent.block, parentBlockTimeHistory: BlockTimeHistory.fromBinary(Bytes.fromBase64Url(parent.blockTimeHistory)), timestamp: child.timestamp,
       });
       const differing = Object.entries(fields).filter(([field, value]) => JSON.stringify(value) !== JSON.stringify(child[field]));
-      if (differing.length) this.failures++;
-      console.log(`${differing.length ? 'FAIL' : 'PASS'}  block ${child.height}: ${Object.keys(fields).length} fields from its parent${differing.length ? ' — differ: ' + differing.map(([field, value]) => `${field} ${JSON.stringify(value)} vs ${JSON.stringify(child[field])}`).join('; ') : ` (reward ${fields.reward})`}`);
+      this.report(`block ${child.height}: ${Object.keys(fields).length} fields from its parent`, !differing.length,
+        differing.length ? `differ: ${differing.map(([field, value]) => `${field} ${JSON.stringify(value)} vs ${JSON.stringify(child[field])}`).join('; ')}` : `reward ${fields.reward}`);
     }
     this.checkEndowmentBranch();
-    process.exitCode = this.failures ? 1 : 0;
+    this.finish();
   }
 
   /** The top-up from the endowment pool, which the fixtures never need: worked by hand. */
@@ -40,8 +41,7 @@ class BlockFieldsTest {
     const short = NextBlockFields.reward({ ...base, endowmentPool: 5n });
     const passed = topped.reward === expected && topped.endowmentPool === 10n ** 20n - (expected - inflation)
       && short.endowmentPool === 0n && short.debtSupply === expected - inflation - 5n && short.kryderMultiplier === 2n && short.kryderLatch === 1n;
-    if (!passed) this.failures++;
-    console.log(`${passed ? 'PASS' : 'FAIL'}  the endowment tops up a short reward, and its shortfall becomes debt and doubles Kryder+`);
+    this.report('the endowment tops up a short reward, and its shortfall becomes debt and doubles Kryder+', passed);
   }
 }
 

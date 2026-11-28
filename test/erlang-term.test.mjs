@@ -5,8 +5,9 @@
 // Run: node test/erlang-term.test.mjs
 import { ErlangTerm } from '../src/network/erlang-term.js';
 import { NodeClient } from '../src/network/node-client.js';
+import { TestCase } from './test-case.mjs';
 
-class ErlangTermTest {
+class ErlangTermTest extends TestCase {
   static atom(name) {
     return [119, name.length, ...new TextEncoder().encode(name)];
   }
@@ -40,12 +41,8 @@ class ErlangTermTest {
       ['a short-form account: address, bignum balance, last transaction', wallets[0].balance === '123456789012345' && wallets[0].last_tx === 'Bwc' && wallets[0].denomination === undefined],
       ['a long-form account: denomination and mining permission', wallets[1].balance === '5' && wallets[1].denomination === 1 && wallets[1].mining_permission === false],
     ];
-    let failures = 0;
-    for (const [name, passed] of checks) {
-      if (!passed) failures++;
-      console.log(`${passed ? 'PASS' : 'FAIL'}  ${name}`);
-    }
-    process.exitCode = failures ? 1 : 0;
+    for (const [name, passed] of checks) this.report(name, passed);
+    this.finish();
   }
 }
 

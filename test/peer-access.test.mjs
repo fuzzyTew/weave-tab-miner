@@ -4,17 +4,9 @@
 // Run: node test/peer-access.test.mjs
 import { createServer } from 'node:http';
 import { PeerAccess } from '../src/network/peers.js';
+import { TestCase } from './test-case.mjs';
 
-class PeerAccessTest {
-  constructor() {
-    this.failures = 0;
-  }
-
-  report(name, passed) {
-    if (!passed) this.failures++;
-    console.log(`${passed ? 'PASS' : 'FAIL'}  ${name}`);
-  }
-
+class PeerAccessTest extends TestCase {
   async run() {
     // A server without CORS headers: no-cors probing must still count its answer.
     const server = createServer((request, response) => response.end('{}'));
@@ -25,7 +17,7 @@ class PeerAccessTest {
     this.report('no answering address counts as blocked', !(await PeerAccess.detectMixedContent([closed], { timeoutMs: 2000 })));
     this.report('https addresses are not probes', !(await PeerAccess.detectMixedContent(['https://127.0.0.1:1/info'])));
     server.close();
-    process.exitCode = this.failures ? 1 : 0;
+    this.finish();
   }
 }
 

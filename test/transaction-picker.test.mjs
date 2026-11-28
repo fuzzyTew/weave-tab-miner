@@ -10,8 +10,9 @@ import { Bytes } from '../src/core/bytes.js';
 import { AccountTree } from '../src/blocks/account-tree.js';
 import { ChainState } from '../src/blocks/assembler.js';
 import { TransactionPicker } from '../src/blocks/transaction-picker.js';
+import { TestCase } from './test-case.mjs';
 
-class TransactionPickerTest {
+class TransactionPickerTest extends TestCase {
   static sha256(bytes) {
     return new Uint8Array(createHash('sha256').update(bytes).digest());
   }
@@ -65,13 +66,9 @@ class TransactionPickerTest {
       ['the account tree is left as it was', Bytes.toBase64Url(await tree.rootHash()) === before],
       ['knowing no recent blocks, one anchored to its sender\'s last transaction is still picked', await this.pickedWithNoRecentBlocks(state, good)],
     ];
-    let failures = 0;
-    for (const [name, passed] of checks) {
-      if (!passed) failures++;
-      console.log(`${passed ? 'PASS' : 'FAIL'}  ${name}`);
-    }
-    if (failures) console.log(JSON.stringify(rejected));
-    process.exitCode = failures ? 1 : 0;
+    for (const [name, passed] of checks) this.report(name, passed);
+    if (this.failures) console.log(JSON.stringify(rejected));
+    this.finish();
   }
 }
 

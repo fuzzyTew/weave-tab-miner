@@ -13,17 +13,13 @@ import { HeldStorage } from '../src/mining/held-storage.js';
 import { Miner } from '../src/mining/miner.js';
 import { VdfSession } from '../src/mining/vdf.js';
 import { RandomxDirectHost, RandomxH0Hasher, RandomxSquaredEntropySource } from '../src/mining/randomx.js';
+import { TestCase } from './test-case.mjs';
 
-class RandomxBlockTests {
+class RandomxBlockTests extends TestCase {
   constructor(directory) {
+    super();
     this.directory = directory;
     this.block = JSON.parse(readFileSync(join(directory, '../data/sample-block.json'), 'utf8'));
-    this.failures = 0;
-  }
-
-  check(name, passed, detail = '') {
-    console.log(`${passed ? 'PASS' : 'FAIL'}  ${name}${detail ? ' — ' + detail : ''}`);
-    if (!passed) this.failures++;
   }
 
   loadRandomx() {
@@ -57,7 +53,7 @@ class RandomxBlockTests {
       const slice = entropy.subarray(Replica29Layout.sliceIndex(endOffset) * size, (Replica29Layout.sliceIndex(endOffset) + 1) * size);
       const unpacked = Bytes.fromBase64Url(this.block[proof].unpacked_chunk).subarray(subChunkIndex * size, (subChunkIndex + 1) * size);
       const packed = unpacked.map((byte, index) => byte ^ slice[index]);
-      this.check(`${proof}: unpacked sub-chunk ${subChunkIndex} XOR its RX2 entropy slice equals the block's packed sub-chunk`,
+      this.report(`${proof}: unpacked sub-chunk ${subChunkIndex} XOR its RX2 entropy slice equals the block's packed sub-chunk`,
         Bytes.equal(packed, Bytes.fromBase64Url(this.block[proof].chunk)), `entropy in ${seconds.toFixed(1)} s`);
     }
   }
@@ -78,12 +74,12 @@ class RandomxBlockTests {
     const report = await miner.mineStep(session, session.latestStepNumber, Bytes.fromBase64Url(this.block.nonce_limiter_info.output));
 
     const [recallByte1] = [report.trace.firstHeldNonce?.recallByte1];
-    this.check('H0 places recall range 1 so that nonce lands on the block recall_byte', recallByte1 !== undefined
+    this.report('H0 places recall range 1 so that nonce lands on the block recall_byte', recallByte1 !== undefined
       && Replica29Layout.bucketEndOffsetForByte(recallByte1) === Replica29Layout.bucketEndOffsetForByte(BigInt(this.block.recall_byte)));
-    this.check('the miner finds the block\'s own solution', report.solution?.nonce === this.nonce && Bytes.equal(report.solution.hash, Bytes.fromBase64Url(this.block.hash)),
+    this.report('the miner finds the block\'s own solution', report.solution?.nonce === this.nonce && Bytes.equal(report.solution.hash, Bytes.fromBase64Url(this.block.hash)),
       report.solution ? `${report.solution.kind} at nonce ${report.solution.nonce}` : 'no solution');
     const h2 = report.trace.firstHeldNonce?.h2;
-    this.check('H2 preimage equals the block hash_preimage', Boolean(h2) && report.solution?.nonce === this.nonce
+    this.report('H2 preimage equals the block hash_preimage', Boolean(h2) && report.solution?.nonce === this.nonce
       && Bytes.equal(Sha256.hash(report.h0, Bytes.fromBase64Url(this.block.hash_preimage)), Bytes.fromBase64Url(this.block.hash)));
   }
 
@@ -92,8 +88,7 @@ class RandomxBlockTests {
     const identity = MiningIdentity.fromAddress(this.block.reward_addr);
     await this.testMiningStep(identity, new RandomxH0Hasher(host));
     await this.testPacking(new RandomxSquaredEntropySource(host), identity.addressBytes);
-    console.log(this.failures === 0 ? 'all checks passed' : `${this.failures} check(s) failed`);
-    process.exitCode = this.failures === 0 ? 0 : 1;
+    this.finish();
   }
 }
 
