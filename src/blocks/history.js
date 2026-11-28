@@ -4,6 +4,7 @@
 import { Bytes } from '../core/bytes.js';
 import { Sha256 } from '../core/sha256.js';
 import { DeepHash } from '../wallet/transaction.js';
+import { ConsensusConstants } from '../core/constants.js';
 
 export class SerializedInt {
   /** ar_serialize:encode_int(N, 8): a one-byte length, then N big-endian with no leading zeros. */
@@ -16,9 +17,8 @@ export class SerializedInt {
 export class BlockTimeHistory {
   /**
    * Recent blocks' { blockInterval, vdfInterval, chunkCount }, newest first
-   * (ar_block_time_history.erl). The hash covers the latest HISTORY_BLOCKS of them.
+   * (ar_block_time_history.erl). The hash covers the latest ConsensusConstants.BLOCK_TIME_HISTORY_BLOCKS of them.
    */
-  static HISTORY_BLOCKS = 30 * 24 * 30;
 
   constructor(entries) {
     this.entries = entries;
@@ -53,7 +53,7 @@ export class BlockTimeHistory {
 
   /** SHA-256 over the latest entries oldest first, then their count (ar_block_time_history:hash). */
   hash() {
-    const latest = this.entries.slice(0, BlockTimeHistory.HISTORY_BLOCKS);
+    const latest = this.entries.slice(0, ConsensusConstants.BLOCK_TIME_HISTORY_BLOCKS);
     const parts = [];
     for (let index = latest.length - 1; index >= 0; index--) {
       const { blockInterval, vdfInterval, chunkCount } = latest[index];
@@ -72,12 +72,10 @@ export class BlockTimeHistory {
 }
 
 export class BlockHistoryHashes {
-  /** The protocol's largest difficulty, 2^256 (?MAX_DIFF). */
-  static MAX_DIFF = 1n << 256n;
 
   /** ar_difficulty:get_hash_rate_fixed_ratio after 2.8: MAX_DIFF div (MAX_DIFF - diff). */
   static hashRate(diff) {
-    return BlockHistoryHashes.MAX_DIFF / (BlockHistoryHashes.MAX_DIFF - BigInt(diff));
+    return ConsensusConstants.MAX_DIFF / (ConsensusConstants.MAX_DIFF - BigInt(diff));
   }
 
   /**

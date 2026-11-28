@@ -16,6 +16,10 @@ export class ConsensusConstants {
   static STRICT_DATA_SPLIT_THRESHOLD = 30_607_159_107_830n;
   static POA1_DIFF_MULTIPLIER = 100n;
   static MAX_DIFF = 1n << 256n;
+  static TARGET_BLOCK_TIME_SECONDS = 120;
+  /** Blocks whose times the block time history covers (?BLOCK_TIME_HISTORY_BLOCKS: 30 days). */
+  static BLOCK_TIME_HISTORY_BLOCKS = 30 * 24 * 30;
+  static GIB = 1n << 30n;
   static VDF_CHECKPOINT_COUNT_IN_STEP = 25;
   static NONCE_LIMITER_RESET_FREQUENCY = 1200;
 

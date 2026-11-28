@@ -1,9 +1,9 @@
 // src/blocks/fields.js — the plain fields of the next block, computed from its parent: height,
 // links to the parent, cumulative difficulty, the reward, and the pools and prices carried
 // forward. Step 3 of docs/TODO.md "Turn a solution into a block". Empty blocks only (no transactions).
-import { BlockTimeHistory } from './history.js';
 import { DifficultyRetarget, PriceAdjustment } from './adjustments.js';
 import { BlockTransactions } from './block-transactions.js';
+import { ConsensusConstants } from '../core/constants.js';
 
 export class Inflation {
   /**
@@ -15,10 +15,9 @@ export class Inflation {
   static PRECISION = 24;
   static GENESIS_TOKENS = 55000000n;
   static WINSTON_PER_AR = 1000000000000n;
-  static TARGET_BLOCK_TIME = 120;
 
   static blocksPerYear() {
-    return BigInt(Math.floor((60 * 60 * 24 * 365) / Inflation.TARGET_BLOCK_TIME));
+    return BigInt(Math.floor((60 * 60 * 24 * 365) / ConsensusConstants.TARGET_BLOCK_TIME_SECONDS));
   }
 
   /** ar_fraction:natural_exponent: e^(dividend/divisor) as [dividend, divisor]. */
@@ -47,10 +46,7 @@ export class Inflation {
 }
 
 export class NextBlockFields {
-  /** The protocol's largest difficulty, 2^256 (?MAX_DIFF). */
-  static MAX_DIFF = 1n << 256n;
   static N_REPLICATIONS = 20n; // from fork 2.6
-  static GIB = 1n << 30n;
   static RESET_KRYDER_PLUS_LATCH_THRESHOLD = 10_000_000_000_000_000n; // 10,000 AR (ar_pricing.hrl)
 
   /**
@@ -58,9 +54,9 @@ export class NextBlockFields {
    * mean of the parent's latest HISTORY_BLOCKS intervals, rounded down.
    */
   static blockInterval(parentBlockTimeHistory) {
-    const latest = parentBlockTimeHistory.entries.slice(0, BlockTimeHistory.HISTORY_BLOCKS);
-    if (latest.length < BlockTimeHistory.HISTORY_BLOCKS) return 120n;
-    return latest.reduce((total, entry) => total + entry.blockInterval, 0n) / BigInt(BlockTimeHistory.HISTORY_BLOCKS);
+    const latest = parentBlockTimeHistory.entries.slice(0, ConsensusConstants.BLOCK_TIME_HISTORY_BLOCKS);
+    if (latest.length < ConsensusConstants.BLOCK_TIME_HISTORY_BLOCKS) return BigInt(ConsensusConstants.TARGET_BLOCK_TIME_SECONDS);
+    return latest.reduce((total, entry) => total + entry.blockInterval, 0n) / BigInt(ConsensusConstants.BLOCK_TIME_HISTORY_BLOCKS);
   }
 
   /**
@@ -73,7 +69,7 @@ export class NextBlockFields {
     // Transaction fees: the miner's share joins the inflation reward, the rest the pool.
     const base = Inflation.winston(height) + minerFeeShare;
     const endowmentPool = poolBefore + endowmentFeeShare;
-    const expected = NextBlockFields.N_REPLICATIONS * weaveSize * pricePerGibMinute * blockInterval / (60n * NextBlockFields.GIB);
+    const expected = NextBlockFields.N_REPLICATIONS * weaveSize * pricePerGibMinute * blockInterval / (60n * ConsensusConstants.GIB);
     if (base >= expected) return { reward: base, endowmentPool, debtSupply, kryderLatch, kryderMultiplier };
     const take = expected - base;
     const poolShort = take > endowmentPool;
@@ -130,7 +126,7 @@ export class NextBlockFields {
       last_retarget,
       diff: newDiff,
       previous_cumulative_diff: parent.cumulative_diff,
-      cumulative_diff: (BigInt(parent.cumulative_diff) + NextBlockFields.MAX_DIFF / (NextBlockFields.MAX_DIFF - diff)).toString(),
+      cumulative_diff: (BigInt(parent.cumulative_diff) + ConsensusConstants.MAX_DIFF / (ConsensusConstants.MAX_DIFF - diff)).toString(),
       reward: rewardFields.reward.toString(),
       reward_pool: rewardFields.endowmentPool.toString(),
       debt_supply: rewardFields.debtSupply.toString(),

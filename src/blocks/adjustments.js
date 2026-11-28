@@ -3,16 +3,16 @@
 // (ar_pricing:recalculate_price_per_gib_minute). Rules for new blocks only: every fork
 // so far is past, so the special cases at fork heights are left out.
 import { Denomination } from '../core/denomination.js';
+import { ConsensusConstants } from '../core/constants.js';
 
 export class DifficultyRetarget {
   /**
    * Every RETARGET_BLOCKS heights the difficulty scales so those blocks would have taken
-   * TARGET_BLOCK_TIME each, unless they already took within one block time of it
+   * the target block time (ConsensusConstants.TARGET_BLOCK_TIME_SECONDS) each, unless they already took within one block time of it
    * (ar_retarget:calculate_difficulty/4). The retarget block's last_retarget is its own
    * timestamp. A localnet keeps the difficulty but still moves last_retarget.
    */
   static RETARGET_BLOCKS = 10;
-  static TARGET_BLOCK_TIME = 120n;
   /** ar_block:get_max_timestamp_deviation: JOIN_CLOCK_TOLERANCE · 2 + CLOCK_DRIFT_MAX, seconds. */
   static MAX_TIMESTAMP_DEVIATION = 35n;
   static MAX_DIFF = 1n << 256n;
@@ -36,10 +36,10 @@ export class DifficultyRetarget {
   static fields({ height, parent, timestamp, difficultyRetargets = true }) {
     if (!DifficultyRetarget.isRetargetHeight(height)) return { diff: parent.diff, last_retarget: parent.last_retarget };
     if (!difficultyRetargets) return { diff: parent.diff, last_retarget: timestamp };
-    const targetTime = BigInt(DifficultyRetarget.RETARGET_BLOCKS) * DifficultyRetarget.TARGET_BLOCK_TIME;
+    const targetTime = BigInt(DifficultyRetarget.RETARGET_BLOCKS) * BigInt(ConsensusConstants.TARGET_BLOCK_TIME_SECONDS);
     const elapsed = BigInt(timestamp) - BigInt(parent.last_retarget);
     const actualTime = elapsed > DifficultyRetarget.MAX_TIMESTAMP_DEVIATION ? elapsed : DifficultyRetarget.MAX_TIMESTAMP_DEVIATION;
-    const withinTolerance = actualTime < targetTime + DifficultyRetarget.TARGET_BLOCK_TIME && actualTime > targetTime - DifficultyRetarget.TARGET_BLOCK_TIME;
+    const withinTolerance = actualTime < targetTime + BigInt(ConsensusConstants.TARGET_BLOCK_TIME_SECONDS) && actualTime > targetTime - BigInt(ConsensusConstants.TARGET_BLOCK_TIME_SECONDS);
     const diff = withinTolerance ? BigInt(parent.diff) : DifficultyRetarget.scaleDiff(BigInt(parent.diff), targetTime, actualTime);
     return { diff: diff.toString(), last_retarget: timestamp };
   }
@@ -63,12 +63,7 @@ export class PriceAdjustment {
   static TRANSITION_END = 2_069_870;
   static TRANSITION_START_PRICE = 340n; // ?PRICE_2_7_2_PER_GIB_MINUTE_UPPER_BOUND
   static REWARD_HISTORY_BLOCKS = 3 * 30 * 24 * 30 + 50; // ar_rewards:reward_history_length, with the consensus window
-  static BLOCK_TIME_HISTORY_BLOCKS = 30 * 24 * 30;
-  static POA1_DIFF_MULTIPLIER = 100n;
   static LEGACY_RECALL_RANGE_SIZE = 104_857_600n; // get_recall_range_size(0): what the estimate uses
-  static DATA_CHUNK_SIZE = 262_144n;
-  static PARTITION_SIZE = 3_600_000_000_000n;
-  static GIB = 1n << 30n;
 
   static isAdjustmentHeight(height) {
     return height % PriceAdjustment.PRICE_ADJUSTMENT_FREQUENCY === 0;
@@ -91,14 +86,16 @@ export class PriceAdjustment {
     let vdfIntervalTotal = 0n;
     let oneChunkCount = 0n;
     let twoChunkCount = 0n;
-    for (const entry of parentBlockTimeHistory.entries.slice(0, PriceAdjustment.BLOCK_TIME_HISTORY_BLOCKS)) {
+    for (const entry of parentBlockTimeHistory.entries.slice(0, ConsensusConstants.BLOCK_TIME_HISTORY_BLOCKS)) {
       intervalTotal += entry.blockInterval;
       vdfIntervalTotal += entry.vdfInterval;
       if (entry.chunkCount === 1n) oneChunkCount++;
       else twoChunkCount++;
     }
 
-    const { POA1_DIFF_MULTIPLIER: poa1Mult, LEGACY_RECALL_RANGE_SIZE: rangeSize, DATA_CHUNK_SIZE: chunkSize } = PriceAdjustment;
+    const poa1Mult = ConsensusConstants.POA1_DIFF_MULTIPLIER;
+    const rangeSize = PriceAdjustment.LEGACY_RECALL_RANGE_SIZE;
+    const chunkSize = BigInt(ConsensusConstants.DATA_CHUNK_SIZE);
     const maxSolutionsPerPartition = (poa1Mult + 1n) * rangeSize / (chunkSize * poa1Mult);
     let solutionsPerPartitionPerStep = maxSolutionsPerPartition;
     if (oneChunkCount !== 0n) {
@@ -106,8 +103,8 @@ export class PriceAdjustment {
       if (estimated < solutionsPerPartitionPerStep) solutionsPerPartitionPerStep = estimated;
     }
     const atLeastOne = (value) => (value > 1n ? value : 1n);
-    return solutionsPerPartitionPerStep * vdfIntervalTotal * atLeastOne(rewardTotal) * PriceAdjustment.GIB * 60n
-      / (intervalTotal * atLeastOne(hashRateTotal) * PriceAdjustment.PARTITION_SIZE);
+    return solutionsPerPartitionPerStep * vdfIntervalTotal * atLeastOne(rewardTotal) * ConsensusConstants.GIB * 60n
+      / (intervalTotal * atLeastOne(hashRateTotal) * ConsensusConstants.PARTITION_SIZE);
   }
 
   /** ar_pricing:get_price_per_gib_minute: the estimate, blended in during the transition. */

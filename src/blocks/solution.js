@@ -10,7 +10,6 @@ import { SegmentWriter } from './hash.js';
 
 export class BlockSolution {
   /** Arweave's replica 2.9 packing, as block JSON names it. */
-  static PACKING_DIFFICULTY = 10;
   static REPLICA_FORMAT = 1;
 
   /**
@@ -64,7 +63,7 @@ export class BlockSolution {
   static async build({ addressBytes, vdfInfo, seed, recallByte, chunkJson, recallByte2, chunk2Json, nonce, h0Hasher, entropySource }) {
     const first = await BlockSolution.provenSubChunk({ addressBytes, recallByte, chunkJson, nonce, entropySource });
     const partitionNumber = Number(recallByte / ConsensusConstants.PARTITION_SIZE);
-    const h0 = await h0Hasher.hash(MiningMath.h0Preimage(Bytes.fromBase64Url(vdfInfo.output), partitionNumber, seed, addressBytes, BlockSolution.PACKING_DIFFICULTY));
+    const h0 = await h0Hasher.hash(MiningMath.h0Preimage(Bytes.fromBase64Url(vdfInfo.output), partitionNumber, seed, addressBytes, ConsensusConstants.REPLICA_2_9_PACKING_DIFFICULTY));
     const h1 = MiningMath.h1(h0, nonce, first.packedSubChunk);
     const second = recallByte2 === undefined ? null : await BlockSolution.provenSubChunk({ addressBytes, recallByte: recallByte2, chunkJson: chunk2Json, nonce, entropySource });
     const solutionHash = second ? MiningMath.h2(h1.hash, second.packedSubChunk, h0) : h1;
@@ -82,7 +81,7 @@ export class BlockSolution {
       ...(second ? { chunk2_hash: Bytes.toBase64Url(Sha256.hash(second.packedSubChunk)) } : {}),
       unpacked_chunk_hash: Bytes.toBase64Url(Sha256.hash(first.unpacked)),
       ...(second ? { unpacked_chunk2_hash: Bytes.toBase64Url(Sha256.hash(second.unpacked)) } : {}),
-      packing_difficulty: BlockSolution.PACKING_DIFFICULTY,
+      packing_difficulty: ConsensusConstants.REPLICA_2_9_PACKING_DIFFICULTY,
       replica_format: BlockSolution.REPLICA_FORMAT,
     };
   }
