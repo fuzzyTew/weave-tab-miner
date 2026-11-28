@@ -41,7 +41,10 @@ apps/node      a command-line miner
    │ uses everything below
 src/storage    IndexedDB stores (chunks, chain state), moving chunks between copies
 src/network    gateways, nodes, peers, VDF servers and spot checks, chunk fetching,
-               pending transactions, which network (mainnet or a localnet)
+               pending transactions, which network (mainnet or a localnet),
+               publishing (PublishingNode), filling (ChunkFiller)
+src/threshold  keys held as shares among devices: transports, the protocol driver,
+               ThresholdBlockKey (a block key whose signature parties make together)
 src/blocks     accounts, rewards, histories, VDF info, building, signing, checking,
                publishing and following blocks, picking transactions, network rules
 src/mining     VDF, packing, RandomX, held storage, the miner, odds
