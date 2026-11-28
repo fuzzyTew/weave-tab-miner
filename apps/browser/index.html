@@ -75,6 +75,19 @@
   .quick-start-stages { margin: 0; padding-left: 0; list-style: none; display: grid; gap: 3px; font-size: 0.9rem; }
   .quick-start-failed { color: var(--bad, #b33); }
   .quick-start-note { color: var(--muted); }
+  .earn-guide { border: 2px solid var(--rule); padding: 12px 16px; display: grid; gap: 8px; }
+  .earn-steps { margin: 0; padding-left: 0; list-style: none; display: grid; gap: 6px; }
+  .earn-steps li { padding-left: 1.6em; text-indent: -1.6em; }
+  .earn-mark { display: inline-block; width: 1.6em; text-indent: 0; font-weight: 700; }
+  .earn-done .earn-mark { color: var(--good); }
+  .earn-todo .earn-mark { color: var(--warn); }
+  .earn-note { color: var(--muted); }
+  .earn-next { margin: 0; font-weight: 600; color: var(--accent); border-left: 4px solid var(--accent); padding: 6px 10px; background: var(--panel); }
+  .lesson-diagram { width: 100%; max-width: 720px; height: auto; }
+  .lesson-boxes rect { fill: var(--panel); stroke: var(--accent); stroke-width: 2; }
+  .lesson-boxes text { fill: var(--ink); font-size: 15px; text-anchor: middle; }
+  .lesson-arrows path { stroke: var(--muted); stroke-width: 2; fill: none; }
+  .lesson-steps { display: grid; gap: 4px; }
   .saved-addresses { margin: 0; padding-left: 0; list-style: none; display: grid; gap: 4px; font-size: 0.85rem; }
   .saved-addresses li { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; overflow-wrap: anywhere; }
   input, textarea, select { box-sizing: border-box; max-width: 100%; }
@@ -164,6 +177,16 @@
     <p class="stage-note">Finds sources that answer here, loads the current block, fetches some data if none is held, and starts. Each step shows below as it goes, with what to do if one fails. Everything can be changed in the sections further down.</p>
     <div class="row"><button id="quickStartButton" class="primary" type="button">Start mining for the shared account</button></div>
     <ol class="quick-start-stages" id="quickStartStages"></ol>
+  </section>
+
+  <section class="earn-guide" aria-labelledby="earnHeading">
+    <h2 id="earnHeading">To earn AR here</h2>
+    <ol class="earn-steps" id="earnSteps"></ol>
+    <p class="earn-next" id="earnNext">Next: press the button above, or work through the numbered sections below.</p>
+    <details class="more"><summary>More storage, or another device?</summary>
+      <p class="stage-note" id="capacityNote">Start mining to measure this.</p>
+      <ul id="capacityChecks"></ul>
+    </details>
   </section>
 
   <section class="keep-copy" aria-labelledby="runHeading">
@@ -387,6 +410,38 @@
       <a id="recordLink" href="https://arweave.net" target="_blank" rel="noopener" class="address"></a>
     </section>
   </div>
+
+  <section class="lesson" aria-labelledby="lessonHeading">
+    <h2 id="lessonHeading">How a step is mined</h2>
+    <svg class="lesson-diagram" viewBox="0 0 720 120" role="img" aria-label="VDF step, then H0 per partition, then range 1 and range 2, then H1 and H2 tries, then the difficulty, then a block">
+      <g class="lesson-boxes">
+        <rect x="4" y="40" width="96" height="40" rx="6"/><text x="52" y="65">VDF step</text>
+        <rect x="124" y="40" width="96" height="40" rx="6"/><text x="172" y="65">H0</text>
+        <rect x="244" y="10" width="110" height="40" rx="6"/><text x="299" y="35">range 1</text>
+        <rect x="244" y="70" width="110" height="40" rx="6"/><text x="299" y="95">range 2</text>
+        <rect x="378" y="10" width="96" height="40" rx="6"/><text x="426" y="35">H1</text>
+        <rect x="378" y="70" width="96" height="40" rx="6"/><text x="426" y="95">H2</text>
+        <rect x="498" y="40" width="104" height="40" rx="6"/><text x="550" y="65">difficulty</text>
+        <rect x="626" y="40" width="90" height="40" rx="6"/><text x="671" y="65">block</text>
+      </g>
+      <g class="lesson-arrows">
+        <path d="M100 60 H124"/><path d="M220 60 L244 30"/><path d="M220 60 L244 90"/>
+        <path d="M354 30 H378"/><path d="M354 90 H378"/><path d="M426 50 V70"/>
+        <path d="M474 30 L498 55"/><path d="M474 90 L498 65"/><path d="M602 60 H626"/>
+      </g>
+    </svg>
+    <p class="stage-note">Told with the numbers of the latest step mined here, once there is one.</p>
+    <ol class="lesson-steps" id="lessonSteps">
+      <li><strong>The clock</strong> — the network's VDF gives a new step about every second: an output nobody can compute sooner.</li>
+      <li><strong>H0</strong> — for each partition held, H0 = RandomX(step output, partition, seed, your address).</li>
+      <li><strong>Two ranges</strong> — H0 picks range 1 inside that partition and range 2 anywhere in the weave: 10 chunks, 320 nonces each.</li>
+      <li><strong>Tries</strong> — each nonce names an 8 KiB sub-chunk of range 1; held, it gives an H1 try, and with its range-2 partner held, an H2 try.</li>
+      <li><strong>The difficulty</strong> — a hash under it is a solution; H2 passes 100 times as often as H1.</li>
+      <li><strong>A block</strong> — a solution becomes a signed block sent to nodes, before anyone else's next block.</li>
+      <li><strong>Why your own copy</strong> — held data is packed with entropy made from your address, so each miner holds its own copy.</li>
+      <li><strong>When storage is slow</strong> — the ranges likely to pay most are read first.</li>
+    </ol>
+  </section>
 
   <section aria-labelledby="stepsHeading">
     <h2 id="stepsHeading">Steps</h2>

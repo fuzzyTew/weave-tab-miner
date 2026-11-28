@@ -57,6 +57,7 @@ export class MiningPanel {
     this.view.addStepRow(report, source, () => this.explorer.show(report));
     if (report.noncesTried || !this.explorerShown) {
       this.explorer.show(report);
+      this.showLesson(report);
       this.explorerShown = true;
     }
     this.refreshSummary();
@@ -348,6 +349,7 @@ export class MiningPanel {
   refreshSummary() {
     this.view.setText('heldBytes', PageView.formatBytes(this.storage.byteCount));
     this.view.setText('heldChunks', `${this.storage.chunkCount} chunk${this.storage.chunkCount === 1 ? '' : 's'}`);
+    this.refreshGuide();
     if (!this.session) return;
     const stepsPerSecond = this.running ? this.pace.stepsPerSecond(SolutionOdds.NETWORK_STEPS_PER_SECOND) : SolutionOdds.NETWORK_STEPS_PER_SECOND;
     const partitionNumbers = this.storage.partitionsToMine(this.partitionNumber);

@@ -27,6 +27,7 @@ import { MiningPanel } from './mining-panel.js';
 import { RecordsPanel } from './records-panel.js';
 import { QuickStartPanel } from './quick-start-panel.js';
 import { PublishingPanel } from './publishing-panel.js';
+import { GuidePanel } from './guide-panel.js';
 import { VdfStepRecord } from '../../src/network/vdf-client.js';
 import { InstalledApp } from './installed-app.js';
 
@@ -36,7 +37,7 @@ class BrowserNodeApp {
    * running with `this` as the app, so panels share its state (view, gateway, storage…).
    * docs/ARCHITECTURE.md says why this is to become panels with their own state.
    */
-  static PANELS = [SourcesPanel, HoldingPanel, MiningPanel, RecordsPanel, QuickStartPanel, PublishingPanel];
+  static PANELS = [SourcesPanel, HoldingPanel, MiningPanel, RecordsPanel, QuickStartPanel, PublishingPanel, GuidePanel];
 
   static includePanels() {
     for (const panel of BrowserNodeApp.PANELS) {
