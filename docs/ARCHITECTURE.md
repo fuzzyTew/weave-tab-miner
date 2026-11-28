@@ -39,14 +39,17 @@ These come from the earlier software-architecture discussion and from this proje
 apps/browser   the page: app.js and six panels mixed into it
 apps/node      a command-line miner
    │ uses everything below
+src/group      mining as a group: membership, evidence of misconduct, shares, payouts
 src/storage    IndexedDB stores (chunks, chain state), moving chunks between copies
 src/network    gateways, nodes, peers, VDF servers and spot checks, chunk fetching,
                pending transactions, which network (mainnet or a localnet),
                publishing (PublishingNode), filling (ChunkFiller)
 src/threshold  keys held as shares among devices: transports, the protocol driver,
-               ThresholdBlockKey (a block key whose signature parties make together)
+               ThresholdBlockKey (a block key whose signature parties make together),
+               cggmp24 key making, presigning and signing, presignature stores
 src/blocks     accounts, rewards, histories, VDF info, building, signing, checking,
-               publishing and following blocks, picking transactions, network rules
+               publishing and following blocks, picking transactions, network rules,
+               checking solutions and their Merkle proofs
 src/mining     VDF, packing, RandomX, held storage, the miner, odds
 src/wallet     keys, transactions, ANS-104 data items
 src/core       bytes, SHA-256/384, secp256k1, constants, citations
