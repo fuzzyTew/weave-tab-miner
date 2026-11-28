@@ -8,8 +8,8 @@ export class ThresholdBlockParty {
   /**
    * Party `partyIndex` (its index at key generation) of a shared block key. `engine` is a
    * Cggmp24Engine and `keyShare` this party's share. `requests` is a transport among all
-   * the parties, numbered by key index, carrying requests to sign and refusals;
-   * `transportFor(executionIdHex, position)` gives the transport for one signing run.
+   * the parties, numbered by key index, carrying requests and refusals;
+   * `transportFor(runIdHex, position)` gives the transport for one protocol run.
    * `guard` is this device's DoubleSigningGuard: every party checks it before taking
    * part, so no quorum can sign two blocks for one place in the chain while enough
    * guards are honest. `problemWith(block)` answers why this party will not sign a block
@@ -17,46 +17,97 @@ export class ThresholdBlockParty {
    * should check the block's solution, since a signed junk block still uses up its
    * height in every honest guard.
    *
-   * Messages on `requests`: { kind: 'sign-block', requestId, block, signers } and
-   * { kind: 'refused', requestId, reason }. The transport must authenticate senders and
-   * should encrypt (docs/ARCHITECTURE.md, "Transports must be authenticated").
+   * `presignatures` (a PresignatureStore, or null) holds presignatures made ahead with
+   * keepPresigned: with one for the signers, a block is signed in one round (milliseconds)
+   * instead of every round (seconds). A block found while none is ready, or that another
+   * signer has no copy of, is signed the slow way.
+   *
+   * Messages on `requests`: { kind: 'sign-block', requestId, block, signers,
+   * presignatureId (or null) }, { kind: 'presign', requestId, signers } and { kind:
+   * 'refused', requestId, reason }. The transport must authenticate senders and should
+   * encrypt (docs/ARCHITECTURE.md, "Transports must be authenticated").
    */
-  constructor({ engine, keyShare, partyIndex, requests, transportFor, guard, problemWith = () => null, timeoutMs = 60_000 }) {
-    Object.assign(this, { engine, keyShare, partyIndex, requests, transportFor, guard, problemWith, timeoutMs });
-    this.running = new Map(); // request id -> AbortController of a signing run this party is in
+  constructor({ engine, keyShare, partyIndex, requests, transportFor, guard, presignatures = null, problemWith = () => null, timeoutMs = 60_000 }) {
+    Object.assign(this, { engine, keyShare, partyIndex, requests, transportFor, guard, presignatures, problemWith, timeoutMs });
+    this.running = new Map(); // request id -> AbortController of a run this party is in
     requests.onMessage((message) => this.receive(message));
   }
 
   /** Signs `block` (block JSON, unsigned) with the parties `signers` (key indices, this one among them). */
   async sign(block, signers) {
-    const requestId = crypto.randomUUID();
-    this.requests.send({ to: null, payload: { kind: 'sign-block', requestId, block, signers } });
-    return this.signAlongside({ requestId, block, signers });
+    const presignatureId = this.presignatures?.firstIdFor(signers) ?? null;
+    try {
+      return await this.request({ kind: 'sign-block', block, signers, presignatureId });
+    } catch (error) {
+      // A signer without that presignature: every copy used here is gone, so sign afresh.
+      if (!presignatureId || !/holds no presignature/.test(error.message)) throw error;
+      return this.request({ kind: 'sign-block', block, signers, presignatureId: null });
+    }
+  }
+
+  /**
+   * Makes presignatures until this party holds `count` for each set in `signerSets` (key
+   * indices, this party in each). Call it when mining starts and after each block: it
+   * costs about one signing's work per presignature, while nothing is waiting on it.
+   */
+  async keepPresigned(signerSets, count = 1) {
+    for (const signers of signerSets) {
+      while (this.presignatures.countFor(signers) < count) await this.request({ kind: 'presign', signers });
+    }
+  }
+
+  /** Asks the other signers to run `request` (see the constructor) and runs this party's side. */
+  request(request) {
+    const payload = { ...request, requestId: crypto.randomUUID() };
+    this.requests.send({ to: null, payload });
+    return this.joinRun(payload);
   }
 
   receive({ from, payload }) {
     if (payload?.kind === 'refused') {
-      this.running.get(payload.requestId)?.abort(new Error(`party ${from} refused to sign: ${payload.reason}`));
+      this.running.get(payload.requestId)?.abort(new Error(`party ${from} refused: ${payload.reason}`));
       return;
     }
-    if (payload?.kind !== 'sign-block' || !payload.signers.includes(this.partyIndex)) return;
-    this.signAlongside(payload).catch(() => {}); // the refusal, if any, was sent from within
+    if (payload?.signers?.includes(this.partyIndex) && ThresholdBlockParty.WORK[payload.kind]) {
+      this.joinRun(payload).catch(() => {}); // the refusal, if any, was sent from within
+    }
   }
 
-  /** Takes part in one signing run, telling every other party at once if it will not. */
-  async signAlongside({ requestId, block, signers }) {
+  /** The method that does each kind of request's work here. */
+  static WORK = { 'sign-block': 'signBlock', presign: 'presign' };
+
+  /**
+   * Runs this party's side of `request`, telling every other party at once if it fails
+   * here, and stopping at once if another party says it failed there.
+   */
+  async joinRun(request) {
     const refusal = new AbortController();
-    this.running.set(requestId, refusal);
+    this.running.set(request.requestId, refusal);
     try {
-      const problem = this.problemWith(block);
-      if (problem) throw new Error(problem);
-      const signer = this.engine.signer({ keyShare: this.keyShare, partyIndex: this.partyIndex, signers, transportFor: this.transportFor, timeoutMs: this.timeoutMs, signal: refusal.signal });
-      return await new BlockSigner({ key: new ThresholdBlockKey({ signer }), guard: this.guard }).sign(block);
+      return await this[ThresholdBlockParty.WORK[request.kind]](request, refusal.signal);
     } catch (error) {
-      if (!refusal.signal.aborted) this.requests.send({ to: null, payload: { kind: 'refused', requestId, reason: error.message } });
+      if (!refusal.signal.aborted) this.requests.send({ to: null, payload: { kind: 'refused', requestId: request.requestId, reason: error.message } });
       throw refusal.signal.aborted ? refusal.signal.reason : error;
     } finally {
-      this.running.delete(requestId);
+      this.running.delete(request.requestId);
     }
+  }
+
+  async signBlock({ block, signers, presignatureId = null }, signal) {
+    const problem = this.problemWith(block);
+    if (problem) throw new Error(problem);
+    const shared = { keyShare: this.keyShare, partyIndex: this.partyIndex, signers, transportFor: this.transportFor, timeoutMs: this.timeoutMs, signal };
+    const signer = presignatureId
+      ? this.engine.presignedSigner({ ...shared, presignatures: this.presignatures, presignatureId })
+      : this.engine.signer(shared);
+    return new BlockSigner({ key: new ThresholdBlockKey({ signer }), guard: this.guard }).sign(block);
+  }
+
+  async presign({ requestId, signers }, signal) {
+    const presignature = await this.engine.presign({
+      keyShare: this.keyShare, partyIndex: this.partyIndex, signers, presignatureId: requestId,
+      transport: this.transportFor(requestId, signers.indexOf(this.partyIndex)), timeoutMs: this.timeoutMs, signal,
+    });
+    this.presignatures.add({ id: requestId, signers, presignature });
   }
 }

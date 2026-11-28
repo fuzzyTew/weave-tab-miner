@@ -73,6 +73,7 @@ export * from './storage/chunk-store.js';
 export * from './storage/saved-chunk-index.js';
 export * from './storage/storage-allowance.js';
 export * from './threshold/cggmp24-engine.js';
+export * from './threshold/presignature-store.js';
 export * from './threshold/protocol-driver.js';
 export * from './threshold/threshold-key.js';
 export * from './threshold/transports.js';

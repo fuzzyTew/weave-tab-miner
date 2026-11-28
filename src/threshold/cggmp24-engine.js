@@ -69,23 +69,25 @@ export class Cggmp24Engine {
   }
 
   /**
-   * A threshold signer for ThresholdBlockKey: { publicKey, sign(digest) → { r, s } }, as
+   * A threshold signer for ThresholdBlockKey: { publicKey, sign(message) → { r, s } }, as
    * party `partyIndex` (its index at key generation) among `signers` (the indices of the
    * `threshold` parties that sign, in the same order for all of them).
    * `transportFor(executionIdHex, position)` gives the transport for one signing run, in
    * which parties are numbered by their position in `signers`, not their key index.
    * `signal` (an AbortSignal) ends a signing run at once: when another party refuses.
-   * The execution id is SHA-256 of the digest and the signers: signing one digest twice
-   * with the same signers repeats it, which the protocol tolerates only as the same run;
-   * a caller signing one digest again should give `idSuffix` something new.
+   * The execution id is SHA-256 of the message's digest and the signers: signing one
+   * message twice with the same signers repeats it, which the protocol tolerates only as
+   * the same run; a caller signing one message again should give `idSuffix` something new.
+   * This runs every round of signing (about 15 s in WebAssembly); presignedSigner is the
+   * one-round way.
    */
   signer({ keyShare, partyIndex, signers, transportFor, timeoutMs, signal = null, idSuffix = '' }) {
     const engine = this;
-    const position = signers.indexOf(partyIndex);
-    if (position < 0) throw new Error(`party ${partyIndex} is not among the signers ${signers.join(', ')}`);
+    const position = Cggmp24Engine.positionOf(partyIndex, signers);
     return {
       publicKey: engine.publicKeyOf(keyShare),
-      async sign(digest) {
+      async sign(message) {
+        const digest = Sha256.hash(message);
         const executionId = Sha256.hash(digest, new TextEncoder().encode(`/sign/${signers.join(',')}${idSuffix}`));
         const transport = transportFor(Bytes.toHex(executionId), position);
         try {
@@ -101,7 +103,88 @@ export class Cggmp24Engine {
     };
   }
 
+  /**
+   * Runs presigning as party `partyIndex` among `signers` over `transport` (parties
+   * numbered by position in `signers`), resolving this party's presignature (JSON text;
+   * secret, and for one message only). Every round of signing but the last: about as slow
+   * as signing itself, run ahead while there is time. `presignatureId` (text) names this
+   * presignature among all of them, and so must never repeat.
+   */
+  async presign({ keyShare, partyIndex, signers, presignatureId, transport, timeoutMs, signal = null }) {
+    const position = Cggmp24Engine.positionOf(partyIndex, signers);
+    const executionId = new TextEncoder().encode(`/presign/${presignatureId}`);
+    const presignature = await ProtocolDriver.run({
+      machine: Cggmp24Engine.machine(this.bindings.ThresholdSession.presign(executionId, position, Uint16Array.from(signers), keyShare)),
+      transport, timeoutMs, signal,
+    });
+    return JSON.stringify(presignature);
+  }
+
+  /**
+   * A one-round signer for ThresholdBlockKey, from presignature `presignatureId` that
+   * party `partyIndex` and the rest of `signers` made together: sign(message) takes the
+   * presignature out of `presignatures` (a PresignatureStore) for good, sends this
+   * party's partial signature to the others over `transportFor(runIdHex, position)`, and
+   * combines everyone's. A partial that does not match its signer's commitment fails the
+   * signing with that signer named (cheating, or broken).
+   */
+  presignedSigner({ keyShare, partyIndex, signers, presignatures, presignatureId, transportFor, timeoutMs, signal = null }) {
+    const engine = this;
+    const position = Cggmp24Engine.positionOf(partyIndex, signers);
+    return {
+      publicKey: engine.publicKeyOf(keyShare),
+      async sign(message) {
+        const presignature = presignatures.take(presignatureId);
+        if (!presignature) throw new Error(`party ${partyIndex} holds no presignature ${presignatureId}`);
+        const partial = JSON.parse(engine.bindings.issuePartialSignature(presignature, message));
+        const transport = transportFor(Bytes.toHex(Sha256.hash(new TextEncoder().encode(`/presigned/${presignatureId}`))), position);
+        try {
+          const partials = await ProtocolDriver.run({ machine: new PartialSignatureExchange({ position, signerCount: signers.length, partial }), transport, timeoutMs, signal });
+          const { r, s } = JSON.parse(engine.bindings.combinePartialSignatures(presignature, JSON.stringify(partials), message));
+          return { r: Bytes.fromHex(r), s: Bytes.fromHex(s) };
+        } catch (error) {
+          const cheat = /signer position (\d+)/.exec(error.message ?? String(error));
+          throw cheat ? new Error(`party ${signers[Number(cheat[1])]} sent a bad partial signature: cheating or broken`) : error;
+        } finally {
+          transport.close?.();
+        }
+      },
+    };
+  }
+
+  static positionOf(partyIndex, signers) {
+    const position = signers.indexOf(partyIndex);
+    if (position < 0) throw new Error(`party ${partyIndex} is not among the signers ${signers.join(', ')}`);
+    return position;
+  }
+
   static idBytes(executionId) {
     return typeof executionId === 'string' ? new TextEncoder().encode(executionId) : executionId;
+  }
+}
+
+export class PartialSignatureExchange {
+  /**
+   * The one round of signing with a presignature, as a ProtocolDriver machine: sends this
+   * signer's partial signature to every other signer, and outputs all `signerCount`
+   * partials in signing order once they are in.
+   */
+  constructor({ position, signerCount, partial }) {
+    Object.assign(this, { position, signerCount });
+    this.partials = new Array(signerCount).fill(null);
+    this.partials[position] = partial;
+    this.sent = false;
+  }
+
+  proceed() {
+    if (!this.sent) {
+      this.sent = true;
+      return { send: { to: null, payload: { partial: this.partials[this.position] } } };
+    }
+    return this.partials.every(Boolean) ? { output: this.partials } : { wait: true };
+  }
+
+  receive({ from, payload }) {
+    if (from >= 0 && from < this.signerCount && from !== this.position) this.partials[from] = payload.partial;
   }
 }
