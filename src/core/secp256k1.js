@@ -1,8 +1,8 @@
 // src/core/secp256k1.js — the secp256k1 elliptic curve, enough to recover a signer's public key
 // from a signature, as Arweave nodes do for transactions signed with such keys (their owner
-// field is left empty; ar_wallet:recover_key). Plain BigInt arithmetic: a few milliseconds
-// per recovery, fine for the handful of such transactions in a block. It recovers keys
-// only; nothing here signs, so timing leaks do not matter.
+// field is left empty; ar_wallet:recover_key), and for blocks signed with such keys. Plain
+// BigInt arithmetic in Jacobian coordinates: a few milliseconds per recovery. It recovers
+// keys only; nothing here signs, so timing leaks do not matter.
 import { Bytes } from './bytes.js';
 import { Sha256 } from './sha256.js';
 
@@ -31,30 +31,81 @@ export class Secp256k1 {
     return result;
   }
 
-  /** The multiplicative inverse, by Fermat's little theorem (the moduli are prime). */
+  /**
+   * The multiplicative inverse, by the extended Euclidean algorithm: tens of times faster
+   * in BigInt than Fermat's little theorem (a 256-step power), which matters because
+   * inverses were most of a recovery's time.
+   */
   static inverse(value, modulus) {
-    return Secp256k1.power(value, modulus - 2n, modulus);
+    let [previous, current] = [Secp256k1.mod(value, modulus), modulus];
+    let [previousFactor, currentFactor] = [1n, 0n];
+    while (current !== 0n) {
+      const quotient = previous / current;
+      [previous, current] = [current, previous - quotient * current];
+      [previousFactor, currentFactor] = [currentFactor, previousFactor - quotient * currentFactor];
+    }
+    if (previous !== 1n) throw new Error('no inverse: the value shares a factor with the modulus');
+    return Secp256k1.mod(previousFactor, modulus);
   }
 
-  /** Affine point addition; null is the point at infinity. */
-  static add(left, right) {
+  /*
+   * Points in Jacobian coordinates, { x, y, z } standing for the affine point (x/z², y/z³):
+   * adding and doubling then need no inverse, and one inverse turns the result back
+   * (toAffine). null is the point at infinity. Formulas for curves with a = 0, as here
+   * (Bernstein and Lange's Explicit-Formulas Database: dbl-2009-l, add-2007-bl).
+   */
+
+  static jacobian(point) {
+    return point && { x: point.x, y: point.y, z: 1n };
+  }
+
+  static toAffine(point) {
     const { P, mod, inverse } = Secp256k1;
+    if (!point || point.z === 0n) return null;
+    const zInverse = inverse(point.z, P);
+    const zInverseSquared = mod(zInverse * zInverse, P);
+    return { x: mod(point.x * zInverseSquared, P), y: mod(point.y * zInverseSquared * zInverse, P) };
+  }
+
+  static double(point) {
+    const { P, mod } = Secp256k1;
+    if (!point || point.y === 0n) return null;
+    const xSquared = mod(point.x * point.x, P);
+    const ySquared = mod(point.y * point.y, P);
+    const yFourth = mod(ySquared * ySquared, P);
+    const d = mod(2n * ((point.x + ySquared) ** 2n - xSquared - yFourth), P);
+    const e = 3n * xSquared;
+    const x = mod(e * e - 2n * d, P);
+    return { x, y: mod(e * (d - x) - 8n * yFourth, P), z: mod(2n * point.y * point.z, P) };
+  }
+
+  static add(left, right) {
+    const { P, mod } = Secp256k1;
     if (!left) return right;
     if (!right) return left;
-    if (left.x === right.x && mod(left.y + right.y, P) === 0n) return null;
-    const slope = left.x === right.x
-      ? mod(3n * left.x * left.x * inverse(2n * left.y, P), P)
-      : mod((right.y - left.y) * inverse(mod(right.x - left.x, P), P), P);
-    const x = mod(slope * slope - left.x - right.x, P);
-    return { x, y: mod(slope * (left.x - x) - left.y, P) };
+    const leftZSquared = mod(left.z * left.z, P);
+    const rightZSquared = mod(right.z * right.z, P);
+    const u1 = mod(left.x * rightZSquared, P);
+    const u2 = mod(right.x * leftZSquared, P);
+    const s1 = mod(left.y * rightZSquared * right.z, P);
+    const s2 = mod(right.y * leftZSquared * left.z, P);
+    const h = mod(u2 - u1, P);
+    const rise = mod(s2 - s1, P);
+    if (h === 0n) return rise === 0n ? Secp256k1.double(left) : null;
+    const hSquared = mod(h * h, P);
+    const hCubed = mod(h * hSquared, P);
+    const v = mod(u1 * hSquared, P);
+    const x = mod(rise * rise - hCubed - 2n * v, P);
+    return { x, y: mod(rise * (v - x) - s1 * hCubed, P), z: mod(left.z * right.z * h, P) };
   }
 
+  /** scalar × point (affine in, Jacobian out), by doubling and adding. */
   static multiply(point, scalar) {
     let result = null;
-    let addend = point;
+    let addend = Secp256k1.jacobian(point);
     for (let rest = Secp256k1.mod(scalar, Secp256k1.N); rest > 0n; rest >>= 1n) {
       if (rest & 1n) result = Secp256k1.add(result, addend);
-      addend = Secp256k1.add(addend, addend);
+      addend = Secp256k1.double(addend);
     }
     return result;
   }
@@ -85,7 +136,7 @@ export class Secp256k1 {
     if ((y & 1n) !== BigInt(recoveryId & 1)) y = P - y;
     const digest = Bytes.toBigInt(Sha256.hash(message));
     const rInverse = inverse(r, N);
-    const key = Secp256k1.add(Secp256k1.multiply({ x, y }, mod(s * rInverse, N)), Secp256k1.multiply(G, mod(-digest * rInverse, N)));
+    const key = Secp256k1.toAffine(Secp256k1.add(Secp256k1.multiply({ x, y }, mod(s * rInverse, N)), Secp256k1.multiply(G, mod(-digest * rInverse, N))));
     if (!key) throw new Error('the signature recovers no key');
     return Secp256k1.compressed(key);
   }
