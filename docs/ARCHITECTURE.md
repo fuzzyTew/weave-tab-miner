@@ -137,7 +137,7 @@ Each is checked by a script where it can be, and by the page-story screenshots.
   README's layout lists each module. Missing: a short guide with one example per task.
 - **(Later) An app keeping its users' data.** See the storage library below.
 
-## Next: threshold signing as its own module
+## Threshold signing, its own module
 
 Tabs sharing a key on different devices could each sign a block at one height, which
 gets the key banned. A threshold key fixes this by construction: a block needs a quorum
@@ -158,12 +158,35 @@ of devices to sign, so only one block per height can get a signature.
   concatenates modules, so noble's top-level names must not clash with ours).
   Copying has costs (porting forward, no history of its own): the pinned dev dependency
   and the byte-identity test keep the link to the registry's copy and its versions.
-- **Where it goes.** `src/threshold/`, with no Arweave imports: a `ThresholdSigner`
-  interface (key generation among parties, signing a message) and a transport interface
-  (messages in, messages out). First implementation: one party holding the whole key,
-  marked as a stub, so `BlockSigner` takes a signer interface instead of a wallet. Then
-  the WebAssembly scheme over a test transport between tabs (BroadcastChannel), then
-  over libp2p between devices.
+- **Where it is.** `src/threshold/`, with no Arweave imports. Transports (memory, and
+  BroadcastChannel between tabs) carry `{from, to, payload}`; `ProtocolDriver` runs any
+  protocol shaped as a step machine (`proceed()` → send, wait, output or error;
+  `receive(message)`) over one, failing fast when a party goes quiet; `ThresholdBlockKey`
+  turns a signer (`publicKey`, `sign(digest)` → `{r, s}`) into a block key, finding the
+  recovery id itself. `SinglePartySigner` is the stub (1 of 1). The real scheme is
+  `cggmp24` (MIT/Apache-2.0; the renamed `cggmp21`, whose lineage Kudelski audited; an
+  alpha, because 0.6's big integers need GMP, which does not build for WebAssembly) in
+  `threshold/cggmp24-wasm`, a small Rust crate exposing key making and signing as JSON
+  step sessions. CI builds it to WebAssembly and checks the copy in
+  `vendor/threshold-cggmp24` is that build; `Cggmp24Engine` drives it.
+- **Transports must be authenticated.** The protocol trusts each message's `from`, and
+  some messages carry secrets meant for one party: a transport between devices must
+  authenticate every message and encrypt the point-to-point ones (libp2p's Noise
+  channels do both). BroadcastChannel needs neither only because it never leaves one
+  browser.
+- **Signing a block together.** `ThresholdBlockParty` (`src/network/`) is one device's
+  part: it asks the others to sign a block it mined, and signs when asked, each party
+  running its own `BlockSigner` with its own `DoubleSigningGuard`, so a competing block
+  is refused by any honest party in the quorum, and the refusal ends the run for all at
+  once. Tested with the fixture shares: 2 of 3 sign a localnet block that passes
+  BlockVerifier, and a competing one is refused.
+- **Next.** Signing takes about 15 s in WebAssembly (both parties in one thread; 2.3 s
+  natively), too slow to publish a found block in time. cggmp24 can presign: the slow
+  rounds run ahead, while mining, and signing a found block is then one quick round.
+  After that: a co-signer that checks a block's solution before signing (a signed junk
+  block still uses up its height in every honest guard), key making in the page (primes
+  take about a minute per party, so make them ahead, in a worker), and libp2p between
+  devices.
 - **Mirroring the official node.** Where a p2p client needs something the node does not
   offer (peers that are not HTTP servers, say), propose it upstream rather than diverge.
 

@@ -19,7 +19,7 @@ Larger tasks, each opening to its steps. In order of what matters next:
 | A simple page | started: storage slider, notes folded; user-story review with screenshots next |
 | VDF access and troubleshooting | servers merged; no help yet when none answer |
 | Organize for maintenance | review in docs/ARCHITECTURE.md: panels sharing state, app logic to move into the library, packing starving mining |
-| Mining together over p2p | planned (docs/ARCHITECTURE.md): secp256k1 block signing, then `src/threshold/` with threshold ECDSA |
+| Mining together over p2p | 2-of-3 threshold ECDSA (cggmp24, WebAssembly) signs localnet blocks in tests, about 15 s each; presigning, page key making and libp2p next |
 | Mine for a pool | not started |
 | Network-agnostic design | tried and reverted; plan below |
 
