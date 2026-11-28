@@ -144,13 +144,20 @@ export class Cggmp24Engine {
         if (!presignature) throw new Error(`party ${partyIndex} holds no presignature ${presignatureId}`);
         const partial = JSON.parse(engine.bindings.issuePartialSignature(presignature, message));
         const transport = transportFor(Bytes.toHex(Sha256.hash(new TextEncoder().encode(`/presigned/${presignatureId}`))), position);
+        let partialsSeen = null;
         try {
-          const partials = await ProtocolDriver.run({ machine: new PartialSignatureExchange({ position, signerCount: signers.length, partial }), transport, timeoutMs, signal });
-          const { r, s } = JSON.parse(engine.bindings.combinePartialSignatures(presignature, JSON.stringify(partials), message));
+          partialsSeen = await ProtocolDriver.run({ machine: new PartialSignatureExchange({ position, signerCount: signers.length, partial }), transport, timeoutMs, signal });
+          const { r, s } = JSON.parse(engine.bindings.combinePartialSignatures(presignature, JSON.stringify(partialsSeen), message));
           return { r: Bytes.fromHex(r), s: Bytes.fromHex(s) };
         } catch (error) {
           const cheat = /signer position (\d+)/.exec(error.message ?? String(error));
-          throw cheat ? new Error(`party ${signers[Number(cheat[1])]} sent a bad partial signature: cheating or broken`) : error;
+          if (!cheat) throw error;
+          // Proof anyone can check: the presignature's public part (never its secret
+          // part), every partial, and the message (MisconductEvidence verifies it).
+          throw new MisconductError(`party ${signers[Number(cheat[1])]} sent a bad partial signature: cheating or broken`, {
+            kind: 'bad-partial-signature', accused: signers[Number(cheat[1])], signers,
+            presignaturePublic: JSON.parse(presignature).public, partials: partialsSeen, message: Bytes.toBase64Url(message),
+          });
         } finally {
           transport.close?.();
         }
@@ -166,6 +173,14 @@ export class Cggmp24Engine {
 
   static idBytes(executionId) {
     return typeof executionId === 'string' ? new TextEncoder().encode(executionId) : executionId;
+  }
+}
+
+export class MisconductError extends Error {
+  /** A protocol run that failed because a named party misbehaved; `evidence` proves it (MisconductEvidence). */
+  constructor(message, evidence) {
+    super(message);
+    this.evidence = evidence;
   }
 }
 

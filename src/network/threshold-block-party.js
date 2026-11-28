@@ -22,14 +22,18 @@ export class ThresholdBlockParty {
    * instead of every round (seconds). A block found while none is ready, or that another
    * signer has no copy of, is signed the slow way.
    *
+   * `onEvidence(evidence)` hears proof of a member's misconduct, found here or sent by
+   * another party with its refusal: unverified, so pass it to GroupMembership, which
+   * checks it before acting.
+   *
    * Messages on `requests`: { kind: 'sign-block', requestId, block, signers,
    * presignatureId (or null) }, { kind: 'presign', requestId, signers } and { kind:
-   * 'refused', requestId, reason }. The transport must authenticate senders and should
+   * 'refused', requestId, reason, evidence (or absent) }. The transport must authenticate senders and should
    * encrypt (docs/ARCHITECTURE.md, "Transports must be authenticated").
    */
-  constructor({ engine, keyShare, partyIndex, requests, transportFor, guard, presignatures = null, problemWith, timeoutMs = 60_000 }) {
+  constructor({ engine, keyShare, partyIndex, requests, transportFor, guard, presignatures = null, problemWith, onEvidence = () => {}, timeoutMs = 60_000 }) {
     if (typeof problemWith !== 'function') throw new Error('problemWith is required: () => null to sign every block, or ThresholdBlockParty.checkingSolutions');
-    Object.assign(this, { engine, keyShare, partyIndex, requests, transportFor, guard, presignatures, problemWith, timeoutMs });
+    Object.assign(this, { engine, keyShare, partyIndex, requests, transportFor, guard, presignatures, problemWith, onEvidence, timeoutMs });
     this.running = new Map(); // request id -> AbortController of a run this party is in
     requests.onMessage((message) => this.receive(message));
   }
@@ -66,6 +70,7 @@ export class ThresholdBlockParty {
 
   receive({ from, payload }) {
     if (payload?.kind === 'refused') {
+      if (payload.evidence) this.onEvidence(payload.evidence);
       this.running.get(payload.requestId)?.abort(new Error(`party ${from} refused: ${payload.reason}`));
       return;
     }
@@ -87,7 +92,8 @@ export class ThresholdBlockParty {
     try {
       return await this[ThresholdBlockParty.WORK[request.kind]](request, refusal.signal);
     } catch (error) {
-      if (!refusal.signal.aborted) this.requests.send({ to: null, payload: { kind: 'refused', requestId: request.requestId, reason: error.message } });
+      if (error.evidence) this.onEvidence(error.evidence);
+      if (!refusal.signal.aborted) this.requests.send({ to: null, payload: { kind: 'refused', requestId: request.requestId, reason: error.message, ...(error.evidence ? { evidence: error.evidence } : {}) } });
       throw refusal.signal.aborted ? refusal.signal.reason : error;
     } finally {
       this.running.delete(request.requestId);
