@@ -20,6 +20,11 @@ class RecallScheduleBench {
     this.media = StorageMedium.presets(Number(ConsensusConstants.PARTITION_SIZE) * partitionCount);
   }
 
+  /** The command line's arguments: [partitionCount, heldPartitions, minutes]. */
+  static async main([partitionCount = '80', heldCount = '24', minutes = '10']) {
+    await new RecallScheduleBench({ partitionCount: Number(partitionCount), heldCount: Number(heldCount), minutes: Number(minutes) }).run();
+  }
+
   simulate(options) {
     return new RecallSimulation({ partitionCount: this.partitionCount, heldPartitions: this.heldPartitions, stepCount: this.stepCount, ...options }).run();
   }
@@ -59,5 +64,4 @@ class RecallScheduleBench {
   }
 }
 
-const [partitionCount = '80', heldCount = '24', minutes = '10'] = process.argv.slice(2);
-await new RecallScheduleBench({ partitionCount: Number(partitionCount), heldCount: Number(heldCount), minutes: Number(minutes) }).run();
+await RecallScheduleBench.main(process.argv.slice(2));

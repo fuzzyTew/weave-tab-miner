@@ -28,6 +28,11 @@ class StorageBench {
     Object.assign(this, { chunkCount, profileDirectory });
   }
 
+  /** The command line's arguments: [chunkCount, profileDirectory]. */
+  static async main([chunkCount = '2000', profileDirectory]) {
+    await new StorageBench({ chunkCount: Number(chunkCount), profileDirectory }).run();
+  }
+
   /** Serves the repository over HTTP, so the page can import the library's modules. */
   async startServer() {
     this.server = createServer(async (request, response) => {
@@ -133,5 +138,4 @@ class StorageBench {
   }
 }
 
-const [chunkCount = '2000', profileDirectory] = process.argv.slice(2);
-await new StorageBench({ chunkCount: Number(chunkCount), profileDirectory }).run();
+await StorageBench.main(process.argv.slice(2));

@@ -6,15 +6,15 @@ import { pathToFileURL } from 'node:url';
 import path from 'node:path';
 import { TestCase } from './test-case.mjs';
 
-const require = createRequire(import.meta.url);
-const Arweave = require('arweave');
-const arweaveMerkle = require('arweave/node/lib/merkle');
 
 class TransactionCrossCheck extends TestCase {
   constructor() {
     super();
     this.moduleUrl = (name) => new URL(`../src/${name}`, import.meta.url).href;
-    this.arweave = Arweave.init({});
+    // arweave-js is CommonJS, so it is loaded with require.
+    const require = createRequire(import.meta.url);
+    this.arweave = require('arweave').init({});
+    this.arweaveMerkle = require('arweave/node/lib/merkle');
   }
 
   async run() {
@@ -25,7 +25,7 @@ class TransactionCrossCheck extends TestCase {
     // The 256 KiB + 100 size forces the even split of the last two chunks.
     for (const size of [1, 1000, 262144, 262244, 600000, 786432, 1048576 + 5]) {
       const data = new Uint8Array(randomBytes(size));
-      const expected = await arweaveMerkle.computeRootHash(data);
+      const expected = await this.arweaveMerkle.computeRootHash(data);
       this.report(`data_root for ${size} bytes matches arweave-js`, Bytes.equal(DataMerkle.root(data), new Uint8Array(expected)));
     }
 
