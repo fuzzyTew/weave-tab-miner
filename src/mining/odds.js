@@ -42,6 +42,25 @@ export class SolutionOdds {
   }
 
   /**
+   * Whole partitions to hold for an expected wait of `seconds` at the network's pace, and
+   * their bytes. Holding S whole partitions of a weave of W bytes gives each step
+   * n·S·(p1 + (S·P/W)·p2) expected solutions (n nonces a range, P a partition's bytes, p1
+   * and p2 the pass chances): a quadratic in S, solved here. Approximation: held
+   * partitions are taken as full and the weave as fixed.
+   */
+  static storageForWait({ seconds, session, stepsPerSecond = SolutionOdds.NETWORK_STEPS_PER_SECOND }) {
+    const { h1Probability, h2Probability } = SolutionOdds.rates({ storage: { bytesInPartition: () => 0, byteCount: 0 }, partitionNumbers: [], session });
+    const nonces = ConsensusConstants.noncesPerRecallRange;
+    const partitionShare = SolutionOdds.partitionWindow(session) / Number(session.partitionUpperBound);
+    const target = 1 / (seconds * stepsPerSecond);
+    // a·S² + b·S − target = 0
+    const quadratic = nonces * partitionShare * h2Probability;
+    const linear = nonces * h1Probability;
+    const partitions = (-linear + Math.sqrt(linear * linear + 4 * quadratic * target)) / (2 * quadratic);
+    return { partitions, bytes: partitions * SolutionOdds.partitionWindow(session) };
+  }
+
+  /**
    * Why the wait is as long as it is, as factors that multiply: the wait of a miner that
    * holds one whole partition and the whole weave at the network's pace, times one factor
    * per shortfall. Each factor is how many times shorter the wait would be if only that

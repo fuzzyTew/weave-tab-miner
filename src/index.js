@@ -36,6 +36,7 @@ export * from './core/sha256.js';
 export * from './core/sha384.js';
 export * from './core/throughput-meter.js';
 export * from './mining/bucket-set.js';
+export * from './mining/capacity-advice.js';
 export * from './mining/difficulty.js';
 export * from './mining/held-storage.js';
 export * from './mining/identity.js';
