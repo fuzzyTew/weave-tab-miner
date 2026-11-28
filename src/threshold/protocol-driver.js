@@ -8,34 +8,54 @@ export class ProtocolDriver {
    * { send: { to, payload } } (a message to send, then proceed again), { wait: true }
    * (it needs a message first), { output } (finished) or { error }; `receive({ from,
    * payload })` hands it a message. The driver keeps messages that arrive before they
-   * are wanted, and fails after `timeoutMs` without one (a party gone, or a lost message).
+   * are wanted, and fails after `timeoutMs` without one (a party gone, or a lost message),
+   * or as soon as `signal` (an AbortSignal) aborts, with its reason: another party
+   * refusing, say, so nobody waits out the timeout.
    */
-  static async run({ machine, transport, timeoutMs = 60_000 }) {
-    const inbox = [];
-    let wake = null;
+  constructor({ machine, transport, timeoutMs = 60_000, signal = null }) {
+    Object.assign(this, { machine, transport, timeoutMs, signal });
+    this.inbox = [];
+    this.wake = null; // resolves the wait for a message, while one is waited for
     transport.onMessage((message) => {
-      inbox.push(message);
-      wake?.();
+      this.inbox.push(message);
+      this.wake?.();
     });
-    for (;;) {
-      const step = machine.proceed();
-      if (step.error) throw new Error(`threshold protocol failed: ${step.error}`);
-      if ('output' in step) return step.output;
-      if (step.send) {
-        transport.send(step.send);
-        continue;
+  }
+
+  /** Runs `machine` to its output (see the constructor); the usual way in. */
+  static run(options) {
+    return new ProtocolDriver(options).output();
+  }
+
+  async output() {
+    const onAbort = () => this.wake?.();
+    this.signal?.addEventListener('abort', onAbort);
+    try {
+      for (;;) {
+        this.signal?.throwIfAborted();
+        const step = this.machine.proceed();
+        if (step.error) throw new Error(`threshold protocol failed: ${step.error}`);
+        if ('output' in step) return step.output;
+        if (step.send) this.transport.send(step.send);
+        else this.machine.receive(await this.nextMessage());
       }
-      while (!inbox.length) {
-        let timer;
-        const arrived = await new Promise((resolve) => {
-          wake = () => resolve(true);
-          timer = setTimeout(() => resolve(false), timeoutMs);
-        });
-        clearTimeout(timer); // else a finished run keeps its process alive until the timeout
-        wake = null;
-        if (!arrived && !inbox.length) throw new Error(`threshold protocol stalled: no message for ${timeoutMs / 1000} s`);
-      }
-      machine.receive(inbox.shift());
+    } finally {
+      this.signal?.removeEventListener('abort', onAbort);
     }
+  }
+
+  async nextMessage() {
+    while (!this.inbox.length) {
+      let timer;
+      const arrived = await new Promise((resolve) => {
+        this.wake = () => resolve(true);
+        timer = setTimeout(() => resolve(false), this.timeoutMs);
+      });
+      clearTimeout(timer); // else a finished run keeps its process alive until the timeout
+      this.wake = null;
+      this.signal?.throwIfAborted();
+      if (!arrived && !this.inbox.length) throw new Error(`threshold protocol stalled: no message for ${this.timeoutMs / 1000} s`);
+    }
+    return this.inbox.shift();
   }
 }

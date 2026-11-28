@@ -49,6 +49,10 @@ class ThresholdTest extends TestCase {
     const lonely = new MemoryTransportHub();
     const stalled = await ProtocolDriver.run({ machine: new SumProtocol({ partyCount: 2, value: 1 }), transport: lonely.connect(0), timeoutMs: 50 }).catch((error) => error.message);
     this.report('a party left waiting fails after its timeout', /stalled/.test(stalled), stalled);
+    const refusal = new AbortController();
+    setTimeout(() => refusal.abort(new Error('party 1 refused')), 10);
+    const aborted = await ProtocolDriver.run({ machine: new SumProtocol({ partyCount: 2, value: 1 }), transport: new MemoryTransportHub().connect(0), timeoutMs: 10_000, signal: refusal.signal }).catch((error) => error.message);
+    this.report('an aborted run ends at once with the abort\'s reason', aborted === 'party 1 refused', aborted);
 
     const key = new ThresholdBlockKey({ signer: new SinglePartySigner(crypto.getRandomValues(new Uint8Array(32))) });
     this.report('a threshold key is a secp256k1 block key: 33-byte owner', key.ownerBytes.length === 33 && key.address.length === 43);
