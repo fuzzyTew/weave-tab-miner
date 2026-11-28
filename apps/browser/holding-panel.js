@@ -13,6 +13,12 @@ import { ThroughputMeter } from '../../src/core/throughput-meter.js';
 import { PageView } from './page-view.js';
 
 export class HoldingPanel {
+  /**
+   * Holding packed data: fetching and packing it (ChunkFiller), saving and restoring it
+   * in browser storage, the storage allowance, export and import, repacking for another
+   * address, and sharing chunks with other copies of the page. Methods mixed into the app.
+   */
+
   // ---- browser storage ----
 
   // Chunks kept in memory at once (64 × 256 KiB = 16 MiB); the rest are read from storage.

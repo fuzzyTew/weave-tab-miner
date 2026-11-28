@@ -3,23 +3,24 @@
 // with the library SHA-384). Pages keep one between visits; tests keep one beside fixtures.
 import { AccountTree } from './account-tree.js';
 
-/**
- * The format, after an 8-byte magic: a LEB128 account count, then the root node and every
- * node below it in preorder (each node before its children). A node is
- *   suffix length and bytes (empty for the root),
- *   a flags byte (HAS_HASH, HAS_ACCOUNT, LONG_FORM, MINING_ALLOWED),
- *   the 48-byte hash if HAS_HASH,
- *   the account if HAS_ACCOUNT: balance bytes, last transaction bytes (each length first),
- *     and for the long form the denomination as LEB128,
- *   a LEB128 child count, then per child the bytes its key adds (as a byte string) and its node.
- * A child's key is its parent's key and suffix plus one distinguishing byte (a root child's
- * key is just the byte), which is how AccountTree.insert names nodes, so whole keys need not
- * be stored. The added bytes are stored with their length because an account with an empty
- * address (the localnet has one) sits at the root's child with the empty key.
- * LEB128 ("little-endian base 128") writes a number 7 bits per byte, low bits first, with
- * the top bit marking that more bytes follow.
- */
 export class AccountTreeSnapshot {
+  /**
+   * The format, after an 8-byte magic: a LEB128 account count, then the root node and every
+   * node below it in preorder (each node before its children). A node is
+   *   suffix length and bytes (empty for the root),
+   *   a flags byte (HAS_HASH, HAS_ACCOUNT, LONG_FORM, MINING_ALLOWED),
+   *   the 48-byte hash if HAS_HASH,
+   *   the account if HAS_ACCOUNT: balance bytes, last transaction bytes (each length first),
+   *     and for the long form the denomination as LEB128,
+   *   a LEB128 child count, then per child the bytes its key adds (as a byte string) and its node.
+   * A child's key is its parent's key and suffix plus one distinguishing byte (a root child's
+   * key is just the byte), which is how AccountTree.insert names nodes, so whole keys need not
+   * be stored. The added bytes are stored with their length because an account with an empty
+   * address (the localnet has one) sits at the root's child with the empty key.
+   * LEB128 ("little-endian base 128") writes a number 7 bits per byte, low bits first, with
+   * the top bit marking that more bytes follow.
+   */
+
   static MAGIC = 'WTMTREE1';
   static HASH_LENGTH = 48;
   static HAS_HASH = 1;
@@ -102,8 +103,8 @@ export class AccountTreeSnapshot {
   }
 }
 
-/** Appends bytes to a buffer that doubles as it fills. */
 class SnapshotWriter {
+  /** Appends bytes to a buffer that doubles as it fills. */
   constructor() {
     this.buffer = new Uint8Array(1 << 16);
     this.offset = 0;
@@ -155,8 +156,8 @@ class SnapshotWriter {
   }
 }
 
-/** Reads what SnapshotWriter wrote; throws on reading past the end. */
 class SnapshotReader {
+  /** Reads what SnapshotWriter wrote; throws on reading past the end. */
   constructor(bytes) {
     this.input = bytes;
     this.offset = 0;

@@ -11,6 +11,7 @@ export class ErlangAtom {
 }
 
 export class ErlangTuple {
+  /** An Erlang tuple ({a, b, ...}): a fixed-length group, kept apart from lists (arrays). */
   constructor(elements) {
     this.elements = elements;
   }

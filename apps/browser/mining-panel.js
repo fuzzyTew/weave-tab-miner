@@ -15,6 +15,11 @@ import { BundledResources } from './resources.js';
 import { PageView } from './page-view.js';
 
 export class MiningPanel {
+  /**
+   * Mining: where VDF steps come from (step sources), mining each step through the
+   * ScheduledMiner, following the tip, and the expected wait with its reasons and the disk
+   * sizing. Methods mixed into the app.
+   */
   static REPLAY_STEP_INTERVAL_MS = 1000; // the network's VDF pace, about one step per second
   static MAX_STEP_BACKLOG = 8; // VDF-server steps mined per poll at most; older ones are skipped
   // ---- mining ----

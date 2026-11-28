@@ -1,11 +1,15 @@
 // apps/browser/records-panel.js — A wallet's balance and history, and storing a record.
 // Its methods are mixed into BrowserNodeApp (see app.js), so `this` is the app.
-import { Miner } from '../../src/mining/miner.js';
 import { DataTransaction } from '../../src/wallet/transaction.js';
 import { DataItem, TurboUploader } from '../../src/wallet/bundle.js';
 import { PageView } from './page-view.js';
 
 export class RecordsPanel {
+  /**
+   * A wallet's balance and history, and storing a record: signed and sent from a keyfile,
+   * or free through a bundler. Methods mixed into the app.
+   */
+
   // ---- wallet lookup ----
 
   async lookUpWallet() {

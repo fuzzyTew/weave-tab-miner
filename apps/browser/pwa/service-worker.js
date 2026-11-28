@@ -4,6 +4,10 @@
 // Only this site's own files pass through here: gateways, nodes and VDF servers do not.
 
 class PageCache {
+  /**
+   * The installed page's own files, network first: fetched fresh when the network answers,
+   * the kept copy when it does not.
+   */
   static NAME = 'weave-tab-miner-page';
   static FILES = ['./', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png'];
 
