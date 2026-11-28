@@ -22,7 +22,6 @@ export class TransactionPicker {
   /** ?LN_PRICE_DECAY_ANNUAL and ?MINER_MINIMUM_ENDOWMENT_CONTRIBUTION_SHARE. */
   static LN_PRICE_DECAY_ANNUAL = [-5012541823544286n, 1000000000000000000n];
   static MINER_MINIMUM_SHARE = [1n, 20n];
-  static N_REPLICATIONS = 20n;
 
   /**
    * The least fee for `bytes` of size (ar_pricing:get_tx_fee): storing it for ever at the
@@ -32,7 +31,7 @@ export class TransactionPicker {
   static feeForBytes(bytes, pricePerGibMinute, kryderMultiplier) {
     const firstYearPrice = bytes * pricePerGibMinute * 60n * 24n * 365n;
     const [lnDividend, lnDivisor] = TransactionPicker.LN_PRICE_DECAY_ANNUAL;
-    const numerator = -firstYearPrice * lnDivisor * kryderMultiplier * TransactionPicker.N_REPLICATIONS;
+    const numerator = -firstYearPrice * lnDivisor * kryderMultiplier * ConsensusConstants.N_REPLICATIONS;
     const denominator = lnDividend * ConsensusConstants.GIB;
     // ar_fraction:add of the price and its twentieth: (n/d)·(21/20), as one fraction.
     const [shareDividend, shareDivisor] = TransactionPicker.MINER_MINIMUM_SHARE;

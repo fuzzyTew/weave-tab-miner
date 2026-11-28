@@ -57,7 +57,7 @@ export class RecallSimulation {
    * (solutions found, with difficultyEase), plansRead (wholly, in time), plansOffered,
    * rangeReads, readSeconds, readBusyShare, stepCount }.
    */
-  constructor({ medium, partitionCount, heldPartitions, stepCount, order = 'scheduled', readerCount = 1, blockIntervalSeconds = RecallScheduler.BLOCK_INTERVAL_SECONDS, difficultyEase = 0, random = RecallSimulation.seededRandom(1), networkDiff = RecallSimulation.MAINNET_LIKE_DIFF }) {
+  constructor({ medium, partitionCount, heldPartitions, stepCount, order = 'scheduled', readerCount = 1, blockIntervalSeconds = ConsensusConstants.TARGET_BLOCK_TIME_SECONDS, difficultyEase = 0, random = RecallSimulation.seededRandom(1), networkDiff = RecallSimulation.MAINNET_LIKE_DIFF }) {
     Object.assign(this, { medium, partitionCount, heldPartitions, stepCount, order, readerCount, blockIntervalSeconds, difficultyEase, random, networkDiff });
   }
 

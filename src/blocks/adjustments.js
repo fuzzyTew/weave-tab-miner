@@ -15,9 +15,8 @@ export class DifficultyRetarget {
   static RETARGET_BLOCKS = 10;
   /** ar_block:get_max_timestamp_deviation: JOIN_CLOCK_TOLERANCE · 2 + CLOCK_DRIFT_MAX, seconds. */
   static MAX_TIMESTAMP_DEVIATION = 35n;
-  static MAX_DIFF = 1n << 256n;
   /** ar_difficulty:min_difficulty from fork 2.6: switch_to_linear_diff(2). */
-  static MIN_DIFF = DifficultyRetarget.MAX_DIFF - (1n << 254n);
+  static MIN_DIFF = ConsensusConstants.MAX_DIFF - (1n << 254n);
 
   static isRetargetHeight(height) {
     return height % DifficultyRetarget.RETARGET_BLOCKS === 0 && height !== 0;
@@ -28,8 +27,8 @@ export class DifficultyRetarget {
    * by divisor/dividend, kept within [MIN_DIFF, MAX_DIFF − 1].
    */
   static scaleDiff(diff, dividend, divisor) {
-    const scaled = DifficultyRetarget.MAX_DIFF - (DifficultyRetarget.MAX_DIFF - diff) * divisor / dividend;
-    return scaled < DifficultyRetarget.MIN_DIFF ? DifficultyRetarget.MIN_DIFF : scaled > DifficultyRetarget.MAX_DIFF - 1n ? DifficultyRetarget.MAX_DIFF - 1n : scaled;
+    const scaled = ConsensusConstants.MAX_DIFF - (ConsensusConstants.MAX_DIFF - diff) * divisor / dividend;
+    return scaled < DifficultyRetarget.MIN_DIFF ? DifficultyRetarget.MIN_DIFF : scaled > ConsensusConstants.MAX_DIFF - 1n ? ConsensusConstants.MAX_DIFF - 1n : scaled;
   }
 
   /** { diff, last_retarget } (strings and a number, as block JSON) of a block at `height`. */

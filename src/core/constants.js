@@ -16,6 +16,8 @@ export class ConsensusConstants {
   static STRICT_DATA_SPLIT_THRESHOLD = 30_607_159_107_830n;
   static POA1_DIFF_MULTIPLIER = 100n;
   static MAX_DIFF = 1n << 256n;
+  /** Copies of the weave the storage price pays for, from fork 2.6 (ar_pricing.hrl ?N_REPLICATIONS). */
+  static N_REPLICATIONS = 20n;
   static TARGET_BLOCK_TIME_SECONDS = 120;
   /** Blocks whose times the block time history covers (?BLOCK_TIME_HISTORY_BLOCKS: 30 days). */
   static BLOCK_TIME_HISTORY_BLOCKS = 30 * 24 * 30;

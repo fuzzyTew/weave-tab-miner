@@ -2,6 +2,7 @@
 // so a tab can store data on the network directly, paying the fee in AR from its own key.
 import { Bytes } from '../core/bytes.js';
 import { Sha256 } from '../core/sha256.js';
+import { ConsensusConstants } from '../core/constants.js';
 
 export class DataMerkle {
   /**
@@ -10,16 +11,15 @@ export class DataMerkle {
    * children and the split point (arweave-js src/common/lib/merkle.ts). If the last
    * piece would be under 32 KiB, the last two chunks are split evenly instead.
    */
-  static MAX_CHUNK_SIZE = 262144;
   static MIN_CHUNK_SIZE = 32768;
 
   static chunkRanges(byteLength) {
     const ranges = [];
     let cursor = 0;
     let rest = byteLength;
-    while (rest >= DataMerkle.MAX_CHUNK_SIZE) {
-      let chunkSize = DataMerkle.MAX_CHUNK_SIZE;
-      const nextChunkSize = rest - DataMerkle.MAX_CHUNK_SIZE;
+    while (rest >= ConsensusConstants.DATA_CHUNK_SIZE) {
+      let chunkSize = ConsensusConstants.DATA_CHUNK_SIZE;
+      const nextChunkSize = rest - ConsensusConstants.DATA_CHUNK_SIZE;
       if (nextChunkSize > 0 && nextChunkSize < DataMerkle.MIN_CHUNK_SIZE) chunkSize = Math.ceil(rest / 2);
       ranges.push([cursor, cursor + chunkSize]);
       cursor += chunkSize;
@@ -89,7 +89,7 @@ export class DataTransaction {
    * (one chunk, up to 256 KiB) travels inside the transaction itself; larger data would
    * need the separate chunk-upload route, which this class does not do.
    */
-  static MAX_INLINE_DATA_SIZE = DataMerkle.MAX_CHUNK_SIZE;
+  static MAX_INLINE_DATA_SIZE = ConsensusConstants.DATA_CHUNK_SIZE;
 
   constructor({ data, tags = [], anchor, rewardWinston, target = '', quantityWinston = 0n }) {
     if (data.length > DataTransaction.MAX_INLINE_DATA_SIZE) throw new Error(`data is ${data.length} bytes; this class sends at most ${DataTransaction.MAX_INLINE_DATA_SIZE}`);

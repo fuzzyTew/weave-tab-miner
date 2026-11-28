@@ -2,12 +2,13 @@
 // checks that damaged or foreign files are refused. Run: node test/storage-archive.test.mjs
 import { PackedChunkArchive } from '../src/storage/chunk-store.js';
 import { TestCase } from './test-case.mjs';
+import { ConsensusConstants } from '../src/core/constants.js';
 
 class ArchiveTest extends TestCase {
   async run() {
     const report = this.report.bind(this);
     const address = 'wYnRY0GUYWkoisS45Djguy5DZ5Xt3z1bE0KDPnq66c4';
-    const entries = [3n, 7n, 123456789012345n].map((offset, index) => [offset, new Uint8Array(PackedChunkArchive.CHUNK_SIZE).fill(index + 1)]);
+    const entries = [3n, 7n, 123456789012345n].map((offset, index) => [offset, new Uint8Array(ConsensusConstants.DATA_CHUNK_SIZE).fill(index + 1)]);
     const blob = PackedChunkArchive.toBlob(address, entries);
     const back = await PackedChunkArchive.fromBlob(blob);
     report('address comes back', back.address === address);

@@ -188,11 +188,11 @@ export class HoldingPanel {
     }
     const address = this.identity.address;
     const fileName = PackedChunkArchive.fileName(address, offsets.length);
-    const size = PageView.formatBytes(offsets.length * PackedChunkArchive.CHUNK_SIZE);
+    const size = PageView.formatBytes(offsets.length * ConsensusConstants.DATA_CHUNK_SIZE);
     const onProgress = (done, total) => this.view.setText('holdStatus', `Exporting: ${done.toLocaleString()} of ${total.toLocaleString()} chunks (${size} in all)…`);
     const parts = PackedChunkArchive.parts(address, offsets, (wanted) => this.store.loadSome(address, wanted), { onProgress });
     try {
-      if (window.showSaveFilePicker && offsets.length * PackedChunkArchive.CHUNK_SIZE > HoldingPanel.STREAM_TO_FILE_BYTES) {
+      if (window.showSaveFilePicker && offsets.length * ConsensusConstants.DATA_CHUNK_SIZE > HoldingPanel.STREAM_TO_FILE_BYTES) {
         let handle;
         try {
           handle = await window.showSaveFilePicker({ suggestedName: fileName });

@@ -4,6 +4,7 @@
 import { BrowserObjectStore } from './browser-object-store.js';
 import { SavedChunkIndex } from './saved-chunk-index.js';
 import { HeldStorage } from '../mining/held-storage.js';
+import { ConsensusConstants } from '../core/constants.js';
 
 export class PackedChunkStore extends BrowserObjectStore {
   /**
@@ -196,7 +197,6 @@ export class PackedChunkArchive {
    * nothing else about them (a damaged chunk just never yields a valid solution).
    */
   static FORMAT_LINE = 'weave-tab-miner packed chunks v1';
-  static CHUNK_SIZE = 262144;
 
   /** A Blob ready to download; `entries` is [[bucketEndOffset, Uint8Array], ...]. */
   static toBlob(address, entries) {
@@ -205,11 +205,11 @@ export class PackedChunkArchive {
 
   /** The archive's two header lines, for chunks at `offsets` in that order. */
   static header(address, offsets) {
-    return `${PackedChunkArchive.FORMAT_LINE}\n${JSON.stringify({ address, chunkSize: PackedChunkArchive.CHUNK_SIZE, bucketEndOffsets: offsets.map(String) })}\n`;
+    return `${PackedChunkArchive.FORMAT_LINE}\n${JSON.stringify({ address, chunkSize: ConsensusConstants.DATA_CHUNK_SIZE, bucketEndOffsets: offsets.map(String) })}\n`;
   }
 
   static checkedChunk(offset, chunk) {
-    if (chunk?.length !== PackedChunkArchive.CHUNK_SIZE) throw new Error(`chunk at ${offset} is ${chunk?.length ?? 'missing'}, not ${PackedChunkArchive.CHUNK_SIZE} bytes`);
+    if (chunk?.length !== ConsensusConstants.DATA_CHUNK_SIZE) throw new Error(`chunk at ${offset} is ${chunk?.length ?? 'missing'}, not ${ConsensusConstants.DATA_CHUNK_SIZE} bytes`);
     return chunk;
   }
 

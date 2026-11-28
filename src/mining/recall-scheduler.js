@@ -39,8 +39,6 @@ export class RecallScheduler {
    * a few block intervals are dropped (dropOlderThan), keeping n near partitions × steps
    * per interval × 2. An index by position would make each choice O(log n).
    */
-  static BLOCK_INTERVAL_SECONDS = 120;
-
   /** The share of the two-chunk value a range read counts before its partner is read. */
   static UNPAIRED_SHARE = 0.5;
 
@@ -49,7 +47,7 @@ export class RecallScheduler {
    * StorageMedium. `blockIntervalSeconds` is the network's mean time between blocks;
    * `unpairedShare` is the share of the two-chunk value a range counts before its partner is read.
    */
-  constructor({ storage, medium, blockIntervalSeconds = RecallScheduler.BLOCK_INTERVAL_SECONDS, unpairedShare = RecallScheduler.UNPAIRED_SHARE }) {
+  constructor({ storage, medium, blockIntervalSeconds = ConsensusConstants.TARGET_BLOCK_TIME_SECONDS, unpairedShare = RecallScheduler.UNPAIRED_SHARE }) {
     Object.assign(this, { storage, medium, blockIntervalSeconds, unpairedShare });
     this.waiting = []; // range reads not yet taken
     this.reader = RecallScheduler.newReader(); // the one reader, unless the caller has several

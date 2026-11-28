@@ -99,10 +99,9 @@ same paper, so presigning is the normative way to use it, not a shortcut. cggmp2
 implements both phases.
 
 - **Measured.** Natively, presigning takes 2.3 s per pair of signers, and a signature
-  from a presignature 0.5 ms. In WebAssembly, presigning should cost about what signing
-  every round does now (about 15 s for two parties in one thread, so a few seconds for
-  each device's own share of the work). The online round is milliseconds plus one
-  network trip.
+  from a presignature takes 0.5 ms. In WebAssembly (both parties in one thread, as in the
+  tests), presigning takes 16 s, about 8 s of each device's work, and signing a block
+  with the presignature takes 0.24 s, against 17 s for every round of signing.
 - **Load.** One presignature per signer set is enough, because blocks are rare. It is
   made at start and again after each block, so the work is a few seconds of one core per
   block found, done while nothing waits on it.

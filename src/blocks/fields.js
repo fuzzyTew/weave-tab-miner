@@ -51,7 +51,6 @@ export class NextBlockFields {
    * endowment, debt and Kryder+ state, cumulative difficulty), as ar_block:compute_* and
    * ar_pricing do; compared with the localnet's own blocks in test/block-fields.test.mjs.
    */
-  static N_REPLICATIONS = 20n; // from fork 2.6
   static RESET_KRYDER_PLUS_LATCH_THRESHOLD = 10_000_000_000_000_000n; // 10,000 AR (ar_pricing.hrl)
 
   /**
@@ -74,7 +73,7 @@ export class NextBlockFields {
     // Transaction fees: the miner's share joins the inflation reward, the rest the pool.
     const base = Inflation.winston(height) + minerFeeShare;
     const endowmentPool = poolBefore + endowmentFeeShare;
-    const expected = NextBlockFields.N_REPLICATIONS * weaveSize * pricePerGibMinute * blockInterval / (60n * ConsensusConstants.GIB);
+    const expected = ConsensusConstants.N_REPLICATIONS * weaveSize * pricePerGibMinute * blockInterval / (60n * ConsensusConstants.GIB);
     if (base >= expected) return { reward: base, endowmentPool, debtSupply, kryderLatch, kryderMultiplier };
     const take = expected - base;
     const poolShort = take > endowmentPool;
