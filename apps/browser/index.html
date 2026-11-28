@@ -262,7 +262,7 @@
       <h2 id="identityHeading"><span class="stage-number">1</span>Identity</h2>
       <div class="row"><button id="sharedKeyButton" type="button">Use the shared key</button><button id="generateButton" type="button">Generate a key</button></div>
       <details class="more"><summary>About the shared key</summary>
-        <p class="stage-note">The shared key comes with this page, so tabs can mine together without each needing a key. This browser never signs two competing blocks with one key, which would get the address banned; tabs on different devices sharing the key could still both solve at one height, which is rare (see Notes).</p>
+        <p class="stage-note">The shared key comes with this page, so tabs can mine together without each needing a key, and their storage adds up: alone, a small device may wait years for a block, while together the wait shrinks with every device that joins. Its keyfile is public, though, so anyone can spend what it earns: it shows the idea, and is not a place to save. Your own key keeps rewards yours, with a wait set by your storage alone; group keys that need several members to sign or spend (threshold keys) are being built. This browser never signs two competing blocks with one key, which would get the address banned; tabs on different devices sharing the key could still both solve at one height, which is rare (see Notes).</p>
       </details>
       <label for="addressInput">or use a mining address
         <input id="addressInput" type="text" spellcheck="false" autocomplete="off" placeholder="43-character address">

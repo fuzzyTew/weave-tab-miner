@@ -13,6 +13,8 @@ export class GuidePanel {
   static YEAR_SECONDS = 365.25 * 86400;
   /** Steps a second counted as keeping the network's pace (one), allowing for measuring noise. */
   static PACE_KEPT = 0.85;
+  /** A wait for a block longer than this, alone, is told as "in practice, nothing". */
+  static SOLO_UNLIKELY_YEARS = 5;
 
   /**
    * The earning checklist: each need with its state ('done', 'todo' or 'note') and what
@@ -41,16 +43,18 @@ export class GuidePanel {
   /** What earning needs, in order, from the app's state. */
   earningNeeds() {
     const identity = this.identity;
-    const ownKey = Boolean(identity?.wallet) && identity.address !== this.sharedKeyAddress();
     const held = this.storage.byteCount;
     const stepsPerSecond = this.running ? this.pace.stepsPerSecond(SolutionOdds.NETWORK_STEPS_PER_SECOND) : 0;
+    const partitionNumbers = this.storage.partitionsToMine(this.partitionNumber);
+    const wait = this.session ? {
+      seconds: SolutionOdds.expectedSecondsPerSolution({ storage: this.storage, partitionNumbers, session: this.session }),
+      forYear: SolutionOdds.storageForWait({ seconds: GuidePanel.YEAR_SECONDS, session: this.session }),
+    } : null;
     const needs = [
       {
-        title: 'Your own key', state: ownKey ? 'done' : 'todo',
-        text: ownKey ? `blocks pay ${identity.address.slice(0, 8)}…; keep its keyfile safe (Identity: download it)`
-          : identity?.wallet ? 'mining for the shared key: its rewards go to an account everyone using this page shares'
-            : identity ? 'mining for an address without its key, so a block could not be signed' : 'no key chosen yet',
-        action: 'in Identity, generate a key or load your keyfile, and save the keyfile somewhere safe: it is the only way to spend what it earns.',
+        title: 'Who blocks pay', state: identity?.wallet ? 'done' : 'todo',
+        text: this.keyChoiceText(identity, wait),
+        action: 'in Identity, choose a key: your own (generate one, or load your keyfile, and keep the keyfile safe: it is the only way to spend what it earns), or the shared key, which pools your storage with everyone else mining for it.',
       },
       {
         title: 'Data held', state: held > 0 ? 'done' : 'todo',
@@ -68,16 +72,27 @@ export class GuidePanel {
         action: 'wait for "Ready to publish" in Mine (it reads all accounts once, a few minutes); if it says why not, follow that.',
       },
     ];
-    if (this.session) {
-      const partitionNumbers = this.storage.partitionsToMine(this.partitionNumber);
-      const seconds = SolutionOdds.expectedSecondsPerSolution({ storage: this.storage, partitionNumbers, session: this.session });
-      const forYear = SolutionOdds.storageForWait({ seconds: GuidePanel.YEAR_SECONDS, session: this.session });
+    if (wait) {
       needs.push({
         title: 'The wait', state: 'note',
-        text: `about ${PageView.formatDuration(seconds)} for a block here, as held now. A block within a year needs about ${PageView.formatBytes(forYear.bytes)} held (${forYear.partitions.toFixed(1)} whole partitions), each partition mined every step; pooling storage with others (Pool odds) shares smaller payouts sooner.`,
+        text: `about ${PageView.formatDuration(wait.seconds)} for a block here, as held now. A block within a year needs about ${PageView.formatBytes(wait.forYear.bytes)} held (${wait.forYear.partitions.toFixed(1)} whole partitions), each partition mined every step; pooling storage with others (Pool odds) shares smaller payouts sooner.`,
       });
     }
     return needs;
+  }
+
+  /**
+   * Own key or shared key, as a trade: an own key's blocks are its own but come only as
+   * often as this device's storage allows; a shared key's storage adds up across everyone
+   * mining for it, so blocks come sooner, but to an account the group shares.
+   */
+  keyChoiceText(identity, wait) {
+    const ownKey = Boolean(identity?.wallet) && identity.address !== this.sharedKeyAddress();
+    const alone = wait ? ` On your own, as held now, a block comes about every ${PageView.formatDuration(wait.seconds)}${wait.seconds > GuidePanel.SOLO_UNLIKELY_YEARS * GuidePanel.YEAR_SECONDS ? ': in practice, nothing, unless your storage pools with others' : ''}; within a year needs about ${PageView.formatBytes(wait.forYear.bytes)}.` : '';
+    const trade = ' A shared key pools storage: every device mining for it adds to the chance, so blocks come sooner, but they pay an account the group shares.';
+    if (ownKey) return `your own key: blocks pay ${identity.address.slice(0, 8)}… alone; keep its keyfile safe (Identity: download it).${alone}${trade}`;
+    if (identity?.wallet) return `the shared key: your storage adds to everyone else's mining for it. Its keyfile comes with this page, so anyone can spend what it earns: a demonstration, not savings. Group keys whose spending needs several members (threshold keys) are being built.${alone}`;
+    return `${identity ? 'mining for an address without its key, so a block could not be signed' : 'no key chosen yet'}.${alone}${trade}`;
   }
 
   /** More storage here, or another device? (CapacityAdvice from what was measured here.) */
@@ -91,7 +106,7 @@ export class GuidePanel {
     });
     this.view.setText('capacityNote', {
       storage: 'More storage, here: this device has room, time and read speed to spare, so each byte added shortens the wait.',
-      device: 'Another device: this one has reached a limit below, so more storage here would not help as much. Give each device its own key (two devices on one key could sign two blocks at one height, which bans the key).',
+      device: 'Another device: this one has reached a limit below, so more storage here would not help as much. Mining there for the same address adds its storage to this one\'s (hold different partitions on each), but two devices holding one key could sign competing blocks at one height, which bans the key; threshold keys, being built, rule that out. A key of its own instead keeps its rewards apart, with a wait set by its storage alone.',
       unknown: 'Start mining to measure this: it depends on how long this device takes per step and whether its storage keeps up.',
     }[advice]);
     this.view.fillLabeledList('capacityChecks', checks.map((check) => ({
