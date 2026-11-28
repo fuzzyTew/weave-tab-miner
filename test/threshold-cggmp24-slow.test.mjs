@@ -1,7 +1,7 @@
 // test/threshold-cggmp24-slow.test.mjs — the slow threshold protocols, for real, in
 // WebAssembly: parties 0 and 2 make a presignature with keepPresigned (seconds) and sign a
 // localnet block with it, and a block with no presignature ready is signed every round
-// (about 15 s). Run in CI, not on every change: node test/threshold-cggmp24-slow.test.mjs [fixtures]
+// (about 15 s), and one party alone stalls and fails. Run in CI, not on every change: node test/threshold-cggmp24-slow.test.mjs [fixtures]
 import { BlockVerifier } from '../src/blocks/block-verifier.js';
 import { TestCase } from './test-case.mjs';
 import { ThresholdFixtures } from './threshold-fixtures.mjs';
@@ -16,6 +16,11 @@ class Cggmp24SlowTest extends TestCase {
     const engine = await ThresholdFixtures.engine();
     const shares = ThresholdFixtures.read(ThresholdFixtures.SHARES).shares;
     const parties = ThresholdFixtures.parties({ engine, shares, timeoutMs: 60_000 });
+
+    // One party alone cannot sign: the protocol needs a second one, so it stalls and fails.
+    const lone = engine.signer({ keyShare: shares[0], partyIndex: 0, signers: [0, 1], transportFor: () => ({ send() {}, onMessage() {} }), timeoutMs: 100 });
+    const alone = await lone.sign(new Uint8Array(32)).then(() => 'signed', (error) => error.message);
+    this.report('one party alone cannot sign', alone !== 'signed', alone);
 
     let started = performance.now();
     await parties[0].keepPresigned([[0, 2]]);

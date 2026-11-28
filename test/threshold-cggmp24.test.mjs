@@ -3,8 +3,8 @@
 // threshold/cggmp24-wasm's native tests): party 0 asks party 1 to sign a localnet block in
 // one round (ThresholdBlockParty), which passes BlockVerifier and uses up the presignature;
 // party 1's guard then refuses a competing block; a bad partial signature is caught with
-// its signer named; one party alone cannot sign. The slow protocols (presigning, signing
-// every round) are in threshold-cggmp24-slow.test.mjs.
+// its signer named. The slow protocols (presigning, signing every round, one party alone
+// stalling) are in threshold-cggmp24-slow.test.mjs.
 // Run: node test/threshold-cggmp24.test.mjs [fixtures directory]
 import { BlockVerifier } from '../src/blocks/block-verifier.js';
 import { BlockHash } from '../src/blocks/hash.js';
@@ -25,11 +25,6 @@ class Cggmp24Test extends TestCase {
     // Every share names the same shared key, the one the fixture records.
     const publicKeys = shares.shares.map((share) => Bytes.toHex(engine.publicKeyOf(share)));
     this.report('each share holds the fixture\'s shared public key', publicKeys.every((key) => key === shares.publicKey));
-
-    // One party alone cannot sign: the protocol needs a second one, so it stalls and fails.
-    const lone = engine.signer({ keyShare: shares.shares[0], partyIndex: 0, signers: [0, 1], transportFor: () => ({ send() {}, onMessage() {} }), timeoutMs: 100 });
-    const alone = await lone.sign(new Uint8Array(32)).then(() => 'signed', (error) => error.message);
-    this.report('one party alone cannot sign', alone !== 'signed', alone);
 
     const child = ThresholdFixtures.child(process.argv[2] ?? 'localnet_fixtures');
     if (!child) {
