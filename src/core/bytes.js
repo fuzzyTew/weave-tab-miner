@@ -25,6 +25,14 @@ export class Bytes {
     return Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('');
   }
 
+  /** Even-length hex text (either case) to bytes; throws on anything else. */
+  static fromHex(text) {
+    if (text.length % 2 || /[^0-9a-fA-F]/.test(text)) throw new Error(`${JSON.stringify(text.slice(0, 16))}… is not even-length hex`);
+    const bytes = new Uint8Array(text.length / 2);
+    for (let index = 0; index < bytes.length; index++) bytes[index] = parseInt(text.slice(index * 2, index * 2 + 2), 16);
+    return bytes;
+  }
+
   static concat(...parts) {
     const total = parts.reduce((sum, part) => sum + part.length, 0);
     const joined = new Uint8Array(total);

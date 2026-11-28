@@ -9,10 +9,7 @@ import { TestCase } from './test-case.mjs';
 
 class VdfUpdateTest extends TestCase {
   static encodeInt(value) {
-    if (value === 0n) return new Uint8Array([0]);
-    let hex = value.toString(16);
-    if (hex.length % 2) hex = '0' + hex;
-    const bytes = Uint8Array.from(hex.match(/../g), (pair) => parseInt(pair, 16));
+    const bytes = Bytes.unsignedBigEndian(value);
     return Bytes.concat(new Uint8Array([bytes.length]), bytes);
   }
 
