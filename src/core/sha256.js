@@ -54,6 +54,8 @@ export class Sha256 {
 
   static compress(state, schedule) {
     const constants = Sha256.ROUND_CONSTANTS;
+    // a to h: the eight working variables, named as in FIPS 180-4 section 6.2.2, so the
+    // rounds below read against the standard.
     let a = state[0], b = state[1], c = state[2], d = state[3];
     let e = state[4], f = state[5], g = state[6], h = state[7];
     for (let round = 0; round < 64; round++) {

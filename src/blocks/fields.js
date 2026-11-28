@@ -25,11 +25,11 @@ export class Inflation {
   static naturalExponent([dividend, divisor], precision) {
     if (dividend === 0n) return [1n, 1n];
     let total = 0n;
-    let k = 0n;
+    let termIndex = 0n;
     let multiplier = 1n;
     for (let power = precision; power >= 0; power--) {
-      total += dividend ** BigInt(power) * divisor ** k * multiplier;
-      k++;
+      total += dividend ** BigInt(power) * divisor ** termIndex * multiplier;
+      termIndex++;
       multiplier *= BigInt(power);
     }
     let factorial = 1n;

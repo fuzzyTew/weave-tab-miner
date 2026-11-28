@@ -72,6 +72,8 @@ export class Secp256k1 {
   static recoverPublicKey(message, signature) {
     const { P, N, G, mod, power, inverse } = Secp256k1;
     if (signature.length !== 65) throw new Error(`a secp256k1 signature is 65 bytes, not ${signature.length}`);
+    // r and s, as ECDSA names them: r is the x coordinate of a point the signer chose at
+    // random, and s ties it to the message and the private key. x and y are point coordinates.
     const r = Bytes.toBigInt(signature.subarray(0, 32));
     const s = Bytes.toBigInt(signature.subarray(32, 64));
     const recoveryId = signature[64];

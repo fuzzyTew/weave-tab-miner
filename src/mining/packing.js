@@ -140,6 +140,7 @@ export class StubEntropySource {
 
   async entropy(entropyKey) {
     const seed = new Uint32Array(Sha256.hash(entropyKey).buffer, 0, 4);
+    // x, y, z, w (the state) and t (a temporary) are named as in Marsaglia's xorshift paper (2003).
     let [x, y, z, w] = seed.length === 4 && seed.some(Boolean) ? seed : [1, 2, 3, 4];
     const words = new Uint32Array(ConsensusConstants.REPLICA_2_9_ENTROPY_SIZE / 4);
     for (let index = 0; index < words.length; index++) {

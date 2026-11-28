@@ -5,7 +5,7 @@
 
 export class Sha384 {
   /** SHA-512's round constants, as [high, low] 32-bit halves. */
-  static K = [
+  static ROUND_CONSTANTS = [
     0x428a2f98, 0xd728ae22, 0x71374491, 0x23ef65cd, 0xb5c0fbcf, 0xec4d3b2f, 0xe9b5dba5, 0x8189dbbc, 0x3956c25b, 0xf348b538,
     0x59f111f1, 0xb605d019, 0x923f82a4, 0xaf194f9b, 0xab1c5ed5, 0xda6d8118, 0xd807aa98, 0xa3030242, 0x12835b01, 0x45706fbe,
     0x243185be, 0x4ee4b28c, 0x550c7dc3, 0xd5ffb4e2, 0x72be5d74, 0xf27b896f, 0x80deb1fe, 0x3b1696b1, 0x9bdc06a7, 0x25c71235,
@@ -53,7 +53,7 @@ export class Sha384 {
     const state = Sha384.state;
     state.set(Sha384.INITIAL);
     const words = Sha384.words;
-    const K = Sha384.K;
+    const constants = Sha384.ROUND_CONSTANTS;
     for (let block = 0; block < blockCount; block++) {
       for (let index = 0; index < 32; index++) words[index] = view.getInt32(block * 128 + index * 4);
       for (let index = 32; index < 160; index += 2) {
@@ -78,8 +78,8 @@ export class Sha384 {
         const sigma1Low = ((el >>> 14) | (eh << 18)) ^ ((el >>> 18) | (eh << 14)) ^ ((eh >>> 9) | (el << 23));
         const chooseHigh = (eh & fh) ^ (~eh & gh);
         const chooseLow = (el & fl) ^ (~el & gl);
-        const t1Low = (hl >>> 0) + (sigma1Low >>> 0) + (chooseLow >>> 0) + (K[round + 1] >>> 0) + (words[round + 1] >>> 0);
-        const t1High = (hh + sigma1High + chooseHigh + K[round] + words[round] + Math.floor(t1Low / 2 ** 32)) | 0;
+        const t1Low = (hl >>> 0) + (sigma1Low >>> 0) + (chooseLow >>> 0) + (constants[round + 1] >>> 0) + (words[round + 1] >>> 0);
+        const t1High = (hh + sigma1High + chooseHigh + constants[round] + words[round] + Math.floor(t1Low / 2 ** 32)) | 0;
         // Σ0(a), Maj(a, b, c), then T2 = Σ0 + Maj.
         const sigma0High = ((ah >>> 28) | (al << 4)) ^ ((al >>> 2) | (ah << 30)) ^ ((al >>> 7) | (ah << 25));
         const sigma0Low = ((al >>> 28) | (ah << 4)) ^ ((ah >>> 2) | (al << 30)) ^ ((ah >>> 7) | (al << 25));
