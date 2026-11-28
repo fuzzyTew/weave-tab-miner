@@ -26,7 +26,7 @@ export class MiningPanel {
   makeMiner() {
     const allowed = this.network.rules.minerAllowance();
     return new Miner({
-      identity: this.identity, partitionNumber: this.partitionNumber, storage: this.storage, h0Hasher: this.h0Hasher,
+      identity: this.identity, partitionNumbers: this.storage.partitionsToMine(this.partitionNumber), storage: this.storage, h0Hasher: this.h0Hasher,
       testMode: {
         aimRange1AtHeldData: this.view.elements.aimCheckbox.checked || allowed.aimRange1AtHeldData,
         difficultyEase: Math.max(Number(this.view.elements.easeSelect.value), allowed.difficultyEase),
@@ -338,17 +338,18 @@ export class MiningPanel {
     this.view.setText('heldChunks', `${this.storage.chunkCount} chunk${this.storage.chunkCount === 1 ? '' : 's'}`);
     if (!this.session) return;
     const stepsPerSecond = this.running ? this.pace.stepsPerSecond(SolutionOdds.NETWORK_STEPS_PER_SECOND) : SolutionOdds.NETWORK_STEPS_PER_SECOND;
-    const odds = { storage: this.storage, partitionNumber: this.partitionNumber, session: this.session, stepsPerSecond };
+    const partitionNumbers = this.storage.partitionsToMine(this.partitionNumber);
+    const odds = { storage: this.storage, partitionNumbers, session: this.session, stepsPerSecond };
     const seconds = SolutionOdds.expectedSecondsPerSolution(odds);
     this.view.setText('expectedWait', PageView.formatDuration(seconds));
     const { fullSpeedSeconds, factors } = SolutionOdds.waitBreakdown({ ...odds, quotaBytes: this.storageQuotaBytes });
     const pace = this.running ? `Measured pace: ${stepsPerSecond.toFixed(2)} steps a second. ${this.pace.describe(SolutionOdds.NETWORK_STEPS_PER_SECOND)}${this.vdfServerNote()}` : 'Assumes the network\'s pace of one step a second until mining starts.';
-    this.view.setText('limitHeadline', `A miner holding the whole partition and the whole weave would wait about ${PageView.formatDuration(fullSpeedSeconds)}. Each shortfall below multiplies that; they compound. ${pace}`);
+    this.view.setText('limitHeadline', `${partitionNumbers.length > 1 ? `Mining ${partitionNumbers.length} partitions each step (${partitionNumbers.join(', ')}). ` : ''}A miner holding one whole partition and the whole weave would wait about ${PageView.formatDuration(fullSpeedSeconds)}. Each shortfall below multiplies that; they compound. ${pace}`);
     this.view.fillLimits(factors);
     const hitChance = SolutionOdds.heldRangeHitChance(odds);
     this.view.setText('rangeHitNote', hitChance > 0
       ? `Range 1 touches a chunk this tab holds about once every ${PageView.formatDuration(1 / (hitChance * stepsPerSecond))} (${(hitChance * 100).toPrecision(2)}% of steps). Each held chunk in range gives ${ConsensusConstants.noncesPerRecallRange / (ConsensusConstants.recallRangeSize / ConsensusConstants.DATA_CHUNK_SIZE)} tries. Spreading chunks out makes touches more frequent but smaller, and holding them side by side makes them rarer but larger; the expected wait above is the same either way.`
-      : `No chunks held in partition ${this.partitionNumber}, so no step can try anything.`);
+      : `No chunks held in partition ${partitionNumbers.join(', ')}, so no step can try anything.`);
     this.refreshSizing();
     this.view.setText('waitNote', this.usingRealRandomx ? 'Real rules: a solution here would be a real one.' : 'Stand-in RandomX: solutions would not be real.');
   }

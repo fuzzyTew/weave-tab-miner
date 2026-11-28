@@ -74,7 +74,7 @@ class RandomxBlockTests {
     }
 
     const session = VdfSession.fromBlock(this.block);
-    const miner = new Miner({ identity, partitionNumber: Number(this.block.partition_number), storage, h0Hasher });
+    const miner = new Miner({ identity, partitionNumbers: [Number(this.block.partition_number)], storage, h0Hasher });
     const report = await miner.mineStep(session, session.latestStepNumber, Bytes.fromBase64Url(this.block.nonce_limiter_info.output));
 
     const [recallByte1] = [report.trace.firstHeldNonce?.recallByte1];

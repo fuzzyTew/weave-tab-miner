@@ -100,7 +100,7 @@ class ServerMiner {
 
   makeMiner() {
     return new Miner({
-      identity: this.identity, partitionNumber: this.partitionNumber, storage: this.storage, h0Hasher: this.h0Hasher,
+      identity: this.identity, partitionNumbers: this.storage.partitionsToMine(this.partitionNumber), storage: this.storage, h0Hasher: this.h0Hasher,
       testMode: { aimRange1AtHeldData: this.options.aimAtHeld, difficultyEase: Number(this.options.testEase) },
     });
   }
@@ -147,7 +147,7 @@ class ServerMiner {
   async run() {
     await this.loadBlock();
     await this.holdChunks();
-    const seconds = SolutionOdds.expectedSecondsPerSolution({ storage: this.storage, partitionNumber: this.partitionNumber, session: this.session });
+    const seconds = SolutionOdds.expectedSecondsPerSolution({ storage: this.storage, partitionNumbers: this.storage.partitionsToMine(this.partitionNumber), session: this.session });
     console.log(`block ${this.session.height}; holding ${this.storage.byteCount} bytes for ${this.identity.address}; expected wait ${(seconds / 31_557_600).toExponential(2)} years`);
     // Mines until a solution (then stops), or until a replayed source runs out.
     const loop = new StepMiningLoop({

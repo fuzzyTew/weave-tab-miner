@@ -237,6 +237,14 @@ export class HeldStorage {
     return [...this.bytesByPartition];
   }
 
+  /**
+   * The partitions to mine: every one holding data, plus `chosenPartition` (the one being
+   * filled, which may hold nothing yet), ascending. Each costs an H0 per step.
+   */
+  partitionsToMine(chosenPartition) {
+    return [...new Set([Number(chosenPartition), ...this.bytesByPartition.keys()])].sort((left, right) => left - right);
+  }
+
   /** Held end offsets (BigInt) ending in partition `partitionNumber`, ascending. */
   *heldEndsInPartition(partitionNumber) {
     const partitionStart = BigInt(partitionNumber) * ConsensusConstants.PARTITION_SIZE;

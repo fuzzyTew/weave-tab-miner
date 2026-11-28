@@ -9,7 +9,7 @@ class NetworkTargetTest {
     const mainnet = NetworkTarget.fromPageAddress('file:///tmp/weave-tab-miner.html');
     const localnet = NetworkTarget.fromPageAddress('file:///tmp/weave-tab-miner.html?localnet=http://127.0.0.1:1985/');
     const positions = [...localnet.chunkPositions(0n, ['unused'][Symbol.iterator](), 262144)];
-    const miner = new Miner({ identity: null, partitionNumber: 0, storage: null, h0Hasher: null, testMode: localnet.rules.minerAllowance() });
+    const miner = new Miner({ identity: null, partitionNumbers: [0], storage: null, h0Hasher: null, testMode: localnet.rules.minerAllowance() });
     const checks = [
       ['a plain address is the mainnet, with its checks and no fixed node', mainnet.isMainnet && mainnet.nodeUrls === null && mainnet.rules.minerAllowance().difficultyEase === 1],
       ['?localnet= names the localnet node, without a trailing slash', !localnet.isMainnet && localnet.nodeUrls.join() === 'http://127.0.0.1:1985' && localnet.stepsComputedHere],

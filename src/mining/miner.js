@@ -1,5 +1,5 @@
-// src/mining/miner.js — The miner: one VDF step tried against held data.
-// Part of the library split from the original src/mining/; see README.md "Layout".
+// src/mining/miner.js — The miner: one VDF step tried against held data, in every partition
+// mined.
 import { Bytes } from '../core/bytes.js';
 import { ConsensusConstants } from '../core/constants.js';
 import { Difficulty } from './difficulty.js';
@@ -8,9 +8,13 @@ import { MiningMath } from './mining-math.js';
 
 export class Miner {
   /**
-   * One mining node: for each VDF step it computes H0, finds both recall ranges, and
-   * for every nonce whose data it holds computes H1 (and H2 if it also holds the
-   * range-2 data), checking each against the network difficulty.
+   * One mining node: for each VDF step and each partition in `partitionNumbers` it
+   * computes H0 and finds both recall ranges (a recall plan), then for every nonce whose
+   * data it holds computes H1 (and H2 if it also holds the range-2 data), checking each
+   * against the network difficulty. Planning is cheap (one RandomX hash) and trying
+   * reads storage, so the two are separate steps (planStep, tryPlan): a scheduler can
+   * plan every partition's ranges first and read them in the order that pays best
+   * (RecallScheduler). mineStep does both, every partition in turn.
    *
    * Each report carries a `trace`: the intermediate values of the step, for checking by
    * hand against the node source (see src/core/citations.js).
@@ -21,8 +25,8 @@ export class Miner {
    * are not solutions on the mainnet, but are on a network whose rules allow the same
    * (NetworkRules.minerAllowance, as on a localnet).
    */
-  constructor({ identity, partitionNumber, storage, h0Hasher, testMode = { aimRange1AtHeldData: false, difficultyEase: 1 } }) {
-    Object.assign(this, { identity, partitionNumber, storage, h0Hasher, testMode });
+  constructor({ identity, partitionNumbers, storage, h0Hasher, testMode = { aimRange1AtHeldData: false, difficultyEase: 1 } }) {
+    Object.assign(this, { identity, partitionNumbers, storage, h0Hasher, testMode });
   }
 
   easedPasses(hash, isOneChunkSolution, networkDiff) {
@@ -34,26 +38,67 @@ export class Miner {
     return hashFraction > 1 - probability;
   }
 
-  async mineStep(session, stepNumber, vdfOutput) {
+  /**
+   * Every partition's recall plan for one step: { stepNumber, partitionNumber, h0,
+   * range1Start, range2Start, trace, h0Ms }. No storage is read.
+   */
+  async planStep(session, stepNumber, vdfOutput) {
+    const plans = [];
+    for (const partitionNumber of this.partitionNumbers) plans.push(await this.planPartition(session, stepNumber, vdfOutput, partitionNumber));
+    return plans;
+  }
+
+  async planPartition(session, stepNumber, vdfOutput, partitionNumber) {
     const startedAt = performance.now();
     const packingDifficulty = ConsensusConstants.REPLICA_2_9_PACKING_DIFFICULTY;
-    const h0Preimage = MiningMath.h0Preimage(vdfOutput, this.partitionNumber, session.seed, this.identity.addressBytes, packingDifficulty);
+    const h0Preimage = MiningMath.h0Preimage(vdfOutput, partitionNumber, session.seed, this.identity.addressBytes, packingDifficulty);
     const h0 = await this.h0Hasher.hash(h0Preimage);
-    let [range1Start, range2Start] = MiningMath.recallRangeStarts(h0, this.partitionNumber, session.partitionUpperBound);
+    let [range1Start, range2Start] = MiningMath.recallRangeStarts(h0, partitionNumber, session.partitionUpperBound);
     if (this.testMode.aimRange1AtHeldData) {
       // The held chunk's last byte: inside it whatever its size (a small chunk below the
       // strict data split threshold starts later than one chunk size before its end).
       const firstHeld = this.storage.firstHeldEnd();
       if (firstHeld !== null) range1Start = firstHeld - 1n;
     }
-
     const trace = {
-      vdfOutput, partitionNumber: this.partitionNumber, seed: session.seed.subarray(0, 32), address: this.identity.addressBytes,
+      vdfOutput, partitionNumber, seed: session.seed.subarray(0, 32), address: this.identity.addressBytes,
       packingDifficulty, h0Preimage, h0, h0IsStub: this.h0Hasher.isStub, range1Start, range2Start, firstHeldNonce: null,
     };
+    return { stepNumber, partitionNumber, h0, range1Start, range2Start, trace, h0Ms: performance.now() - startedAt };
+  }
+
+  /**
+   * Tries every partition's plan for one step, in turn, stopping at a solution. The
+   * report has the solving partition's fields (else the first's), counts summed over
+   * all, and each partition's own report in `partitionReports`.
+   */
+  async mineStep(session, stepNumber, vdfOutput) {
+    const startedAt = performance.now();
+    const partitionReports = [];
+    for (const plan of await this.planStep(session, stepNumber, vdfOutput)) {
+      const report = await this.tryPlan(plan, session);
+      partitionReports.push(report);
+      if (report.solution) break;
+    }
+    const main = partitionReports.find((report) => report.solution) ?? partitionReports[0];
+    const sum = (field) => partitionReports.reduce((total, report) => total + report[field], 0);
+    const sumTiming = (field) => partitionReports.reduce((total, report) => total + report.timings[field], 0);
+    return {
+      ...main, noncesTried: sum('noncesTried'), h2Tried: sum('h2Tried'), partitionReports,
+      timings: { h0Ms: sumTiming('h0Ms'), loadMs: sumTiming('loadMs'), hashMs: sumTiming('hashMs'), chunksRead: sumTiming('chunksRead'), totalMs: performance.now() - startedAt },
+    };
+  }
+
+  /**
+   * Reads a plan's held chunks and tries its nonces: { stepNumber, partitionNumber, h0,
+   * range1Start, range2Start, noncesTried, h2Tried, solution, trace, timings }.
+   */
+  async tryPlan(plan, session) {
+    const startedAt = performance.now();
+    const { stepNumber, partitionNumber, h0, range1Start, range2Start, trace } = plan;
     // Where this step's time went, for the page's pace report.
-    const timings = { h0Ms: performance.now() - startedAt, loadMs: 0, hashMs: 0, chunksRead: 0 };
-    const report = { stepNumber, h0, range1Start, range2Start, noncesTried: 0, h2Tried: 0, solution: null, trace, timings };
+    const timings = { h0Ms: plan.h0Ms, loadMs: 0, hashMs: 0, chunksRead: 0 };
+    const report = { stepNumber, partitionNumber, h0, range1Start, range2Start, noncesTried: 0, h2Tried: 0, solution: null, trace, timings };
 
     // Nonces run chunk by chunk (32 sub-chunks each), so a step needs only one chunk of
     // each range in memory at a time; held chunks may be on disk only
@@ -98,7 +143,7 @@ export class Miner {
       timings.hashMs += performance.now() - hashStarted;
     }
     timings.chunksRead += await pending;
-    timings.totalMs = performance.now() - startedAt;
+    timings.totalMs = plan.h0Ms + performance.now() - startedAt;
     return report;
   }
 }

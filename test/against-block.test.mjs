@@ -124,17 +124,17 @@ class BlockTests {
     const session = VdfSession.fromBlock(this.block);
     const [stepNumber, output] = session.steps().at(-1);
 
-    const honestMiner = new Miner({ identity, partitionNumber: this.block.partition_number, storage, h0Hasher: new StubH0Hasher() });
+    const honestMiner = new Miner({ identity, partitionNumbers: [Number(this.block.partition_number)], storage, h0Hasher: new StubH0Hasher() });
     const honestReport = await honestMiner.mineStep(session, stepNumber, output);
     this.check('honest step runs; ranges inside the weave', honestReport.range2Start < session.partitionUpperBound,
       `nonces tried ${honestReport.noncesTried}`);
 
-    const testMiner = new Miner({ identity, partitionNumber: this.block.partition_number, storage, h0Hasher: new StubH0Hasher(),
+    const testMiner = new Miner({ identity, partitionNumbers: [Number(this.block.partition_number)], storage, h0Hasher: new StubH0Hasher(),
       testMode: { aimRange1AtHeldData: true, difficultyEase: 1e8 } });
     const testReport = await testMiner.mineStep(session, stepNumber, output);
     this.check('test mode reaches the H1 path on held data', testReport.noncesTried > 0, `nonces tried ${testReport.noncesTried}, solution: ${testReport.solution?.kind ?? 'none'}`);
 
-    const seconds = SolutionOdds.expectedSecondsPerSolution({ storage, partitionNumber: this.block.partition_number, session });
+    const seconds = SolutionOdds.expectedSecondsPerSolution({ storage, partitionNumbers: [Number(this.block.partition_number)], session });
     console.log(`      expected wait holding these ${storage.byteCount} bytes: ${(seconds / 31_557_600).toExponential(3)} years`);
   }
 

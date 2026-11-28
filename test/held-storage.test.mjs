@@ -60,7 +60,7 @@ class HeldStorageTest {
       ranged.addOnDisk(endOffset(index));
     }
     const miner = new Miner({
-      identity: { addressBytes: new Uint8Array(32) }, partitionNumber: 0, storage: ranged, h0Hasher: new StubH0Hasher(),
+      identity: { addressBytes: new Uint8Array(32) }, partitionNumbers: [0], storage: ranged, h0Hasher: new StubH0Hasher(),
       testMode: { aimRange1AtHeldData: true, difficultyEase: 1 },
     });
     const stepReport = await miner.mineStep({ seed: new Uint8Array(48), partitionUpperBound: 10n ** 15n, networkDiff: (1n << 256n) - 1n }, 1, new Uint8Array(32));
