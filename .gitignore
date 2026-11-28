@@ -6,3 +6,4 @@ localnet_fixtures
 screenshots/
 mainnet_fixtures/
 .cache/
+threshold/cggmp24-wasm/target/

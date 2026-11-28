@@ -1,0 +1,66 @@
+# Builds the threshold signing library (threshold/cggmp24-wasm: cggmp24, audited lineage, pure-Rust
+# numbers) to WebAssembly, tests it natively, and checks the copy vendored at
+# vendor/threshold-cggmp24 is what this source builds to. The build is uploaded as an artifact;
+# to update the vendored copy, download it and copy the files in (see that folder's README).
+name: Threshold WebAssembly
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'threshold/**'
+      - 'vendor/threshold-cggmp24/**'
+      - '.github/workflows/threshold-wasm.yml'
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    defaults:
+      run:
+        working-directory: threshold/cggmp24-wasm
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust with the WebAssembly target
+        run: |
+          rustup toolchain install 1.97.0 --profile minimal --target wasm32-unknown-unknown
+          rustup default 1.97.0
+
+      - name: Keep Cargo's downloads and the wasm-bindgen tool between runs
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/bin/wasm-bindgen
+            threshold/cggmp24-wasm/target
+          key: threshold-wasm-${{ hashFiles('threshold/cggmp24-wasm/Cargo.lock') }}
+
+      - name: Install wasm-bindgen at the version Cargo.lock pins
+        run: |
+          version=$(grep -A1 '^name = "wasm-bindgen"$' Cargo.lock | sed -n 's/^version = "\(.*\)"/\1/p')
+          if ! wasm-bindgen --version 2>/dev/null | grep -q "$version"; then cargo install wasm-bindgen-cli --version "$version" --locked; fi
+          wasm-bindgen --version
+
+      - name: Run the protocols natively (three parties, keygen, 2-of-3 signing)
+        run: cargo test --release --locked -- --nocapture
+
+      - name: Build for WebAssembly
+        run: |
+          cargo build --release --locked --target wasm32-unknown-unknown
+          wasm-bindgen --target web --out-dir ../../build/threshold-cggmp24 --out-name threshold-cggmp24 target/wasm32-unknown-unknown/release/weave_threshold_cggmp24.wasm
+          sha256sum ../../build/threshold-cggmp24/*
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: threshold-cggmp24
+          path: build/threshold-cggmp24
+
+      - name: Check the vendored copy is this build
+        working-directory: .
+        run: |
+          if [ ! -d vendor/threshold-cggmp24 ]; then echo "nothing vendored yet"; exit 0; fi
+          for file in threshold-cggmp24.js threshold-cggmp24_bg.wasm; do
+            cmp "build/threshold-cggmp24/$file" "vendor/threshold-cggmp24/$file" || { echo "vendor/threshold-cggmp24/$file differs from this build"; exit 1; }
+          done
+          echo "the vendored copy matches the build"
