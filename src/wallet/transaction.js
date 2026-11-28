@@ -107,8 +107,14 @@ export class DataTransaction {
     this.owner = null;
   }
 
+  /** A 33-byte owner is a compressed secp256k1 key; RSA owners are 512-byte moduli. */
+  static isSecp256k1(ownerBytes) {
+    return ownerBytes.length === 33;
+  }
+
   async signatureData(ownerBytes) {
     const encoder = new TextEncoder();
+    if (DataTransaction.isSecp256k1(ownerBytes)) return DataTransaction.ownerlessSignatureData(this.fieldsJson());
     return DeepHash.of([
       encoder.encode('2'), ownerBytes, Bytes.fromBase64Url(this.target),
       encoder.encode(this.quantityWinston.toString()), encoder.encode(this.rewardWinston.toString()),
@@ -117,22 +123,49 @@ export class DataTransaction {
     ]);
   }
 
-  async sign(wallet) {
-    this.owner = wallet.owner;
-    this.signature = await wallet.sign(await this.signatureData(wallet.ownerBytes));
+  /**
+   * What a secp256k1-signed transaction's signature covers, from its JSON
+   * (ar_tx:signature_data_segment_v2_no_public_key): the format-2 fields without the
+   * owner, deep-hashed, with the denomination first when there is one. The owner is left
+   * empty, and nodes recover the key from the 65-byte signature (r ‖ s ‖ recovery id)
+   * over SHA-256 of this (docs.arweave.org, "ECDSA Keys").
+   */
+  static ownerlessSignatureData(json) {
+    const text = (value) => new TextEncoder().encode(String(value));
+    const fields = [
+      text(json.format), Bytes.fromBase64Url(json.target ?? ''), text(json.quantity || 0), text(json.reward || 0),
+      Bytes.fromBase64Url(json.last_tx ?? ''), (json.tags ?? []).map((tag) => [Bytes.fromBase64Url(tag.name), Bytes.fromBase64Url(tag.value)]),
+      text(json.data_size || 0), Bytes.fromBase64Url(json.data_root ?? ''),
+    ];
+    if (Number(json.denomination ?? 0) > 0) fields.unshift(text(json.denomination));
+    return DeepHash.of(fields);
+  }
+
+  /**
+   * Signs with `key`: an ArweaveWallet (RSA), or any block key (BlockSigner's shape:
+   * ownerBytes, sign) such as Secp256k1Key or ThresholdBlockKey, whose transactions leave
+   * the owner empty.
+   */
+  async sign(key) {
+    const secp256k1 = DataTransaction.isSecp256k1(key.ownerBytes);
+    this.owner = secp256k1 ? '' : Bytes.toBase64Url(key.ownerBytes);
+    this.signature = await key.sign(await this.signatureData(key.ownerBytes));
     this.id = Bytes.toBase64Url(Sha256.hash(this.signature));
     return this;
+  }
+
+  /** The signed-over fields as transaction JSON (no owner, signature or id). */
+  fieldsJson() {
+    return {
+      format: 2, last_tx: this.anchor, target: this.target, quantity: this.quantityWinston.toString(), reward: this.rewardWinston.toString(),
+      tags: this.tags.map(([name, value]) => ({ name: Bytes.toBase64Url(name), value: Bytes.toBase64Url(value) })),
+      data_size: String(this.data.length), data_root: Bytes.toBase64Url(this.dataRoot),
+    };
   }
 
   /** The JSON the node's POST /tx accepts. */
   toJson() {
     if (!this.signature) throw new Error('sign the transaction before serializing it');
-    return {
-      format: 2, id: this.id, last_tx: this.anchor, owner: this.owner,
-      tags: this.tags.map(([name, value]) => ({ name: Bytes.toBase64Url(name), value: Bytes.toBase64Url(value) })),
-      target: this.target, quantity: this.quantityWinston.toString(), data: Bytes.toBase64Url(this.data),
-      data_size: String(this.data.length), data_root: Bytes.toBase64Url(this.dataRoot),
-      reward: this.rewardWinston.toString(), signature: Bytes.toBase64Url(this.signature),
-    };
+    return { ...this.fieldsJson(), id: this.id, owner: this.owner, data: Bytes.toBase64Url(this.data), signature: Bytes.toBase64Url(this.signature) };
   }
 }

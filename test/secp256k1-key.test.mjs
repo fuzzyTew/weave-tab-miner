@@ -7,9 +7,11 @@ import { Bytes } from '../src/core/bytes.js';
 import { Secp256k1 } from '../src/core/secp256k1.js';
 import { Sha256 } from '../src/core/sha256.js';
 import { BlockSigner } from '../src/blocks/signer.js';
+import { BlockTransactions } from '../src/blocks/block-transactions.js';
 import { BlockVerifier } from '../src/blocks/block-verifier.js';
 import { DoubleSigningGuard, MemoryStorage } from '../src/blocks/signing-guard.js';
 import { Secp256k1Key } from '../src/wallet/secp256k1-key.js';
+import { DataTransaction } from '../src/wallet/transaction.js';
 import { TestCase } from './test-case.mjs';
 
 class Secp256k1KeyTest extends TestCase {
@@ -25,6 +27,11 @@ class Secp256k1KeyTest extends TestCase {
       recoveredAll &&= signature.length === 65 && Bytes.equal(Secp256k1.recoverPublicKey(message, signature), key.ownerBytes);
     }
     this.report('signatures recover to the key (r ‖ s ‖ recovery id over SHA-256)', recoveredAll);
+
+    // A transfer signed with it, read back the way a block's transactions are.
+    const transfer = (await new DataTransaction({ data: new Uint8Array(0), anchor: Bytes.toBase64Url(new Uint8Array(48)), rewardWinston: 1000n, target: Bytes.toBase64Url(new Uint8Array(32).fill(9)), quantityWinston: 5n }).sign(key)).toJson();
+    const change = await BlockTransactions.accountChange(transfer);
+    this.report('a transaction signed with it leaves the owner empty, and a block reads it back as from this key', transfer.owner === '' && Bytes.equal(change.ownerAddressBytes, key.addressBytes) && transfer.id === Bytes.toBase64Url(Sha256.hash(Bytes.fromBase64Url(transfer.signature))));
 
     // A whole block JSON, as the localnet sent it (fixtures as in test/account-tree.test.mjs).
     const fixtures = process.argv[2] ?? 'localnet_fixtures';
