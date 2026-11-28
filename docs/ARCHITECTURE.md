@@ -180,13 +180,17 @@ of devices to sign, so only one block per height can get a signature.
   is refused by any honest party in the quorum, and the refusal ends the run for all at
   once. Tested with the fixture shares: 2 of 3 sign a localnet block that passes
   BlockVerifier, and a competing one is refused.
-- **Next.** Signing takes about 15 s in WebAssembly (both parties in one thread; 2.3 s
-  natively), too slow to publish a found block in time. cggmp24 can presign: the slow
-  rounds run ahead, while mining, and signing a found block is then one quick round.
-  After that: a co-signer that checks a block's solution before signing (a signed junk
-  block still uses up its height in every honest guard), key making in the page (primes
-  take about a minute per party, so make them ahead, in a worker), and libp2p between
-  devices.
+- **Presigning.** The slow rounds of signing run ahead (`keepPresigned`), leaving a
+  found block one round to sign: milliseconds, against about 15 s in WebAssembly for
+  every round. Each presignature is deleted before it signs, since two messages signed
+  with one leak the key, and partial signatures are checked so a cheating member is
+  named. Signing every round remains the fallback.
+- **Next.** The group protocol: shares, payouts from a loan-seeded balance, resharing to
+  drop a bad member, shared VDF steps (docs/GROUP-MINING.md, a draft for review, with the
+  studied work each part rests on). Before then: a co-signer that checks a block's
+  solution before signing (a signed junk block still uses up its height in every honest
+  guard), key making in the page (primes take about a minute per party, so make them
+  ahead, in a worker), and libp2p between devices.
 - **Mirroring the official node.** Where a p2p client needs something the node does not
   offer (peers that are not HTTP servers, say), propose it upstream rather than diverge.
 
