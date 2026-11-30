@@ -3,12 +3,16 @@
 //   node apps/node/miner.mjs --address <43-char address> [--partition 62] [--chunks 16]
 //                       [--vdf server|local|replay] [--sample data/sample-block.json]
 //                       [--stub-randomx] [--test-ease 1000000000] [--aim-at-held]
-//                       [--store /path/to/folder] [--medium nvme|hard-drive|usb-flash|disc-library]
+//                       [--store /path/to/folder | s3://bucket/prefix] [--medium nvme|hard-drive|usb-flash|disc-library]
 //
 // --sample uses a saved block (and its two chunks) instead of the network.
 // --stub-randomx swaps real RandomX for SHA-256 stand-ins (fast, but finds nothing real).
 // --store keeps packed chunks in that folder (FileChunkStore), so they outlast the run and
-// can live on any drive; without it they are held in memory for this run only.
+// can live on any drive; without it they are held in memory for this run only. An s3://
+// store keeps them in an S3-compatible bucket (S3ChunkStore: AWS, Backblaze B2, R2), named by
+// the environment, never the command line, which other users can see in process lists:
+//   WEAVE_S3_ENDPOINT (for B2, https://s3.<region>.backblazeb2.com), WEAVE_S3_REGION,
+//   AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY (for B2, an application key's id and key).
 // --medium plans reads for that kind of drive (StorageMedium presets, positions in weave
 // order as the store keeps them); without it, read times are measured as mining goes.
 import { readFileSync } from 'node:fs';
@@ -22,6 +26,8 @@ import { HeldStorage } from '../../src/mining/held-storage.js';
 import { Miner } from '../../src/mining/miner.js';
 import { ScheduledMiner } from '../../src/mining/scheduled-miner.js';
 import { FileChunkStore } from './file-chunk-store.mjs';
+import { S3ChunkStore } from '../../src/storage/s3-chunk-store.js';
+import { S3Client } from '../../src/storage/s3-client.js';
 import { StorageMedium } from '../../src/mining/storage-medium.js';
 import { VdfSession, VdfChain } from '../../src/mining/vdf.js';
 import { SolutionOdds } from '../../src/mining/odds.js';
@@ -51,6 +57,20 @@ class CommandLineOptions {
 }
 
 class ServerMiner {
+  /** The chunk store `store` names: a folder (FileChunkStore) or s3://bucket/prefix (S3ChunkStore, configured from the environment). */
+  static chunkStoreFor(store, log) {
+    const s3 = /^s3:\/\/([^/]+)\/?(.*)$/.exec(store);
+    if (!s3) return new FileChunkStore({ directory: store, log });
+    const missing = ['WEAVE_S3_ENDPOINT', 'WEAVE_S3_REGION', 'AWS_ACCESS_KEY_ID', 'AWS_SECRET_ACCESS_KEY'].filter((name) => !process.env[name]);
+    if (missing.length) throw new Error(`an s3:// store needs ${missing.join(', ')} in the environment`);
+    const client = new S3Client({
+      endpoint: process.env.WEAVE_S3_ENDPOINT, region: process.env.WEAVE_S3_REGION, bucket: s3[1],
+      accessKeyId: process.env.AWS_ACCESS_KEY_ID, secretAccessKey: process.env.AWS_SECRET_ACCESS_KEY,
+    });
+    const prefix = s3[2] && !s3[2].endsWith('/') ? `${s3[2]}/` : s3[2];
+    return new S3ChunkStore({ client, prefix, log });
+  }
+
   /** The command's entry point: parses `argv`, runs, and reports an error as the exit code. */
   static async main(argv) {
     try {
@@ -70,7 +90,7 @@ class ServerMiner {
     this.gateway = new ArweaveGateway({ log: (message) => console.error(`warn: ${message}`) });
     this.identity = MiningIdentity.fromAddress(options.address);
     // With a store, chunks leave memory once saved and are read back when a step needs them.
-    this.store = options.store ? new FileChunkStore({ directory: options.store, log: (message) => console.error(`warn: ${message}`) }) : null;
+    this.store = options.store ? ServerMiner.chunkStoreFor(options.store, (message) => console.error(`warn: ${message}`)) : null;
     this.storage = this.store ? new HeldStorage({ loadChunk: (end) => this.store.loadOne(options.address, end) }) : new HeldStorage();
     this.lastMinedStep = -1;
     if (options.stubRandomx) {

@@ -5,13 +5,11 @@
 import { mkdir, open, readFile, rename, writeFile, readdir } from 'node:fs/promises';
 import path from 'node:path';
 import { ConsensusConstants } from '../../src/core/constants.js';
-import { BucketSet } from '../../src/mining/bucket-set.js';
-import { HeldStorage } from '../../src/mining/held-storage.js';
+import { BucketedChunkStore } from '../../src/storage/bucketed-chunk-store.js';
 
-export class FileChunkStore {
+export class FileChunkStore extends BucketedChunkStore {
   /**
-   * The same interface as the browser's PackedChunkStore (save, loadOne, savedIndex,
-   * offsets), in `directory`:
+   * A BucketedChunkStore (the browser's PackedChunkStore interface) in `directory`:
    *
    *   <address>/partition-<n>.chunks   a sparse file of one partition's chunks: the chunk
    *                                    in bucket slot k (counted from the partition's
@@ -22,15 +20,13 @@ export class FileChunkStore {
    * Chunks are written before the index, so the index never names a chunk that is not
    * there. The partition files need a file system with sparse files (ext4, btrfs, XFS,
    * NTFS, APFS): FAT32 caps files at 4 GiB and exFAT allocates the whole length, so a drive
-   * formatted for cameras and phones needs reformatting first. Only chunks above the strict data split threshold (on the bucket grid) are
-   * kept; below it chunks have their own sizes and ends, which these files do not place.
+   * formatted for cameras and phones needs reformatting first.
    */
   static CHUNK_BYTES = ConsensusConstants.DATA_CHUNK_SIZE;
 
   constructor({ directory, log = () => {} }) {
+    super({ log });
     this.directory = directory;
-    this.log = log;
-    this.indexes = new Map(); // address -> BucketSet, once read
   }
 
   addressDirectory(address) {
@@ -45,37 +41,32 @@ export class FileChunkStore {
     return { partitionNumber, byte: Number(slot) * FileChunkStore.CHUNK_BYTES };
   }
 
-  /** The address's saved-chunk index: { buckets: BucketSet, unalignedEnds: (none here) }. */
-  async savedIndex(address) {
-    if (!this.indexes.has(address)) this.indexes.set(address, await this.readIndex(address));
-    return { buckets: this.indexes.get(address), unalignedEnds: new Set() };
-  }
-
-  async readIndex(address) {
+  async readIndexPages(address) {
     const indexDirectory = path.join(this.addressDirectory(address), 'index');
-    const names = await readdir(indexDirectory).catch(() => []);
     const pages = [];
-    for (const name of names) {
+    for (const name of await readdir(indexDirectory).catch(() => [])) {
       const match = /^page-(\d+)\.bits$/.exec(name);
       if (match) pages.push([Number(match[1]), new Uint8Array(await readFile(path.join(indexDirectory, name)))]);
     }
-    return BucketSet.fromPages(pages);
+    return pages;
   }
 
-  /**
-   * Saves packed chunks ([[endOffset, packedChunk]]); resolves whether all were saved.
-   * Chunks below the threshold are skipped, with a log line.
-   */
-  async save(address, entries) {
-    const { buckets } = await this.savedIndex(address);
-    const aligned = entries.filter(([end]) => HeldStorage.bucketNumber(BigInt(end)) !== null);
-    if (aligned.length < entries.length) this.log(`file store: skipped ${entries.length - aligned.length} chunk(s) below the strict data split threshold, which it does not keep`);
+  /** Each page written whole and renamed into place, so a crash leaves the old page or the new. */
+  async writeIndexPages(address, pages) {
     await mkdir(path.join(this.addressDirectory(address), 'index'), { recursive: true });
+    for (const [page, bytes] of pages) {
+      const target = path.join(this.addressDirectory(address), 'index', `page-${page}.bits`);
+      await writeFile(`${target}.partial`, bytes);
+      await rename(`${target}.partial`, target);
+    }
+  }
 
-    // Chunks first, each partition's file opened once.
+  /** Chunks at their places in their partitions' files, each file opened once. */
+  async writeChunks(address, chunks) {
+    await mkdir(this.addressDirectory(address), { recursive: true });
     const byPartition = new Map();
-    for (const [end, chunk] of aligned) {
-      const { partitionNumber, byte } = FileChunkStore.place(BigInt(end));
+    for (const [end, chunk] of chunks) {
+      const { partitionNumber, byte } = FileChunkStore.place(end);
       if (!byPartition.has(partitionNumber)) byPartition.set(partitionNumber, []);
       byPartition.get(partitionNumber).push({ byte, chunk });
     }
@@ -91,28 +82,10 @@ export class FileChunkStore {
         await file.close();
       }
     }
-
-    // Then the index pages they touched, each written whole and renamed into place.
-    const touched = new Set();
-    for (const [end] of aligned) {
-      const bucketNumber = HeldStorage.bucketNumber(BigInt(end));
-      buckets.add(bucketNumber);
-      touched.add(BucketSet.locate(bucketNumber).page);
-    }
-    for (const page of touched) {
-      const target = path.join(this.addressDirectory(address), 'index', `page-${page}.bits`);
-      await writeFile(`${target}.partial`, buckets.pages.get(page));
-      await rename(`${target}.partial`, target);
-    }
-    return aligned.length === entries.length;
   }
 
-  /** The packed chunk ending at `end`, or null when it is not saved. */
-  async loadOne(address, end) {
-    const { buckets } = await this.savedIndex(address);
-    const bucketNumber = HeldStorage.bucketNumber(BigInt(end));
-    if (bucketNumber === null || !buckets.has(bucketNumber)) return null;
-    const { partitionNumber, byte } = FileChunkStore.place(BigInt(end));
+  async readChunk(address, end) {
+    const { partitionNumber, byte } = FileChunkStore.place(end);
     const file = await open(path.join(this.addressDirectory(address), `partition-${partitionNumber}.chunks`), 'r');
     try {
       const chunk = new Uint8Array(FileChunkStore.CHUNK_BYTES);
@@ -121,11 +94,5 @@ export class FileChunkStore {
     } finally {
       await file.close();
     }
-  }
-
-  /** The end offsets saved for an address: [BigInt], ascending. */
-  async offsets(address) {
-    const { buckets } = await this.savedIndex(address);
-    return [...buckets.ascending()].map((bucketNumber) => HeldStorage.bucketEnd(bucketNumber));
   }
 }

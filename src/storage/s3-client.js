@@ -1,0 +1,84 @@
+// src/storage/s3-client.js — the few S3 requests a chunk store needs (get, put, head),
+// signed with AWS Signature Version 4, against any S3-compatible service (AWS, Backblaze
+// B2, MinIO, Cloudflare R2), using only fetch.
+import { Bytes } from '../core/bytes.js';
+import { Sha256 } from '../core/sha256.js';
+
+export class S3Client {
+  /**
+   * `endpoint` is the service's base URL (for B2, https://s3.<region>.backblazeb2.com),
+   * `bucket` the bucket, `region` the region named in signatures (B2's is in its endpoint,
+   * such as us-west-004), and `accessKeyId` / `secretAccessKey` the key pair (for B2, an
+   * application key's id and key). Buckets are addressed by path (endpoint/bucket/key),
+   * which every S3-compatible service accepts. `fetchImpl` and `now` are for tests.
+   *
+   * Signing follows AWS Signature Version 4 for a payload sent in one piece: a canonical
+   * request (method, path, query, the signed headers, the payload's SHA-256), hashed into
+   * a string to sign, signed with a key derived by HMAC-SHA256 from the secret, the date,
+   * the region and the service. test/s3-chunk-store.test.mjs checks it against AWS's
+   * published "GET Object" example.
+   */
+  constructor({ endpoint, bucket, region, accessKeyId, secretAccessKey, fetchImpl = globalThis.fetch.bind(globalThis), now = () => new Date() }) {
+    Object.assign(this, { endpoint: endpoint.replace(/\/+$/, ''), bucket, region, accessKeyId, secretAccessKey, fetchImpl, now });
+  }
+
+  /** HMAC-SHA256 (RFC 2104): SHA-256 keyed by inner and outer pads, for SigV4's key derivation. */
+  static hmac(key, message) {
+    const block = new Uint8Array(64);
+    block.set(key.length > 64 ? Sha256.hash(key) : key);
+    const inner = block.map((byte) => byte ^ 0x36);
+    const outer = block.map((byte) => byte ^ 0x5c);
+    return Sha256.hash(outer, Sha256.hash(inner, message));
+  }
+
+  /** UriEncode as SigV4 defines it: every byte but A–Z a–z 0–9 - . _ ~ escaped, and "/" too unless in a path. */
+  static uriEncode(text, keepSlash) {
+    return [...new TextEncoder().encode(text)].map((byte) => {
+      const character = String.fromCharCode(byte);
+      if (/[A-Za-z0-9\-._~]/.test(character) || (keepSlash && character === '/')) return character;
+      return `%${byte.toString(16).toUpperCase().padStart(2, '0')}`;
+    }).join('');
+  }
+
+  /**
+   * The headers to send for one request, Authorization included: `method`, `path` (the
+   * full path, bucket included, unencoded), `query` ({ name: value }), `headers` (extra
+   * ones to sign, such as range), `payloadHash` (hex SHA-256 of the body).
+   */
+  signedHeaders({ method, host, path, query = {}, headers = {}, payloadHash }) {
+    const amzDate = this.now().toISOString().replace(/[-:]/g, '').replace(/\.\d{3}/, '');
+    const date = amzDate.slice(0, 8);
+    const all = { ...Object.fromEntries(Object.entries(headers).map(([name, value]) => [name.toLowerCase(), String(value).trim()])), host, 'x-amz-content-sha256': payloadHash, 'x-amz-date': amzDate };
+    const names = Object.keys(all).sort();
+    const canonicalQuery = Object.keys(query).sort().map((name) => `${S3Client.uriEncode(name, false)}=${S3Client.uriEncode(String(query[name]), false)}`).join('&');
+    const canonicalRequest = [method, S3Client.uriEncode(path, true), canonicalQuery, ...names.map((name) => `${name}:${all[name]}`), '', names.join(';'), payloadHash].join('\n');
+    const scope = `${date}/${this.region}/s3/aws4_request`;
+    const stringToSign = ['AWS4-HMAC-SHA256', amzDate, scope, Bytes.toHex(Sha256.hash(new TextEncoder().encode(canonicalRequest)))].join('\n');
+    const text = (value) => new TextEncoder().encode(value);
+    let key = text(`AWS4${this.secretAccessKey}`);
+    for (const part of [date, this.region, 's3', 'aws4_request']) key = S3Client.hmac(key, text(part));
+    const signature = Bytes.toHex(S3Client.hmac(key, text(stringToSign)));
+    return { ...all, authorization: `AWS4-HMAC-SHA256 Credential=${this.accessKeyId}/${scope},SignedHeaders=${names.join(';')},Signature=${signature}` };
+  }
+
+  async request(method, key, { body = null, headers = {} } = {}) {
+    const url = new URL(`${this.endpoint}/${this.bucket}/${S3Client.uriEncode(key, true)}`);
+    const payload = body ?? new Uint8Array(0);
+    const signed = this.signedHeaders({ method, host: url.host, path: `/${this.bucket}/${key}`, headers, payloadHash: Bytes.toHex(Sha256.hash(payload)) });
+    delete signed.host; // fetch sets it
+    const response = await this.fetchImpl(url, { method, headers: signed, body: body ?? undefined });
+    if (response.status === 404) return null;
+    if (!response.ok) throw new Error(`S3 ${method} ${key}: ${response.status} ${(await response.text()).slice(0, 300)}`);
+    return response;
+  }
+
+  /** The object's bytes, or null if there is none. */
+  async get(key) {
+    const response = await this.request('GET', key);
+    return response ? new Uint8Array(await response.arrayBuffer()) : null;
+  }
+
+  async put(key, bytes) {
+    await this.request('PUT', key, { body: bytes });
+  }
+}
