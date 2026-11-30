@@ -39,13 +39,16 @@ These come from the earlier software-architecture discussion and from this proje
 apps/browser   the page: app.js and six panels mixed into it
 apps/node      a command-line miner
    │ uses everything below
-src/group      mining as a group: membership, evidence of misconduct, shares, payouts
-src/storage    IndexedDB stores (chunks, chain state), moving chunks between copies
+src/group      mining as a group: membership, evidence of misconduct, shares, payouts,
+               re-forming, a cloud's signed public log
+src/storage    IndexedDB stores, and stores on the bucket grid (S3-compatible buckets;
+               apps/node adds sparse files) (chunks, chain state), moving chunks between copies
 src/network    gateways, nodes, peers, VDF servers and spot checks, chunk fetching,
                pending transactions, which network (mainnet or a localnet),
                publishing (PublishingNode), filling (ChunkFiller)
-src/peers      devices linked directly: meshes (WebRTC, memory), invite codes,
-               introductions, signed messages, channels; PeerSession assembles them
+src/peers      devices reaching each other: meshes (WebRTC, a cloud server's relay,
+               memory; FallbackMesh prefers direct), invite codes, introductions,
+               signed and sealed messages, channels; PeerSession assembles them
 src/threshold  keys held as shares among devices: transports, the protocol driver,
                ThresholdBlockKey (a block key whose signature parties make together),
                cggmp24 key making, presigning and signing, presignature stores

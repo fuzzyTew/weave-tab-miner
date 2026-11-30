@@ -152,6 +152,49 @@ by who holds shares, and limited by how much the key holds (below). With fewer t
 None of these protect against an attacker that already holds `t` shares. That is why
 admission is the main defence, and why it should get stricter as attacks are seen.
 
+**If an attacker reaches `t`: suspicion falls on the whole committee.** A theft by `t`
+members cannot be traced to them. A threshold ECDSA signature looks the same whoever made
+it, and thieves can run the protocol among themselves on their own connection, so
+signing and publishing every message does not catch them. Accountable threshold
+signatures exist, but they make other kinds of signature, and Arweave takes plain ECDSA.
+Honest members cannot prove their innocence to each other either: each knows only that it
+did not sign. So the group survives a theft at the level of the committee:
+- The key is held by a small committee drawn from the larger pool of members with long
+  histories, not by every member.
+- After a theft, every member of that committee loses eligibility, the history bar and
+  threshold rise (as for a proven attack), and a new committee is drawn from the pool.
+  What is lost is the pending balance, the locked rewards (thieves holding the key can
+  get the address banned) and a repack; the pool, its record and everyone's history
+  remain. Honest members of a robbed committee share its penalty: a small committee in a
+  large pool keeps that cost small.
+- Drawn at random from the pool and rotated often, a committee holding `t` attackers
+  becomes exponentially unlikely as the committee grows, provided attackers are a
+  minority of the pool and cannot learn and corrupt a committee in time. YOSO ("You Only
+  Speak Once": Gentry et al., 2021) is the studied form, where committees stay anonymous
+  until they act. Until rotation is built, the app should say plainly that a small fixed
+  committee is weak against a powerful adversary.
+
+**How large `t` can be.** Signing a found block with a presignature is one cheap round
+whatever `t` is, so `t` is limited by presigning, which runs ahead. Measured
+(`threshold/cggmp24-wasm/tests/presign_scaling.rs`, natively, then WebAssembly at t = 2):
+
+| t | each member's work, native | in a browser (about 8.5×) | sent by each member |
+|---|---|---|---|
+| 2 | 1.2 s | 10 s | 44 KiB |
+| 8 | 8.4 s | about 70 s | 311 KiB |
+| 16 | 18.9 s | about 2.7 min | 666 KiB |
+| 32 | (about 38 s) | about 5.4 min | (about 1.3 MiB) |
+| 64 | (about 76 s) | about 11 min | (about 2.7 MiB) |
+
+Work grows linearly, about 1.2 s and 44 KiB per other signer natively; bracketed rows are
+extrapolated. Presigning runs at a quarter of one core by default (`presignDutyCycle`:
+cggmp24 pauses after each signer's proof, and the driver rests there), so a device stays
+usable as normal and takes four times as long. Blocks are rare, so a presignature or two
+per committee is enough: `t` of 32 to 64 in browsers, and more with members running the
+Node miner, is within reach. What limits `t` first is that every signer must be online
+for minutes at once to presign, and again to sign; that favours committees of long-lived
+members (servers, kept-open tabs) and spare presignatures for other signer sets.
+
 ### Shared resources (goal 3)
 
 - **VDF steps.** Arweave's VDF output carries checkpoints that can be checked in
@@ -199,6 +242,12 @@ Built and tested, as library pieces (`src/group`, `src/threshold`, `src/blocks`)
 - Transactions signed by the group key (payouts, transfers), each co-signer under its own
   policy, refusing all by default. A signed payout reads back as from the group's
   address, though no node has taken one yet.
+- A cloud anyone can join (`apps/node/cloud.mjs`, the page's "Join a mining cloud"): a
+  server relays members' messages (sealed end to end, so it reads none), which gets
+  through any firewall, and carries the signals that then link members directly where
+  their networks allow. It keeps the cloud's log of signed events (who joined, what each
+  reports of its mining, shares once checked), so the cloud outlasts every browser
+  closing; members keep their member key in the browser and come back as themselves.
 - Devices linked directly (`src/peers`): WebRTC links from invite codes, newcomers
   introduced by members, every message signed by its member, and channels for the
   threshold protocols. Tested between three browser pages, which sign a block with the
@@ -218,9 +267,10 @@ Not yet built:
 - **A node taking a group-signed transaction**, tried on the localnet, as blocks were.
 - **Sharing VDF steps**, and **key making in the page** (the links exist; making a
   group key over them, with primes made ahead in a worker, does not yet).
-- **Linking across the internet**: links are direct WebRTC, made from invite codes and
-  introductions (`src/peers`), and work on one network; across the internet they need
-  STUN servers (a parameter, unset), and some routers a TURN relay.
+- **Keeping the cloud when every server is gone**: post its log, as checkpoints, to
+  Arweave itself (small bundled items through a bundler such as Turbo, tagged so a
+  returning member finds the latest through a gateway's GraphQL). Free tiers' limits per
+  person are not confirmed here, so checkpoints should be rare and small.
 - **The strict Merkle rulesets**, on which `MerklePath` refuses rebased paths rather
   than reading them, and chunk borders after the strict data split threshold.
 
