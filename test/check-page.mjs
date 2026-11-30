@@ -106,7 +106,7 @@ class PageCheck extends TestCase {
     const [download] = await Promise.all([page.waitForEvent('download'), page.click('#exportChunksButton')]);
     const archivePath = path.join(tmpdir(), download.suggestedFilename());
     await download.saveAs(archivePath);
-    const freshContext = await browser.newContext();
+    const freshContext = await BrowserHarness.returningVisitor(browser);
     const freshPage = await freshContext.newPage();
     freshPage.on('pageerror', (error) => errors.push(error.message));
     await freshPage.goto(this.url);
@@ -126,7 +126,7 @@ class PageCheck extends TestCase {
     });
     await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
     const websiteUrl = `http://127.0.0.1:${server.address().port}/weave-tab-miner.html`;
-    const bridgeContext = await browser.newContext();
+    const bridgeContext = await BrowserHarness.returningVisitor(browser);
     const website = await bridgeContext.newPage();
     website.on('pageerror', (error) => errors.push(error.message));
     await website.goto(websiteUrl);
