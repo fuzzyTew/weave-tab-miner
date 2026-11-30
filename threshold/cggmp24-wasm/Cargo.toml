@@ -31,3 +31,7 @@ lto = true
 # Tests run the protocols for real (prime generation included), which takes minutes unoptimized.
 [profile.test]
 opt-level = 3
+
+[dev-dependencies]
+# The trusted dealer makes test keys of any size quickly, for the scaling bench only.
+cggmp24 = { version = "=0.7.0-alpha.3", features = ["curve-secp256k1", "state-machine", "spof"] }
