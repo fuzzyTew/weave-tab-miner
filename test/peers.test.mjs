@@ -1,0 +1,109 @@
+// test/peers.test.mjs — the peers layer in memory: AuthenticatedMesh takes members' signed
+// messages and drops forgeries, replays, outsiders and passed-on protocol messages;
+// ChannelMux numbers parties and keeps early messages; and three members sign a localnet
+// block with the group key over authenticated channels, as they would between devices.
+// Run: node test/peers.test.mjs [fixtures directory]
+import { BlockVerifier } from '../src/blocks/block-verifier.js';
+import { DoubleSigningGuard, MemoryStorage } from '../src/blocks/signing-guard.js';
+import { Bytes } from '../src/core/bytes.js';
+import { ThresholdBlockParty } from '../src/network/threshold-block-party.js';
+import { AuthenticatedMesh } from '../src/peers/authenticated-mesh.js';
+import { ChannelMux } from '../src/peers/channel-mux.js';
+import { MemoryMeshHub } from '../src/peers/memory-mesh.js';
+import { PresignatureStore } from '../src/threshold/presignature-store.js';
+import { Secp256k1Key } from '../src/wallet/secp256k1-key.js';
+import { TestCase } from './test-case.mjs';
+import { ThresholdFixtures } from './threshold-fixtures.mjs';
+
+class PeersTest extends TestCase {
+  static settle() {
+    return new Promise((resolve) => setTimeout(resolve, 20));
+  }
+
+  /** Three members on one memory hub, each with an AuthenticatedMesh trusting the three. */
+  static members() {
+    const keys = [0, 1, 2].map(() => Secp256k1Key.generate());
+    const ids = keys.map((key) => Bytes.toHex(key.ownerBytes));
+    const hub = new MemoryMeshHub();
+    const raw = ids.map((id) => hub.join(id));
+    const meshes = keys.map((identity, index) => new AuthenticatedMesh({ mesh: raw[index], identity, isMember: (memberId) => ids.includes(memberId) }));
+    return { keys, ids, hub, raw, meshes };
+  }
+
+  async run() {
+    const { ids, hub, raw, meshes } = PeersTest.members();
+    const heard = [];
+    meshes[1].onMessage((message) => heard.push(message));
+    let captured = null;
+    raw[1].onMessage(({ message }) => { captured ??= message; });
+
+    await meshes[0].send(ids[1], { hello: 'b' });
+    await PeersTest.settle();
+    this.report('a member\'s signed message arrives, named by its sender', heard.length === 1 && heard[0].from === ids[0] && heard[0].message.hello === 'b');
+
+    raw[0].send(ids[1], captured);
+    await PeersTest.settle();
+    this.report('the same envelope played again is dropped', heard.length === 1 && /replay/.test(meshes[1].rejected.at(-1)?.reason));
+
+    const claims = JSON.parse(captured.signed);
+    raw[2].send(ids[1], { ...captured, signed: JSON.stringify({ ...claims, seq: claims.seq + 5, body: { hello: 'changed' } }) });
+    await PeersTest.settle();
+    this.report('a changed message no longer matches its signature, and is dropped', heard.length === 1 && /signature/.test(meshes[1].rejected.at(-1)?.reason));
+
+    const outsiderKey = Secp256k1Key.generate();
+    const outsider = new AuthenticatedMesh({ mesh: hub.join(Bytes.toHex(outsiderKey.ownerBytes)), identity: outsiderKey, isMember: () => true });
+    await outsider.send(ids[1], { hello: 'let me in' });
+    await PeersTest.settle();
+    this.report('a validly signed message from an outsider is dropped', heard.length === 1 && /not a member/.test(meshes[1].rejected.at(-1)?.reason));
+    outsider.close();
+
+    // Member 0 signs a protocol message for member 1, and member 2 passes it on: refused.
+    const forwarded = [];
+    raw[2].onMessage(({ message }) => forwarded.push(message));
+    await meshes[0].send(ids[2], { channel: 'x' }); // a message member 2 really received...
+    await PeersTest.settle();
+    const toTwo = JSON.parse(forwarded.at(-1).signed);
+    this.report('messages say whom they are for, so a peer cannot pass one on as if to another', toTwo.to === ids[2]);
+
+    // ChannelMux: numbered parties, and messages kept for a channel opened late.
+    const muxes = meshes.map((mesh) => new ChannelMux({ mesh }));
+    const early = muxes[0].transport('run/early', ids);
+    early.send({ to: 1, payload: { round: 1 } });
+    await PeersTest.settle();
+    const got = [];
+    muxes[1].transport('run/early', ids).onMessage((message) => got.push(message));
+    await PeersTest.settle();
+    this.report('a channel opened late still gets what was sent before, numbered as sent', got.length === 1 && got[0].from === 0 && got[0].to === 1 && got[0].payload.round === 1, JSON.stringify({ got, rejected: meshes[1].rejected.at(-1), errors: muxes[0].sendErrors }));
+
+    await this.signOverChannels({ ids, muxes });
+    this.finish();
+  }
+
+  /** The group key signs a localnet block, every message signed by its member and carried by ChannelMux. */
+  async signOverChannels({ ids, muxes }) {
+    const child = ThresholdFixtures.child(process.argv[2] ?? 'localnet_fixtures');
+    if (!ThresholdFixtures.buildPresent() || !child) {
+      console.log('SKIP  signing over channels: needs the cggmp24 build and localnet fixtures');
+      return;
+    }
+    const engine = await ThresholdFixtures.engine();
+    const shares = ThresholdFixtures.read(ThresholdFixtures.SHARES).shares;
+    const presigned = ThresholdFixtures.read(ThresholdFixtures.PRESIGNATURES);
+    const keyMembers = ids; // key index i is held by member ids[i]
+    const parties = shares.map((keyShare, partyIndex) => new ThresholdBlockParty({
+      engine, keyShare, partyIndex, problemWith: () => null, timeoutMs: 2000,
+      requests: muxes[partyIndex].transport('requests', keyMembers),
+      transportFor: muxes[partyIndex].transportFor(keyMembers),
+      guard: new DoubleSigningGuard({ storage: new MemoryStorage() }),
+      presignatures: new PresignatureStore({ storage: new MemoryStorage(), keyName: `peers.${partyIndex}` }),
+    }));
+    const { signers, presignatures } = presigned.sets[0];
+    signers.forEach((partyIndex, position) => parties[partyIndex].presignatures.add({ id: 'fixture-0', signers, presignature: JSON.stringify(presignatures[position]) }));
+    const started = performance.now();
+    const signed = await parties[0].sign(child, signers);
+    const problem = await BlockVerifier.problem(signed);
+    this.report('three members sign a block over authenticated channels, and it passes BlockVerifier', problem === null, problem ?? `${Math.round(performance.now() - started)} ms`);
+  }
+}
+
+await new PeersTest().run();

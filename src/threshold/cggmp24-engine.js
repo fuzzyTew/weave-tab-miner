@@ -78,8 +78,8 @@ export class Cggmp24Engine {
    * A threshold signer for ThresholdBlockKey: { publicKey, sign(message) → { r, s } }, as
    * party `partyIndex` (its index at key generation) among `signers` (the indices of the
    * `threshold` parties that sign, in the same order for all of them).
-   * `transportFor(executionIdHex, position)` gives the transport for one signing run, in
-   * which parties are numbered by their position in `signers`, not their key index.
+   * `transportFor(executionIdHex, position, signers)` gives the transport for one signing
+   * run, in which parties are numbered by their position in `signers`, not their key index.
    * `signal` (an AbortSignal) ends a signing run at once: when another party refuses.
    * The execution id is SHA-256 of the message's digest and the signers: signing one
    * message twice with the same signers repeats it, which the protocol tolerates only as
@@ -95,7 +95,7 @@ export class Cggmp24Engine {
       async sign(message) {
         const digest = Sha256.hash(message);
         const executionId = Sha256.hash(digest, new TextEncoder().encode(`/sign/${signers.join(',')}${idSuffix}`));
-        const transport = transportFor(Bytes.toHex(executionId), position);
+        const transport = transportFor(Bytes.toHex(executionId), position, signers);
         try {
           const { r, s } = await ProtocolDriver.run({
             machine: Cggmp24Engine.machine(engine.bindings.ThresholdSession.sign(executionId, position, Uint16Array.from(signers), keyShare, digest)),
@@ -130,7 +130,7 @@ export class Cggmp24Engine {
    * A one-round signer for ThresholdBlockKey, from presignature `presignatureId` that
    * party `partyIndex` and the rest of `signers` made together: sign(message) takes the
    * presignature out of `presignatures` (a PresignatureStore) for good, sends this
-   * party's partial signature to the others over `transportFor(runIdHex, position)`, and
+   * party's partial signature to the others over `transportFor(runIdHex, position, signers)`, and
    * combines everyone's. A partial that does not match its signer's commitment fails the
    * signing with that signer named (cheating, or broken).
    */
@@ -143,7 +143,7 @@ export class Cggmp24Engine {
         const presignature = presignatures.take(presignatureId);
         if (!presignature) throw new Error(`party ${partyIndex} holds no presignature ${presignatureId}`);
         const partial = JSON.parse(engine.bindings.issuePartialSignature(presignature, message));
-        const transport = transportFor(Bytes.toHex(Sha256.hash(new TextEncoder().encode(`/presigned/${presignatureId}`))), position);
+        const transport = transportFor(Bytes.toHex(Sha256.hash(new TextEncoder().encode(`/presigned/${presignatureId}`))), position, signers);
         let partialsSeen = null;
         try {
           partialsSeen = await ProtocolDriver.run({ machine: new PartialSignatureExchange({ position, signerCount: signers.length, partial }), transport, timeoutMs, signal });

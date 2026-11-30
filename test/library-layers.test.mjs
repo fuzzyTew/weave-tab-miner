@@ -7,7 +7,7 @@ import { TestCase } from './test-case.mjs';
 
 class LibraryLayersTest extends TestCase {
   /** Top to bottom: a module may import from its own layer or any below it. */
-  static LAYERS = ['group', 'storage', 'network', 'threshold', 'blocks', 'mining', 'wallet', 'core'];
+  static LAYERS = ['group', 'storage', 'network', 'threshold', 'blocks', 'mining', 'peers', 'wallet', 'core'];
   static SOURCE = new URL('../src/', import.meta.url).pathname;
 
   static modules(directory = LibraryLayersTest.SOURCE) {

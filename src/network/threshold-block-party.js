@@ -10,7 +10,8 @@ export class ThresholdBlockParty {
    * Party `partyIndex` (its index at key generation) of a shared block key. `engine` is a
    * Cggmp24Engine and `keyShare` this party's share. `requests` is a transport among all
    * the parties, numbered by key index, carrying requests and refusals;
-   * `transportFor(runIdHex, position)` gives the transport for one protocol run.
+   * `transportFor(runIdHex, position, signers)` gives the transport for one protocol run,
+   * its parties numbered by position in `signers` (ChannelMux.transportFor, between devices).
    * `guard` is this device's DoubleSigningGuard: every party checks it before taking
    * part, so no quorum can sign two blocks for one place in the chain while enough
    * guards are honest. `problemWith(block)` answers (or resolves) why this party will not
@@ -160,7 +161,7 @@ export class ThresholdBlockParty {
   async presign({ requestId, signers }, signal) {
     const presignature = await this.engine.presign({
       keyShare: this.keyShare, partyIndex: this.partyIndex, signers, presignatureId: requestId,
-      transport: this.transportFor(requestId, signers.indexOf(this.partyIndex)), timeoutMs: this.timeoutMs, signal,
+      transport: this.transportFor(requestId, signers.indexOf(this.partyIndex), signers), timeoutMs: this.timeoutMs, signal,
     });
     this.presignatures.add({ id: requestId, signers, presignature });
   }
