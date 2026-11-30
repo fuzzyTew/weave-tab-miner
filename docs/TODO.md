@@ -16,6 +16,7 @@ Larger tasks, each opening to its steps. In order of what matters next:
 | Host the page on Arweave | not started |
 | Install it like an app | a PWA (manifest, offline copy); F-Droid not started |
 | Be a light client | follows the chain, keeps its state between visits, publishes real solutions with pending transactions; a phone's first read left |
+| Host a miner (docs/HOSTING.md) | the Node miner publishes with `--keyfile` (PublishingNode, as the page), chunks on disk or in an S3 bucket (B2, R2); the localnet workflow's node mode checks it end to end. Left: reads from a bucket are slow per chunk (batch or cache them), and a service file in the repository |
 | A simple page | started: storage slider, notes folded; user-story review with screenshots next |
 | VDF access and troubleshooting | servers merged; no help yet when none answer |
 | Organize for maintenance | review in docs/ARCHITECTURE.md: panels sharing state, app logic to move into the library, packing starving mining |

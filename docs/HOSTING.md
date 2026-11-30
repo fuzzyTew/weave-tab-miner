@@ -20,10 +20,10 @@ git clone https://github.com/fuzzyTew/weave-tab-miner && cd weave-tab-miner
 
 ## 1. The Node miner, with chunks on Backblaze B2
 
-> **Read this first.** As of now, the Node miner *finds* solutions but does not yet
-> *publish* blocks: it prints the solution and stops. The browser page publishes. Until
-> that is wired in (it's listed in docs/TODO.md), run the Node miner to pack and hold data
-> and to measure how fast your store reads. Don't expect rewards from it yet.
+Given a wallet (`--keyfile`), the miner builds, signs and posts a block for each solution,
+as the page does, and mines on. Given only an address, it mines and stops at the first
+solution, which it prints: with no key, there's nothing to sign with. The keyfile stays on
+the machine running the miner; only blocks leave it.
 
 **1. Create the bucket.** In the B2 web console, under Buckets, click Create a Bucket. Make
 it private. Note its endpoint (shown on the bucket, like `s3.us-west-004.backblazeb2.com`).
@@ -47,13 +47,22 @@ EOF
 chmod 600 ~/.weave-b2
 ```
 
-**4. Run.** Use your Arweave wallet's address, the 43-character one: the miner needs only
-the address, never the key.
+**4. Run.** Use your Arweave keyfile, the JSON file a wallet exports. Keep it readable
+only by you (`chmod 600`).
 
 ```sh
 . ~/.weave-b2
-node apps/node/miner.mjs --address <your address> --store s3://<bucket>/weave --medium hard-drive
+node apps/node/miner.mjs --keyfile ~/arweave-wallet.json --store s3://<bucket>/weave --medium hard-drive
 ```
+
+It keeps two things under `~/.weave-tab-miner` (`--state` moves it):
+
+- **The followed chain state.** A restart then catches up a few blocks rather than reading
+  every account again.
+- **The record of blocks it signed.** A restart can then never sign a second block at the
+  same height, which the network punishes.
+
+Keep that folder with the keyfile. Don't run two miners with one key.
 
 Chunks go under `weave/<your address>/`, one object each, with an index of which are saved beside them, and they outlast the run. Run the
 same command again and it picks up what's already there. If a setting is missing, the
