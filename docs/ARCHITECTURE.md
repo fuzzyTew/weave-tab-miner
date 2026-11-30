@@ -44,6 +44,8 @@ src/storage    IndexedDB stores (chunks, chain state), moving chunks between cop
 src/network    gateways, nodes, peers, VDF servers and spot checks, chunk fetching,
                pending transactions, which network (mainnet or a localnet),
                publishing (PublishingNode), filling (ChunkFiller)
+src/peers      devices linked directly: meshes (WebRTC, memory), invite codes,
+               introductions, signed messages, channels; PeerSession assembles them
 src/threshold  keys held as shares among devices: transports, the protocol driver,
                ThresholdBlockKey (a block key whose signature parties make together),
                cggmp24 key making, presigning and signing, presignature stores

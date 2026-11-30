@@ -28,6 +28,7 @@ import { RecordsPanel } from './records-panel.js';
 import { QuickStartPanel } from './quick-start-panel.js';
 import { PublishingPanel } from './publishing-panel.js';
 import { GuidePanel } from './guide-panel.js';
+import { GroupPanel } from './group-panel.js';
 import { VdfStepRecord } from '../../src/network/vdf-client.js';
 import { InstalledApp } from './installed-app.js';
 
@@ -37,7 +38,7 @@ class BrowserNodeApp {
    * running with `this` as the app, so panels share its state (view, gateway, storage…).
    * docs/ARCHITECTURE.md says why this is to become panels with their own state.
    */
-  static PANELS = [SourcesPanel, HoldingPanel, MiningPanel, RecordsPanel, QuickStartPanel, PublishingPanel, GuidePanel];
+  static PANELS = [SourcesPanel, HoldingPanel, MiningPanel, RecordsPanel, QuickStartPanel, PublishingPanel, GuidePanel, GroupPanel];
 
   static includePanels() {
     for (const panel of BrowserNodeApp.PANELS) {
@@ -207,6 +208,9 @@ class BrowserNodeApp {
     window.addEventListener('unhandledrejection', (event) => this.reportUnexpected('a background task', event.reason));
     window.addEventListener('error', (event) => this.reportUnexpected('the page', event.error ?? event.message));
     onClick('generateButton', this.generateIdentity);
+    onClick('inviteButton', this.makeInviteCode);
+    onClick('useCodeButton', this.useGroupCode);
+    onClick('helloButton', this.sayHello);
     onClick('quickStartButton', this.quickStart);
     onClick('sharedKeyButton', this.useSharedKey);
     onClick('verifySampleButton', this.verifyAgainstSample);

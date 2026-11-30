@@ -392,6 +392,27 @@
       <p class="stage-note" id="walletStatus">Mining rewards are paid into the balance directly, not as transactions, so a miner's withdrawals show under Sent.</p>
     </section>
 
+    <section class="stage" aria-labelledby="groupHeading">
+      <h2 id="groupHeading">Mine together</h2>
+      <p class="stage-note">Early: links only, so far. Link this tab directly with other devices, to mine for one group key later. One device makes an invite code; the other pastes it and sends back the reply code it gets; the first pastes that. Anyone already linked introduces newcomers to the rest. Codes are passed however you already talk; no server is involved. This tab's member id: <span id="memberId" class="address">made on first use</span></p>
+      <div class="row">
+        <button id="inviteButton" type="button">Make an invite code</button>
+        <button id="helloButton" type="button">Say hello</button>
+      </div>
+      <label for="groupCodeOut">Code to send
+        <textarea id="groupCodeOut" rows="3" readonly></textarea>
+      </label>
+      <label for="groupCodeIn">Paste a code you were sent
+        <textarea id="groupCodeIn" rows="3"></textarea>
+      </label>
+      <div class="row"><button id="useCodeButton" class="primary" type="button">Use code</button></div>
+      <p class="stage-note">Linked: <span id="groupLinked">none yet</span></p>
+      <p class="stage-note" id="groupStatus">—</p>
+      <details class="more"><summary>Across the internet</summary>
+        <p class="stage-note">Links are direct and encrypted (WebRTC). Without a STUN server, devices link on one network only; across the internet, each device must learn its public address, and devices behind strict routers need a relay (TURN). Neither is set up yet, so try two devices on the same Wi-Fi, or two tabs.</p>
+      </details>
+    </section>
+
     <section class="stage" aria-labelledby="recordHeading">
       <h2 id="recordHeading">Store a record</h2>
       <label for="recordInput">Text to store permanently, signed by your key

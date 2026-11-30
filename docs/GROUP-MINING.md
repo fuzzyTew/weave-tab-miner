@@ -199,6 +199,10 @@ Built and tested, as library pieces (`src/group`, `src/threshold`, `src/blocks`)
 - Transactions signed by the group key (payouts, transfers), each co-signer under its own
   policy, refusing all by default. A signed payout reads back as from the group's
   address, though no node has taken one yet.
+- Devices linked directly (`src/peers`): WebRTC links from invite codes, newcomers
+  introduced by members, every message signed by its member, and channels for the
+  threshold protocols. Tested between three browser pages, which sign a block with the
+  group key across their links; the page's "Mine together" panel links tabs by codes.
 - `GroupReform`: after a proven attack, the survivors make a new key without the
   attacker, at the raised threshold, and each signs only a move of the balance to it.
   Tested with key making stood in for, since the real one takes minutes.
@@ -212,7 +216,11 @@ Not yet built:
   about a minute each, so each member should keep some made ahead), posting the move,
   moving locked rewards across as they release, and repacking for the new address.
 - **A node taking a group-signed transaction**, tried on the localnet, as blocks were.
-- **Transport between devices** (libp2p), and **sharing VDF steps.**
+- **Sharing VDF steps**, and **key making in the page** (the links exist; making a
+  group key over them, with primes made ahead in a worker, does not yet).
+- **Linking across the internet**: links are direct WebRTC, made from invite codes and
+  introductions (`src/peers`), and work on one network; across the internet they need
+  STUN servers (a parameter, unset), and some routers a TURN relay.
 - **The strict Merkle rulesets**, on which `MerklePath` refuses rebased paths rather
   than reading them, and chunk borders after the strict data split threshold.
 
