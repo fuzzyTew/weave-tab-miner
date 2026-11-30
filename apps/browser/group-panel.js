@@ -4,7 +4,9 @@
 // is the app.
 import { Bytes } from '../../src/core/bytes.js';
 import { CloudLog } from '../../src/group/cloud-log.js';
+import { CloudLogSync } from '../../src/group/cloud-log-sync.js';
 import { PeerSession } from '../../src/peers/peer-session.js';
+import { TrysteroMesh } from '../../src/peers/trystero-mesh.js';
 import { Secp256k1Key } from '../../src/wallet/secp256k1-key.js';
 
 export class GroupPanel {
@@ -13,7 +15,10 @@ export class GroupPanel {
    * server): the page's side of PeerSession and CloudLog.
    */
   static MEMBER_KEY = 'weave-tab-miner.member-key';
-  static CLOUD_URL = 'weave-tab-miner.cloud-url';
+  static CLOUD_SETTINGS = 'weave-tab-miner.cloud-settings';
+  static CLOUD_LOG = 'weave-tab-miner.cloud-log';
+  /** This app's name among Trystero's users: rooms of the same name in other apps are other rooms. */
+  static APP_ID = 'fuzzytew.github.io/weave-tab-miner';
   static STATUS_EVERY_MS = 60_000;
   static LOG_EVERY_MS = 15_000;
 
@@ -40,10 +45,13 @@ export class GroupPanel {
     return this.memberKeyHeld;
   }
 
-  /** Puts the last cloud joined back in the cloud field. */
+  /** Puts the last cloud joined back in the cloud fields. */
   restoreCloudField() {
     try {
-      this.view.elements.cloudUrl.value = localStorage.getItem(GroupPanel.CLOUD_URL) ?? '';
+      const { name = 'public', serverUrl = '', relayUrls = [] } = JSON.parse(localStorage.getItem(GroupPanel.CLOUD_SETTINGS) ?? '{}');
+      Object.assign(this.view.elements.cloudName, { value: name });
+      Object.assign(this.view.elements.cloudUrl, { value: serverUrl });
+      Object.assign(this.view.elements.cloudRelays, { value: relayUrls.join(' ') });
     } catch {
       // nothing remembered
     }
@@ -121,33 +129,45 @@ export class GroupPanel {
   }
 
   /**
-   * Joins the cloud whose server is in the cloud field: meets its members through the
-   * relay (and directly where networks allow), adds this tab to its log, reports this
-   * tab's mining every minute, and shows the log's members.
+   * Joins the cloud named in the cloud field: meets its members in a Trystero room through
+   * public Nostr relays (or the relays given under advanced options), with no server of
+   * ours; reports this tab's mining every minute; and keeps the cloud's log with the other
+   * members, each device holding its own copy. A cloud server, if one is given, adds a
+   * relay for networks that block direct links and a copy of the log that never sleeps.
    */
   async joinCloud() {
-    const url = this.view.elements.cloudUrl.value.trim().replace(/\/+$/, '');
-    if (!/^https?:\/\//.test(url)) return this.setCloudStatus('Enter the cloud server\'s address, starting https://');
+    const name = this.view.elements.cloudName.value.trim() || 'public';
+    const serverUrl = this.view.elements.cloudUrl.value.trim().replace(/\/+$/, '');
+    const relayUrls = this.view.elements.cloudRelays.value.split(/[\s,]+/).filter(Boolean);
+    if (serverUrl && !/^https?:\/\//.test(serverUrl)) return this.setCloudStatus('A cloud server\'s address starts https://');
+    if (!globalThis.Trystero) return this.setCloudStatus('Trystero did not load, so clouds cannot be joined from this page.');
     try {
-      localStorage.setItem(GroupPanel.CLOUD_URL, url);
+      localStorage.setItem(GroupPanel.CLOUD_SETTINGS, JSON.stringify({ name, serverUrl, relayUrls }));
     } catch {
       // not remembered; nothing else changes
     }
-    this.setCloudStatus('Joining…');
+    this.setCloudStatus(`Joining ${name}…`);
     try {
-      const info = await (await fetch(`${url}/cloud/info`)).json();
-      this.cloud = { url, log: new CloudLog(), seen: 0 };
-      this.makePeerSession({ relayUrl: url, openToAll: true, iceServers: info.iceServers ?? [] });
+      const info = serverUrl ? await (await fetch(`${serverUrl}/cloud/info`)).json() : { iceServers: [] };
+      const room = new TrysteroMesh({
+        joinRoom: globalThis.Trystero.joinRoom, appId: GroupPanel.APP_ID, roomId: name, password: name,
+        relayUrls: relayUrls.length ? relayUrls : undefined, use: [globalThis.Trystero.scale()],
+        rtcConfig: info.iceServers?.length ? { iceServers: info.iceServers } : undefined, selfId: Bytes.toHex(this.memberKey.ownerBytes),
+      });
+      const session = this.makePeerSession({ links: room, relayUrl: serverUrl || null, openToAll: true });
+      this.cloud = { name, serverUrl, log: new CloudLog(), seenOnServer: 0 };
+      this.cloud.sync = new CloudLogSync({ log: this.cloud.log, session, storage: globalThis.localStorage ?? null, storageKey: `${GroupPanel.CLOUD_LOG}.${name}`, onChange: () => this.showCloud() });
+      await this.cloud.sync.start();
       await this.postCloudEvent('joined', {});
       clearInterval(this.cloudTimers?.status);
       clearInterval(this.cloudTimers?.log);
       this.cloudTimers = {
         status: setInterval(() => this.postCloudStatus(), GroupPanel.STATUS_EVERY_MS),
-        log: setInterval(() => this.readCloudLog(), GroupPanel.LOG_EVERY_MS),
+        log: serverUrl ? setInterval(() => this.readServerLog(), GroupPanel.LOG_EVERY_MS) : null,
       };
       await this.postCloudStatus();
-      await this.readCloudLog();
-      this.setCloudStatus(`Joined ${info.name}.`);
+      if (serverUrl) await this.readServerLog();
+      this.setCloudStatus(`Joined ${name}${serverUrl ? `, with ${info.name ?? 'its server'}` : ''}.`);
     } catch (error) {
       this.setCloudStatus(`Could not join: ${error.message}`);
     }
@@ -157,10 +177,14 @@ export class GroupPanel {
     this.view.setText('cloudStatus', text);
   }
 
+  /** Signs an event, adds it to the log the members keep, and gives the server a copy if there is one. */
   async postCloudEvent(kind, data) {
     const event = await CloudLog.sign(this.memberKey, { seq: Date.now(), kind, data });
-    const response = await fetch(`${this.cloud.url}/cloud/log`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(event) });
-    if (!response.ok) throw new Error(`the cloud refused the ${kind} event: ${(await response.json()).error}`);
+    await this.cloud.sync.publish(event);
+    if (this.cloud.serverUrl) {
+      const response = await fetch(`${this.cloud.serverUrl}/cloud/log`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(event) });
+      if (!response.ok) this.setCloudStatus(`The cloud server refused the ${kind} event: ${(await response.json()).error}`);
+    }
   }
 
   /** What this tab reports of its own mining (self-reported: the dashboard says so). */
@@ -173,10 +197,11 @@ export class GroupPanel {
     }).catch((error) => this.setCloudStatus(error.message));
   }
 
-  async readCloudLog() {
-    const { events } = await (await fetch(`${this.cloud.url}/cloud/log?since=${this.cloud.seen}`)).json();
-    this.cloud.seen += events.length;
-    for (const event of events) await this.cloud.log.add(event); // each checked here, not trusted to the server
+  /** Catches up from the cloud server's copy of the log, if there is a server. */
+  async readServerLog() {
+    const { events } = await (await fetch(`${this.cloud.serverUrl}/cloud/log?since=${this.cloud.seenOnServer}`)).json();
+    this.cloud.seenOnServer += events.length;
+    await this.cloud.sync.take(events); // each checked here, not trusted to the server
     this.showCloud();
   }
 

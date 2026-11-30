@@ -409,10 +409,18 @@
       <p class="stage-note">Linked: <span id="groupLinked">none yet</span></p>
       <p class="stage-note" id="groupStatus">—</p>
       <h3>Join a mining cloud</h3>
-      <p class="stage-note">A cloud server (apps/node/cloud.mjs, run by anyone) lets everyone meet, behind any firewall, and keeps the cloud's record while browsers come and go. It passes messages on but cannot read or fake them.</p>
-      <label for="cloudUrl">Cloud server
-        <input id="cloudUrl" type="url" placeholder="https://cloud.example.org">
+      <p class="stage-note">Members of a cloud find each other through public Nostr relays (Trystero) and link directly, with no server of ours. The cloud's name is also its password: only those who know it can see who is in it. Each member keeps a copy of the cloud's record.</p>
+      <label for="cloudName">Cloud name
+        <input id="cloudName" type="text" value="public" autocomplete="off">
       </label>
+      <details class="more"><summary>Advanced: relays and a cloud server</summary>
+        <label for="cloudRelays">Nostr relays (blank: Trystero's public list)
+          <input id="cloudRelays" type="text" placeholder="wss://relay.example.org wss://…" autocomplete="off">
+        </label>
+        <label for="cloudUrl">Cloud server (optional: a relay for networks that block direct links, and a copy of the record that is always on; apps/node/cloud.mjs)
+          <input id="cloudUrl" type="url" placeholder="https://cloud.example.org">
+        </label>
+      </details>
       <div class="row">
         <button id="joinCloudButton" class="primary" type="button">Join</button>
         <button id="forgetMemberButton" type="button">Forget this tab's member key</button>
@@ -527,4 +535,5 @@
   </section>
 </main>
 
+<script src="../../vendor/trystero/trystero.iife.js"></script>
 <script type="module" src="./app.js"></script>

@@ -16,6 +16,8 @@ class SingleFileBuilder {
    * new module is included by importing it, with no list to keep up to date.
    */
   static RANDOMX_BUNDLE = 'vendor/randomx-arweave/randomx-arweave.iife.js';
+  static TRYSTERO_BUNDLE = 'vendor/trystero/trystero.iife.js';
+  static TRYSTERO_TAG = '<script src="../../vendor/trystero/trystero.iife.js"></script>';
 
   static PAGE = 'apps/browser/index.html';
   static PAGE_SCRIPT = 'apps/browser/app.js';
@@ -110,9 +112,11 @@ class SingleFileBuilder {
       ].join('\n'),
     );
     if (pageBody.includes('src="./app.js"')) throw new Error(`${SingleFileBuilder.PAGE} no longer has the expected app.js script tag`);
+    if (!pageBody.includes(SingleFileBuilder.TRYSTERO_TAG)) throw new Error(`${SingleFileBuilder.PAGE} no longer has the expected Trystero script tag`);
+    const withTrystero = pageBody.replace(SingleFileBuilder.TRYSTERO_TAG, () => `<script>\n${SingleFileBuilder.safeForScriptElement(this.read(SingleFileBuilder.TRYSTERO_BUNDLE))}\n</script>`);
 
     // index.html is written for a host that adds the document skeleton; a standalone file needs its own.
-    return `<!doctype html>\n<html lang="en">\n<head>\n<meta charset="utf-8">\n<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">\n</head>\n<body>\n${pageBody}\n</body>\n</html>\n`;
+    return `<!doctype html>\n<html lang="en">\n<head>\n<meta charset="utf-8">\n<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">\n</head>\n<body>\n${withTrystero}\n</body>\n</html>\n`;
   }
 
   run() {

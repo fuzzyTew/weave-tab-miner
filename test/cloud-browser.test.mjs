@@ -1,27 +1,29 @@
-// test/cloud-browser.test.mjs — the built page's "Join a mining cloud": a CloudServer on a local
-// port, two devices (browser profiles) open dist/weave-tab-miner.html and join it, meet through the relay, link directly
-// (WebRTC, the relay carrying the signals), and each shows the other in the cloud's log;
-// a tab opened on the first device after both close is the same member and still sees them
-// (the server kept the log).
-// Run: node test/cloud-browser.test.mjs [path to the built page]
-//   (PLAYWRIGHT_MODULE and PLAYWRIGHT_CHANNEL as in peers-browser.test.mjs)
+// test/cloud-browser.test.mjs — the built page's "Join a mining cloud", as people would use it:
+// two devices (browser profiles) open dist/weave-tab-miner.html and join a cloud by name,
+// meeting through a Nostr relay (a local one: nostr-test-relay.mjs) with no server, link
+// directly, and each shows both members in the record they keep between them. Once every tab
+// has closed, a tab on the first device comes back as the same member and still has the
+// record. With a cloud server given, the server gets a copy of the record too.
+// Run: node test/cloud-browser.test.mjs [path to the built page]   (PLAYWRIGHT_* as in browser-harness.mjs)
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { CloudServer } from '../apps/node/cloud-server.mjs';
+import { BrowserHarness } from './browser-harness.mjs';
+import { NostrTestRelay } from './nostr-test-relay.mjs';
 import { TestCase } from './test-case.mjs';
 
 class CloudBrowserTest extends TestCase {
-  static async chromium() {
-    const module = process.env.PLAYWRIGHT_MODULE ? await import(process.env.PLAYWRIGHT_MODULE) : await import('playwright-core').catch(() => import('playwright'));
-    return module.chromium;
+  static until(page, condition, timeoutMs = 20_000) {
+    return page.waitForFunction(condition, null, { timeout: timeoutMs }).then(() => true, () => false);
   }
 
   async run() {
     const pageUrl = pathToFileURL(path.resolve(process.argv[2] ?? fileURLToPath(new URL('../dist/weave-tab-miner.html', import.meta.url)))).href;
+    const relay = new NostrTestRelay();
+    const relayUrl = await relay.listen();
     const server = new CloudServer({});
-    const url = `http://127.0.0.1:${await server.listen()}`;
-    // Headless Chromium hides local addresses behind mDNS names, which do not resolve here.
-    const browser = await (await CloudBrowserTest.chromium()).launch({ channel: process.env.PLAYWRIGHT_CHANNEL || undefined, args: ['--disable-features=WebRtcHideLocalIpsWithMdns'] });
+    const serverUrl = `http://127.0.0.1:${await server.listen()}`;
+    const browser = await BrowserHarness.launch();
     try {
       const devices = [await browser.newContext(), await browser.newContext()]; // separate storage: two devices
       const open = async (device) => {
@@ -30,31 +32,40 @@ class CloudBrowserTest extends TestCase {
         await page.goto(pageUrl);
         return page;
       };
+      const join = async (page, name, server = '') => {
+        await page.fill('#cloudName', name);
+        await page.evaluate(() => { document.querySelector('#cloudRelays').closest('details').open = true; });
+        await page.fill('#cloudRelays', relayUrl);
+        await page.fill('#cloudUrl', server);
+        await page.click('#joinCloudButton');
+        return CloudBrowserTest.until(page, () => /Joined/.test(document.getElementById('cloudStatus').textContent), 10_000);
+      };
+
+      const cloud = `test-cloud-${Date.now()}`;
       const tabs = [await open(devices[0]), await open(devices[1])];
-      for (const tab of tabs) {
-        await tab.fill('#cloudUrl', url);
-        await tab.click('#joinCloudButton');
-        await tab.waitForFunction(() => /Joined/.test(document.getElementById('cloudStatus').textContent), null, { timeout: 10_000 });
-      }
-      const linked = await tabs[0].waitForFunction(() => /\(by relay\)|[0-9a-f]{10}…$/.test(document.getElementById('groupLinked').textContent), null, { timeout: 10_000 }).then(() => true, () => false);
-      this.report('two tabs join the cloud and reach each other', linked, await tabs[0].textContent('#groupLinked'));
-      const direct = await tabs[0].waitForFunction(() => { const text = document.getElementById('groupLinked').textContent; return text !== 'none yet' && !text.includes('(by relay)'); }, null, { timeout: 10_000 }).then(() => true, () => false);
-      this.report('and link directly, the relay having carried the signals', direct, await tabs[0].textContent('#groupLinked'));
-      await tabs[0].evaluate(() => window.app?.readCloudLog?.());
-      const shown = await tabs[0].waitForFunction(() => /2 member/.test(document.getElementById('cloudMembers').textContent), null, { timeout: 20_000 }).then(() => true, () => false);
-      this.report('each tab shows both members from the cloud\'s log', shown, (await tabs[0].textContent('#cloudMembers')).slice(0, 120));
+      const joined = await Promise.all(tabs.map((tab) => join(tab, cloud)));
+      this.report('two devices join a cloud by name, with no server', joined.every(Boolean), await tabs[0].textContent('#cloudStatus'));
+      const met = await CloudBrowserTest.until(tabs[0], () => /[0-9a-f]{10}…/.test(document.getElementById('groupLinked').textContent));
+      this.report('they find each other through the relay and link directly', met && !(await tabs[0].textContent('#groupLinked')).includes('by relay'), await tabs[0].textContent('#groupLinked'));
+      const shown = await Promise.all(tabs.map((tab) => CloudBrowserTest.until(tab, () => /^2 member/.test(document.getElementById('cloudMembers').textContent))));
+      this.report('each shows both members, from the record they keep between them', shown.every(Boolean), (await tabs[1].textContent('#cloudMembers')).slice(0, 100));
 
       const firstMember = await tabs[0].textContent('#memberId');
       await Promise.all(tabs.map((tab) => tab.close()));
       const returning = await open(devices[0]);
-      await returning.fill('#cloudUrl', url);
-      await returning.click('#joinCloudButton');
-      const remembered = await returning.waitForFunction(() => /2 member/.test(document.getElementById('cloudMembers').textContent), null, { timeout: 10_000 }).then(() => true, () => false)
-        && (await returning.textContent('#memberId')) === firstMember;
-      this.report('with every tab closed, one coming back still finds the cloud\'s record (and is the same member)', remembered, (await returning.textContent('#cloudMembers')).slice(0, 120));
+      await join(returning, cloud);
+      const remembered = await CloudBrowserTest.until(returning, () => /^2 member/.test(document.getElementById('cloudMembers').textContent), 10_000);
+      this.report('with every tab closed, the first device comes back as the same member, record intact', remembered && (await returning.textContent('#memberId')) === firstMember, (await returning.textContent('#cloudMembers')).slice(0, 100));
+      await returning.close();
+
+      const withServer = await open(devices[1]);
+      await join(withServer, `${cloud}-served`, serverUrl);
+      const copied = await CloudBrowserTest.until(withServer, () => true, 1000) && await new Promise((resolve) => setTimeout(() => resolve(server.log.events.length >= 2), 1500));
+      this.report('given a cloud server, the server keeps a copy of the record', copied, `${server.log.events.length} events on the server`);
     } finally {
       await browser.close();
       await server.close();
+      await relay.close();
     }
     this.finish();
   }
