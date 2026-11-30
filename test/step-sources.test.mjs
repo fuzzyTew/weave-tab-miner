@@ -61,6 +61,15 @@ class StepSourcesTest extends TestCase {
     const broken = new ComputedStepSource({ start: { stepNumber: 1, output }, computeStep: async () => { throw new Error('worker failed'); } });
     const brokenRun = await new StepMiningLoop({ source: broken, mineStep: async () => {} }).run();
     this.report('a source that throws ends the loop as failed, with its error', brokenRun.ended === 'failed' && brokenRun.error.message === 'worker failed');
+    // Steps computed on this thread resolve without waiting; timers must still get turns.
+    let timerFired = false;
+    setTimeout(() => { timerFired = true; }, 0);
+    const busy = new StepMiningLoop({
+      source: new ComputedStepSource({ start: { stepNumber: 0, output: 0 }, computeStep: async ({ stepNumber }) => ({ stepNumber, output: stepNumber, seconds: 0 }) }),
+      mineStep: async (stepNumber) => { if (timerFired || stepNumber >= 10_000) busy.stop(); },
+    });
+    await busy.run();
+    this.report('steps that resolve at once still let timers and I/O run between them', timerFired);
     this.finish();
   }
 }

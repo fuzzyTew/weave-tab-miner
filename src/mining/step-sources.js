@@ -108,7 +108,10 @@ export class StepMiningLoop {
    * Mines every step a source gives, one at a time, until the source ends or `stop()`.
    * `mineStep(stepNumber, output, label)` mines one. run() resolves { ended: 'stopped' }
    * after stop(), { ended: 'finished' } when the source ran out, or { ended: 'failed',
-   * error } when it threw.
+   * error } when it threw. It yields to the event loop (a macrotask) before each step:
+   * a source whose steps resolve without waiting on anything (computed on this thread, or
+   * replayed) would otherwise chain microtasks forever, so no timer, network read or
+   * message would ever run.
    */
   constructor({ source, mineStep }) {
     Object.assign(this, { source, mineStep });
@@ -123,11 +126,17 @@ export class StepMiningLoop {
     this.controller.abort();
   }
 
+  /** Resolves after pending timers and I/O have had a turn (setImmediate in Node; a zero timeout elsewhere). */
+  static yieldToEventLoop() {
+    return new Promise((resolve) => (globalThis.setImmediate ?? setTimeout)(resolve));
+  }
+
   async run() {
     const { signal } = this.controller;
     try {
       for await (const batch of this.source.batches(signal)) {
         for (const [stepNumber, output] of batch) {
+          await StepMiningLoop.yieldToEventLoop();
           if (signal.aborted) return { ended: 'stopped' };
           await this.mineStep(stepNumber, output, this.source.label);
         }
