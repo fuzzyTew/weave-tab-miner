@@ -199,6 +199,13 @@ jobs:
           PLAYWRIGHT_CHANNEL: chrome
         run: node test/check-page.mjs dist/weave-tab-miner.html
 
+      - name: Link three browser pages by WebRTC and sign a block with the group key across them
+        env:
+          PLAYWRIGHT_CHANNEL: chrome
+        run: |
+          git fetch --depth 1 origin localnet-fixtures && git archive FETCH_HEAD | tar x
+          node test/peers-browser.test.mjs localnet_fixtures
+
       - name: Screenshot the page at desktop and phone widths, for review
         env:
           PLAYWRIGHT_CHANNEL: chrome

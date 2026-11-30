@@ -1,0 +1,96 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>peers test page</title>
+<!-- One member's page for test/peers-browser.test.mjs: the peers layer and the group key's
+     signing, loaded straight from the repository. The test drives it through window.peers. -->
+<script type="module">
+import { AuthenticatedMesh } from '/src/peers/authenticated-mesh.js';
+import { ChannelMux } from '/src/peers/channel-mux.js';
+import { MeshIntroductions } from '/src/peers/mesh-introductions.js';
+import { WebRtcInvite } from '/src/peers/webrtc-invite.js';
+import { WebRtcMesh } from '/src/peers/webrtc-mesh.js';
+import { DoubleSigningGuard, MemoryStorage } from '/src/blocks/signing-guard.js';
+import { Bytes } from '/src/core/bytes.js';
+import { ThresholdBlockParty } from '/src/network/threshold-block-party.js';
+import { Cggmp24Engine } from '/src/threshold/cggmp24-engine.js';
+import { PresignatureStore } from '/src/threshold/presignature-store.js';
+import { Secp256k1Key } from '/src/wallet/secp256k1-key.js';
+
+class TestMember {
+  /** One member: its key, its links, its signed messages and channels; then its share of the group key. */
+  start() {
+    this.identity = Secp256k1Key.generate();
+    this.roster = new Set();
+    this.links = new WebRtcMesh({ selfId: Bytes.toHex(this.identity.ownerBytes), iceWaitMs: 500 });
+    this.members = new AuthenticatedMesh({ mesh: this.links, identity: this.identity, isMember: (memberId) => this.roster.has(memberId) });
+    this.introductions = new MeshIntroductions({ links: this.links, members: this.members });
+    this.mux = new ChannelMux({ mesh: this.members });
+    this.members.onMessage(({ from, message }) => {
+      if (message?.kind === 'ask') this.members.send(from, { kind: 'answer', text: `yes: ${message.text}` });
+      if (message?.kind === 'answer') this.answered?.(message.text);
+    });
+    return this.links.selfId;
+  }
+
+  trust(roster) {
+    roster.forEach((memberId) => this.roster.add(memberId));
+  }
+
+  invite() {
+    return WebRtcInvite.create(this.links);
+  }
+
+  async accept(code) {
+    return (await WebRtcInvite.accept(this.links, code)).reply;
+  }
+
+  complete(code) {
+    return WebRtcInvite.complete(this.links, code);
+  }
+
+  async waitForLinks(count, timeoutMs) {
+    const until = Date.now() + timeoutMs;
+    while (this.links.peerIds().length < count && Date.now() < until) await new Promise((resolve) => setTimeout(resolve, 50));
+    return this.links.peerIds();
+  }
+
+  ask(memberId, text) {
+    return new Promise((resolve) => {
+      this.answered = resolve;
+      setTimeout(() => resolve('no answer'), 3000);
+      this.members.send(memberId, { kind: 'ask', text });
+    });
+  }
+
+  async joinGroup({ keyIndex, keyMembers }) {
+    const glue = await import('/vendor/threshold-cggmp24/threshold-cggmp24.js');
+    await glue.default('/vendor/threshold-cggmp24/threshold-cggmp24_bg.wasm');
+    const engine = new Cggmp24Engine(glue);
+    const shares = await (await fetch('/test/fixtures/threshold-shares.json')).json();
+    const presigned = await (await fetch('/test/fixtures/threshold-presignatures.json')).json();
+    this.party = new ThresholdBlockParty({
+      engine, keyShare: shares.shares[keyIndex], partyIndex: keyIndex, problemWith: () => null, timeoutMs: 5000,
+      requests: this.mux.transport('requests', keyMembers), transportFor: this.mux.transportFor(keyMembers),
+      guard: new DoubleSigningGuard({ storage: new MemoryStorage() }),
+      presignatures: new PresignatureStore({ storage: new MemoryStorage(), keyName: `page.${keyIndex}` }),
+    });
+    for (const [set, { signers, presignatures }] of presigned.sets.entries()) {
+      const position = signers.indexOf(keyIndex);
+      if (position >= 0) this.party.presignatures.add({ id: `fixture-${set}`, signers, presignature: JSON.stringify(presignatures[position]) });
+    }
+  }
+
+  /** What this page dropped or failed to send, for a test to show when something stalls. */
+  diagnosis() {
+    return { rejected: this.members.rejected, sendErrors: this.mux.sendErrors, backlog: [...this.mux.backlog.keys()], open: [...this.mux.open.keys()], errors: this.errors ?? [] };
+  }
+
+  async signBlock(childUrl, signers) {
+    const { child } = await (await fetch(childUrl)).json();
+    return this.party.sign(child, signers);
+  }
+}
+
+window.peers = new TestMember();
+window.addEventListener('unhandledrejection', (event) => { (window.peers.errors ??= []).push(String(event.reason?.message ?? event.reason)); });
+</script>

@@ -17,9 +17,17 @@ export class WebRtcMesh {
    * When both peers offer at once, the one with the higher id gives way (WebRTC's
    * "perfect negotiation" polite peer). `PeerConnection` is RTCPeerConnection, given
    * for tests and for Node (which has none built in).
+   *
+   * Data channels cap each message (256 KiB in Chromium; less in some browsers), and a
+   * block with its chunks is larger, so messages longer than `fragmentChars` travel as
+   * numbered fragments ({ fragment: id, index, count, text }) and are joined on arrival.
+   * 16 KiB is the size every implementation takes. Fragments arrive before any signature
+   * is checked, so a message of more than `maxFragments` of them is dropped, and only one
+   * unfinished message is kept per link: a stranger cannot fill memory.
    */
-  constructor({ selfId, iceServers = [], iceWaitMs = 2000, PeerConnection = globalThis.RTCPeerConnection }) {
-    Object.assign(this, { selfId, iceServers, iceWaitMs, PeerConnection });
+  constructor({ selfId, iceServers = [], iceWaitMs = 2000, fragmentChars = 16_384, maxFragments = 1024, PeerConnection = globalThis.RTCPeerConnection }) {
+    Object.assign(this, { selfId, iceServers, iceWaitMs, fragmentChars, maxFragments, PeerConnection });
+    this.nextFragmentId = 0;
     this.links = new Map(); // peer id -> { connection, channel }
     this.messageHandlers = [];
     this.peerHandlers = [];
@@ -51,10 +59,18 @@ export class WebRtcMesh {
 
   send(to, message) {
     const text = JSON.stringify(message);
+    const pieces = [];
+    if (text.length <= this.fragmentChars) {
+      pieces.push(text);
+    } else {
+      const fragment = `${this.selfId.slice(0, 8)}-${this.nextFragmentId++}`;
+      const count = Math.ceil(text.length / this.fragmentChars);
+      for (let index = 0; index < count; index++) pieces.push(JSON.stringify({ fragment, index, count, text: text.slice(index * this.fragmentChars, (index + 1) * this.fragmentChars) }));
+    }
     for (const peerId of to === null ? this.peerIds() : [to]) {
       const channel = this.links.get(peerId)?.channel;
       if (channel?.readyState !== 'open') throw new Error(`no open link to ${peerId.slice(0, 12)}…`);
-      channel.send(text);
+      pieces.forEach((piece) => channel.send(piece));
     }
   }
 
@@ -76,10 +92,22 @@ export class WebRtcMesh {
     link.channel = channel;
     channel.onopen = () => this.peersChanged();
     channel.onclose = () => this.peersChanged();
+    const partial = new Map(); // fragment id -> pieces so far (a channel is ordered, so they arrive in order)
     channel.onmessage = (event) => {
       let message;
       try {
         message = JSON.parse(event.data);
+        if (typeof message?.fragment === 'string') {
+          if (!(message.count <= this.maxFragments)) return;
+          if (!partial.has(message.fragment)) partial.clear(); // one unfinished message per link
+          const pieces = [...(partial.get(message.fragment) ?? []), message.text];
+          if (pieces.length < message.count) {
+            partial.set(message.fragment, pieces);
+            return;
+          }
+          partial.delete(message.fragment);
+          message = JSON.parse(pieces.join(''));
+        }
       } catch {
         return; // not ours
       }
