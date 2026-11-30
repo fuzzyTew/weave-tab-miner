@@ -54,6 +54,7 @@ export * from './mining/miner.js';
 export * from './mining/mining-math.js';
 export * from './mining/odds.js';
 export * from './mining/earnings-estimate.js';
+export * from './mining/vdf-worker-client.js';
 export * from './mining/packing.js';
 export * from './mining/randomx.js';
 export * from './mining/recall-scheduler.js';

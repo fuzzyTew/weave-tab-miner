@@ -12,6 +12,7 @@ import { PeerAccess } from '../../src/network/peers.js';
 import { VdfServerClient, VdfServerPool } from '../../src/network/vdf-client.js';
 import { ReplayStepSource, ServerStepSource, ComputedStepSource, StepMiningLoop } from '../../src/mining/step-sources.js';
 import { VdfSpotCheck } from '../../src/network/vdf-spot-check.js';
+import { VdfWorkerClient } from '../../src/mining/vdf-worker-client.js';
 import { BundledResources } from './resources.js';
 import { PageView } from './page-view.js';
 
@@ -255,24 +256,10 @@ export class MiningPanel {
 
   /** Steps computed in a worker here, carrying on from the last computed step after a restart. */
   computedStepSource() {
-    if (!this.vdfWorker) {
-      this.vdfWorker = BundledResources.worker('vdfWorkerSource');
-      this.vdfWorker.onerror = (event) => this.vdfWorkerRequest?.reject(new Error(`the VDF worker could not run: ${event.message || 'the browser gave no reason'}`));
-      this.vdfWorker.onmessage = ({ data }) => {
-        const request = this.vdfWorkerRequest;
-        this.vdfWorkerRequest = null;
-        if (data.error) request?.reject(new Error(`the VDF worker failed: ${data.error}`));
-        else request?.resolve(data);
-      };
-    }
+    this.vdfWorker ??= new VdfWorkerClient({ worker: BundledResources.worker('vdfWorkerSource') });
     return new ComputedStepSource({
       start: { stepNumber: this.localStepNumber ?? this.session.latestStepNumber, output: this.localOutput ?? this.session.stepOutputsNewestFirst[0] },
-      // One request at a time: the source asks for the next only after the last arrived.
-      // Assumption: on reset steps the session's next_seed is mixed in (ar_nonce_limiter:maybe_add_entropy).
-      computeStep: ({ stepNumber, previousOutput }) => new Promise((resolve, reject) => {
-        this.vdfWorkerRequest = { resolve, reject };
-        this.vdfWorker.postMessage({ stepNumber, previousOutput, iterationsPerCheckpoint: this.session.vdfDifficulty, resetSeed: this.session.nextSeed });
-      }),
+      computeStep: ({ stepNumber, previousOutput }) => this.vdfWorker.computeStep({ stepNumber, previousOutput, iterationsPerCheckpoint: this.session.vdfDifficulty, resetSeed: this.session.nextSeed }),
       onRequest: (stepNumber, lastSeconds) => {
         const pace = lastSeconds === null ? '' : ` The last took ${lastSeconds.toFixed(1)} s here; the network does one per second.`;
         this.view.setText('vdfStatus', `Computing step ${stepNumber.toLocaleString()}…${pace}`);

@@ -38,6 +38,8 @@ import { Miner } from '../../src/mining/miner.js';
 import { ScheduledMiner } from '../../src/mining/scheduled-miner.js';
 import { FileChunkStore } from './file-chunk-store.mjs';
 import { FileObjectStore, FileStringStorage } from './file-stores.mjs';
+import { NodeWebWorker } from './node-web-worker.mjs';
+import { VdfWorkerClient } from '../../src/mining/vdf-worker-client.js';
 import { ArweaveWallet } from '../../src/wallet/wallet.js';
 import { ChainStateStore } from '../../src/storage/chain-state-store.js';
 import { ComputedVdfSteps, RecordedVdfSteps } from '../../src/blocks/vdf-info.js';
@@ -48,7 +50,7 @@ import { TipFollower } from '../../src/network/tip-follower.js';
 import { S3ChunkStore } from '../../src/storage/s3-chunk-store.js';
 import { S3Client } from '../../src/storage/s3-client.js';
 import { StorageMedium } from '../../src/mining/storage-medium.js';
-import { VdfSession, VdfChain } from '../../src/mining/vdf.js';
+import { VdfSession } from '../../src/mining/vdf.js';
 import { SolutionOdds } from '../../src/mining/odds.js';
 import { ArweaveGateway } from '../../src/network/gateway.js';
 import { VdfServerClient, VdfServerPool, VdfStepRecord } from '../../src/network/vdf-client.js';
@@ -289,16 +291,12 @@ class ServerMiner {
   async stepSource() {
     if (this.options.vdf === 'replay' || this.options.sample) return new ReplayStepSource({ steps: this.session.steps(), intervalMs: 0 });
     if (this.options.vdf === 'local') {
-      const chain = new VdfChain({ iterationsPerCheckpoint: this.session.vdfDifficulty });
+      // In a worker thread, as the page computes them in a Web Worker, so this thread stays free for mining and the network.
+      const vdfWorker = new VdfWorkerClient({ worker: new NodeWebWorker(new URL('../../src/mining/workers/vdf-worker.js', import.meta.url)) });
       return new ComputedStepSource({
         start: { stepNumber: this.session.latestStepNumber, output: this.session.stepOutputsNewestFirst[0] },
-        // Assumption: reset steps mix in the session's next_seed (ar_nonce_limiter:maybe_add_entropy).
-        computeStep: async ({ stepNumber, previousOutput }) => {
-          const started = performance.now();
-          const checkpoints = chain.computeStep(stepNumber, previousOutput, this.session.nextSeed);
-          this.vdfSteps.addComputedStep(stepNumber, checkpoints);
-          return { stepNumber, output: checkpoints.at(-1), checkpoints, seconds: (performance.now() - started) / 1000 };
-        },
+        computeStep: ({ stepNumber, previousOutput }) => vdfWorker.computeStep({ stepNumber, previousOutput, iterationsPerCheckpoint: this.session.vdfDifficulty, resetSeed: this.session.nextSeed }),
+        onComputed: ({ stepNumber, checkpoints }) => this.vdfSteps.addComputedStep(stepNumber, checkpoints),
       });
     }
     // Steps from a public VDF server, if any peer or gateway answers GET /vdf.
