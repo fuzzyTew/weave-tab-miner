@@ -86,12 +86,13 @@ export class AuthenticatedMesh {
     const signed = JSON.stringify({ from: this.selfId, to, seq: ++this.seq, body: content });
     const envelope = { signed, signature: Bytes.toBase64Url(await this.identity.sign(new TextEncoder().encode(signed))) };
     const direct = this.mesh.peerIds();
+    // A mesh's send may be asynchronous (a relay): awaited, so its failures reach the caller.
     if (to === null) {
-      if (direct.length) this.mesh.send(null, envelope);
+      if (direct.length) await this.mesh.send(null, envelope);
     } else if (direct.includes(to)) {
-      this.mesh.send(to, envelope);
+      await this.mesh.send(to, envelope);
     } else if (direct.length) {
-      for (const peerId of direct) this.mesh.send(peerId, envelope); // whoever is linked to `to` passes it on
+      await Promise.all(direct.map((peerId) => this.mesh.send(peerId, envelope))); // whoever is linked to `to` passes it on
     } else {
       throw new Error(`no link to ${to.slice(0, 12)}…, directly or through a peer`);
     }
@@ -113,7 +114,7 @@ export class AuthenticatedMesh {
     if (!this.isMember(claims.from)) return this.reject(claims.from, 'not a member');
     if (claims.to !== null && claims.to !== this.selfId) {
       // Passing a sealed message on, unchanged, to the member it is for (never further).
-      if (this.mesh.peerIds().includes(claims.to) && linkFrom !== claims.to) this.mesh.send(claims.to, envelope);
+      if (this.mesh.peerIds().includes(claims.to) && linkFrom !== claims.to) Promise.resolve().then(() => this.mesh.send(claims.to, envelope)).catch((error) => this.reject(claims.from, `could not pass it on: ${error.message}`));
       return;
     }
     if (claims.seq <= (this.lastSeq.get(claims.from) ?? 0)) return this.reject(claims.from, 'a replay, or out of order');

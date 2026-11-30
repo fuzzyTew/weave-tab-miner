@@ -9,6 +9,7 @@ import { Bytes } from '../src/core/bytes.js';
 import { ThresholdBlockParty } from '../src/network/threshold-block-party.js';
 import { AuthenticatedMesh } from '../src/peers/authenticated-mesh.js';
 import { ChannelMux } from '../src/peers/channel-mux.js';
+import { FallbackMesh } from '../src/peers/fallback-mesh.js';
 import { MemoryMeshHub } from '../src/peers/memory-mesh.js';
 import { PresignatureStore } from '../src/threshold/presignature-store.js';
 import { Secp256k1Key } from '../src/wallet/secp256k1-key.js';
@@ -58,6 +59,7 @@ class PeersTest extends TestCase {
     outsider.close();
 
     await this.relayThroughFirewall();
+    await this.fallBackToRelay();
 
     // ChannelMux: numbered parties, and messages kept for a channel opened late.
     const muxes = meshes.map((mesh) => new ChannelMux({ mesh }));
@@ -89,6 +91,23 @@ class PeersTest extends TestCase {
     await PeersTest.settle();
     this.report('a member behind a firewall is reached through another member', heard.length === 1 && heard[0].from === ids[0] && heard[0].message.secret === 'only for member 1');
     this.report('the relaying member sees only sealed bytes', seenByRelay.length === 1 && !seenByRelay[0].includes('only for member 1') && JSON.parse(seenByRelay[0]).body.sealed);
+  }
+
+  /** FallbackMesh: direct links where they exist (one pair blocked), a second mesh (standing in for a relay) for the rest. */
+  async fallBackToRelay() {
+    const ids = ['a', 'b', 'c'];
+    const direct = new MemoryMeshHub({ canLink: (left, right) => [left, right].sort().join() !== 'a,b' });
+    const relay = new MemoryMeshHub();
+    const meshes = ids.map((id) => new FallbackMesh({ meshes: [direct.join(id), relay.join(id)] }));
+    const routes = [];
+    for (const [hub, name] of [[direct, 'direct'], [relay, 'relay']]) {
+      for (const mesh of hub.meshes.values()) mesh.onMessage(({ from }) => routes.push(`${from}>${mesh.selfId} ${name}`));
+    }
+    await meshes[0].send('b', { hello: 1 });
+    await meshes[0].send('c', { hello: 2 });
+    await PeersTest.settle();
+    this.report('FallbackMesh goes direct where it can, by relay where it cannot', routes.sort().join() === 'a>b relay,a>c direct', routes.join());
+    this.report('and lists every peer either reaches', meshes[0].peerIds().sort().join() === 'b,c');
   }
 
   /** The group key signs a localnet block, every message signed by its member and carried by ChannelMux. */
