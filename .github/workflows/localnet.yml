@@ -1,5 +1,5 @@
 # Starts an Arweave localnet (a private chain started from the snapshot in Arweave's
-# repository). Three modes:
+# repository). Four modes:
 #   capture — the node's own miner makes a few blocks, and each is committed with its
 #             parent's state to the localnet-fixtures branch; the block builder is checked
 #             against those blocks offline.
@@ -8,6 +8,8 @@
 #   page    — the built page, in headless Chrome, presses its one-button start against the
 #             node (through scripts/localnet-proxy.mjs) and mines and posts blocks on its own
 #             (scripts/localnet-page.mjs); the run passes when the node takes `blocks` of them.
+#   node    — the Node miner (apps/node/miner.mjs --localnet) does the same with a fresh
+#             wallet (scripts/localnet-node.mjs).
 # Manual only: building Arweave takes a while, so it stays out of the per-push checks.
 name: Localnet fixtures
 
@@ -15,9 +17,9 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: "capture: the node mines blocks and they are saved as fixtures; post: this library mines blocks and posts them to the node; page: a browser tab does, from its one button"
+        description: "capture: the node mines blocks and they are saved as fixtures; post: this library mines blocks and posts them to the node; page: a browser tab does, from its one button; node: the Node miner does"
         type: choice
-        options: [capture, post, page]
+        options: [capture, post, page, node]
         default: capture
       blocks:
         description: Blocks to mine (and save, or post)
@@ -177,6 +179,12 @@ jobs:
           node scripts/build-single-file.mjs
           nohup node scripts/localnet-proxy.mjs 1985 http://127.0.0.1:1984 > localnet-proxy.log 2>&1 &
           node scripts/localnet-page.mjs "${{ inputs.blocks }}" 20 http://127.0.0.1:1985
+
+      - name: Let the Node miner mine and post blocks to the node
+        if: inputs.mode == 'node'
+        run: |
+          nohup node scripts/localnet-proxy.mjs 1985 http://127.0.0.1:1984 > localnet-proxy.log 2>&1 &
+          node scripts/localnet-node.mjs "${{ inputs.blocks }}" 20 http://127.0.0.1:1985
 
       - name: Keep the page's last screenshot
         if: always() && inputs.mode == 'page'
