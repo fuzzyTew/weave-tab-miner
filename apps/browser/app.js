@@ -29,6 +29,7 @@ import { QuickStartPanel } from './quick-start-panel.js';
 import { PublishingPanel } from './publishing-panel.js';
 import { GuidePanel } from './guide-panel.js';
 import { GroupPanel } from './group-panel.js';
+import { LaunchPanel } from './launch-panel.js';
 import { VdfStepRecord } from '../../src/network/vdf-client.js';
 import { InstalledApp } from './installed-app.js';
 
@@ -38,7 +39,7 @@ class BrowserNodeApp {
    * running with `this` as the app, so panels share its state (view, gateway, storage…).
    * docs/ARCHITECTURE.md says why this is to become panels with their own state.
    */
-  static PANELS = [SourcesPanel, HoldingPanel, MiningPanel, RecordsPanel, QuickStartPanel, PublishingPanel, GuidePanel, GroupPanel];
+  static PANELS = [SourcesPanel, HoldingPanel, MiningPanel, RecordsPanel, QuickStartPanel, PublishingPanel, GuidePanel, GroupPanel, LaunchPanel];
 
   static includePanels() {
     for (const panel of BrowserNodeApp.PANELS) {
@@ -214,6 +215,11 @@ class BrowserNodeApp {
     onClick('joinCloudButton', this.joinCloud);
     onClick('forgetMemberButton', this.forgetMemberKey);
     this.restoreCloudField();
+    onClick('launchStartButton', this.startFromWelcome);
+    onClick('launchNotNowButton', this.notNowFromWelcome);
+    onClick('whatIsThisButton', this.openWelcome);
+    this.view.elements.launchStorageInput.addEventListener('input', () => this.showLaunchStorage());
+    this.startLaunchPanel();
     onClick('quickStartButton', this.quickStart);
     onClick('sharedKeyButton', this.useSharedKey);
     onClick('verifySampleButton', this.verifyAgainstSample);

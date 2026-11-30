@@ -52,6 +52,16 @@
   .lede { color: var(--muted); }
   code, .data { font-family: var(--font-data); font-size: 0.86em; }
 
+  .earnings { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 0; border: 1px solid var(--rule); background: var(--panel); }
+  .earning { padding: 12px 14px; border-right: 1px solid var(--rule); min-width: 0; }
+  .earning:last-child { border-right: 0; }
+  .earning-value { font-family: var(--font-data); font-size: 1.35rem; font-variant-numeric: tabular-nums; color: var(--accent); overflow-wrap: anywhere; }
+  .earning-action { display: grid; align-items: center; justify-items: start; }
+  dialog.launch { max-width: 560px; border: 1px solid var(--rule); background: var(--panel); color: var(--ink); padding: 24px; display: grid; gap: 14px; }
+  dialog.launch:not([open]) { display: none; }
+  dialog.launch::backdrop { background: rgb(0 0 0 / 0.45); }
+  dialog.launch label { display: grid; gap: 6px; }
+  dialog.launch label.check { display: flex; gap: 8px; align-items: center; }
   .readouts { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); border: 1px solid var(--rule); background: var(--panel); }
   .readout { padding: 12px 14px; border-right: 1px solid var(--rule); min-width: 0; }
   .readout:last-child { border-right: 0; }
@@ -165,6 +175,27 @@
     <p class="lede">Mine Arweave in a browser tab: hold a little of the weave, follow the network's clock (the VDF), and if a solution comes, the tab builds the block and sends it to the network.</p>
     <p class="stage-note" id="revisionNote"></p>
   </header>
+
+  <section class="earnings" aria-live="polite" aria-label="What this device is doing">
+    <div class="earning"><div class="readout-label">Helping keep Arweave's data</div><div class="earning-value" id="earnHeld">0 B</div></div>
+    <div class="earning"><div class="readout-label">Earned so far (expected value)</div><div class="earning-value" id="earnExpected">0.000 µAR</div><div class="stage-note" id="earnRate">not mining</div></div>
+    <div class="earning"><div class="readout-label">Buys, as permanent storage</div><div class="earning-value" id="earnStorage">…</div></div>
+    <div class="earning earning-action"><button id="whatIsThisButton" type="button">What is this?</button></div>
+  </section>
+
+  <dialog id="launchDialog" class="launch" aria-labelledby="launchHeading">
+    <h2 id="launchHeading">Welcome</h2>
+    <p>Arweave is a decentralized storage protocol: permanent public storage, for anybody. This page helps keep part of Arweave's data on this device and mines with it, proving it holds the data, for a share of Arweave's rewards. Those rewards buy permanent storage for files of your own.</p>
+    <label for="launchStorageInput">Storage to use here: <strong id="launchStorageValue">256 MiB</strong>
+      <input id="launchStorageInput" type="range" min="0" max="8" step="1" value="0">
+    </label>
+    <label class="check"><input id="launchCloudInput" type="checkbox" checked> Mine together with others in the public cloud (smaller, steadier pay)</label>
+    <p class="stage-note">It runs while this tab is open, uses a share of one processor core, and you can change or stop it at any time. Earnings shown are the expected value of the work so far: a block, or a group's shares, turns them into credit.</p>
+    <div class="row">
+      <button id="launchStartButton" class="primary" type="button">Start</button>
+      <button id="launchNotNowButton" type="button">Not now</button>
+    </div>
+  </dialog>
 
   <section class="reminder share-request" id="shareRequest" hidden>
     <h3>A copy of this page asked for your saved chunks</h3>

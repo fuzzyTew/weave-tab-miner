@@ -25,7 +25,7 @@ class CloudBrowserTest extends TestCase {
     const serverUrl = `http://127.0.0.1:${await server.listen()}`;
     const browser = await BrowserHarness.launch();
     try {
-      const devices = [await browser.newContext(), await browser.newContext()]; // separate storage: two devices
+      const devices = [await BrowserHarness.returningVisitor(browser), await BrowserHarness.returningVisitor(browser)]; // separate storage: two devices
       const open = async (device) => {
         const page = await device.newPage();
         page.on('pageerror', (error) => console.log(`page error: ${error.message}`));

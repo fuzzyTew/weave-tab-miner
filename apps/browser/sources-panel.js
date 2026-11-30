@@ -221,6 +221,7 @@ export class SourcesPanel {
     this.block = block;
     this.blockOrigin = origin;
     this.session = VdfSession.fromBlock(block);
+    this.tipRewardWinston = BigInt(block.reward ?? 0);
     // The sample can only replay its own steps; a live block mines new ones from VDF servers,
     // or from steps computed here where they keep up (a localnet).
     const liveMode = this.network.stepsComputedHere ? 'vdfModeLocal' : 'vdfModeServer';

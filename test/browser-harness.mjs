@@ -32,4 +32,11 @@ export class BrowserHarness {
     const module = process.env.PLAYWRIGHT_MODULE ? await import(process.env.PLAYWRIGHT_MODULE) : await import('playwright-core').catch(() => import('playwright'));
     return module.chromium.launch({ channel: process.env.PLAYWRIGHT_CHANNEL || undefined, args: ['--disable-features=WebRtcHideLocalIpsWithMdns'] });
   }
+
+  /** A browser profile that has seen the page's welcome before (LaunchPanel.WELCOMED), so tests of other parts start past it. */
+  static async returningVisitor(browser) {
+    const context = await browser.newContext();
+    await context.addInitScript(() => localStorage.setItem('weave-tab-miner.welcomed', 'yes'));
+    return context;
+  }
 }

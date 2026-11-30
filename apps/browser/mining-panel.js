@@ -143,6 +143,7 @@ export class MiningPanel {
       if (Number(block.height) > Number(this.block.height)) {
         this.block = block;
         this.session = VdfSession.fromBlock(block);
+        this.tipRewardWinston = BigInt(block.reward ?? 0);
         if (this.latestVdfUpdate) this.session = this.session.withVdfUpdate(this.latestVdfUpdate);
         this.view.setText('networkHeight', this.session.height.toLocaleString());
         this.view.log(`following the chain: now on block ${this.session.height}`);
