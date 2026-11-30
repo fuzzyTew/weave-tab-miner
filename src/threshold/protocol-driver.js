@@ -11,9 +11,17 @@ export class ProtocolDriver {
    * are wanted, and fails after `timeoutMs` without one (a party gone, or a lost message),
    * or as soon as `signal` (an AbortSignal) aborts, with its reason: another party
    * refusing, say, so nobody waits out the timeout.
+   *
+   * A machine may also answer { yield: true }: a pause inside a long computation (cggmp24
+   * pauses after each signer's proof, every half second or so). There the driver rests so
+   * the protocol takes at most `dutyCycle` of one core: after work that took w, it waits
+   * w × (1 − dutyCycle) / dutyCycle. 1 never rests; a quarter leaves a device as usable as
+   * normal while presigning runs over minutes (in a page, in a worker, since each slice of
+   * work still blocks the thread it runs on).
    */
-  constructor({ machine, transport, timeoutMs = 60_000, signal = null }) {
-    Object.assign(this, { machine, transport, timeoutMs, signal });
+  constructor({ machine, transport, timeoutMs = 60_000, signal = null, dutyCycle = 1 }) {
+    Object.assign(this, { machine, transport, timeoutMs, signal, dutyCycle });
+    this.workMs = 0; // work since the last rest
     this.inbox = [];
     this.wake = null; // resolves the wait for a message, while one is waited for
     transport.onMessage((message) => {
@@ -33,15 +41,24 @@ export class ProtocolDriver {
     try {
       for (;;) {
         this.signal?.throwIfAborted();
+        const started = performance.now();
         const step = this.machine.proceed();
+        this.workMs += performance.now() - started;
         if (step.error) throw new Error(`threshold protocol failed: ${step.error}`);
         if ('output' in step) return step.output;
-        if (step.send) this.transport.send(step.send);
+        if (step.yield) await this.rest();
+        else if (step.send) this.transport.send(step.send);
         else this.machine.receive(await this.nextMessage());
       }
     } finally {
       this.signal?.removeEventListener('abort', onAbort);
     }
+  }
+
+  /** Waits so the work since the last rest stays within dutyCycle of the time. */
+  async rest() {
+    if (this.dutyCycle < 1) await new Promise((resolve) => setTimeout(resolve, this.workMs * (1 - this.dutyCycle) / this.dutyCycle));
+    this.workMs = 0;
   }
 
   async nextMessage() {

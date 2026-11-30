@@ -4,6 +4,7 @@
 //!
 //! Each protocol (key generation, auxiliary info, signing, presigning) becomes a [`Session`]. `proceed`
 //! answers one of `{"send":{"to":<party or null>,"payload":<message>}}`, `{"wait":true}`,
+//! `{"yield":true}` (a pause inside a long computation: proceed again when ready),
 //! `{"output":<result>}` or `{"error":"…"}`; `receive` takes a message another party sent.
 //!
 //! Presigning (CGGMP21's presigning phase) runs the slow rounds of signing before the
@@ -60,30 +61,29 @@ where
     F: FnOnce(O) -> Result<Value, String>,
 {
     fn proceed(&mut self) -> Value {
-        loop {
-            return match self.machine.proceed() {
-                ProceedResult::SendMsg(outgoing) => {
-                    let to = match outgoing.recipient {
-                        MessageDestination::AllParties => Value::Null,
-                        MessageDestination::OneParty(index) => json!(index),
-                    };
-                    let envelope = Envelope { broadcast: outgoing.recipient.is_broadcast(), message: outgoing.msg };
-                    match serde_json::to_value(&envelope) {
-                        Ok(payload) => json!({ "send": { "to": to, "payload": payload } }),
-                        Err(error) => json!({ "error": format!("could not encode a message: {error}") }),
-                    }
+        match self.machine.proceed() {
+            ProceedResult::SendMsg(outgoing) => {
+                let to = match outgoing.recipient {
+                    MessageDestination::AllParties => Value::Null,
+                    MessageDestination::OneParty(index) => json!(index),
+                };
+                let envelope = Envelope { broadcast: outgoing.recipient.is_broadcast(), message: outgoing.msg };
+                match serde_json::to_value(&envelope) {
+                    Ok(payload) => json!({ "send": { "to": to, "payload": payload } }),
+                    Err(error) => json!({ "error": format!("could not encode a message: {error}") }),
                 }
-                ProceedResult::NeedsOneMoreMessage => json!({ "wait": true }),
-                // The protocol paused to let others run (a long computation): just go on.
-                ProceedResult::Yielded => continue,
-                ProceedResult::Output(Ok(output)) => match self.finish.take().map(|finish| finish(output)) {
-                    Some(Ok(value)) => json!({ "output": value }),
-                    Some(Err(error)) => json!({ "error": error }),
-                    None => json!({ "error": "the session already finished" }),
-                },
-                ProceedResult::Output(Err(error)) => json!({ "error": error.to_string() }),
-                ProceedResult::Error(error) => json!({ "error": error.to_string() }),
-            };
+            }
+            ProceedResult::NeedsOneMoreMessage => json!({ "wait": true }),
+            // The protocol paused inside a long computation (after each signer's proof):
+            // the caller may rest here before proceeding, so a device stays usable.
+            ProceedResult::Yielded => json!({ "yield": true }),
+            ProceedResult::Output(Ok(output)) => match self.finish.take().map(|finish| finish(output)) {
+                Some(Ok(value)) => json!({ "output": value }),
+                Some(Err(error)) => json!({ "error": error }),
+                None => json!({ "error": "the session already finished" }),
+            },
+            ProceedResult::Output(Err(error)) => json!({ "error": error.to_string() }),
+            ProceedResult::Error(error) => json!({ "error": error.to_string() }),
         }
     }
 

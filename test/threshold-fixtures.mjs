@@ -55,6 +55,7 @@ export class ThresholdFixtures {
     };
     return shares.map((keyShare, partyIndex) => new ThresholdBlockParty({
       engine, keyShare, partyIndex, requests: requestHub.connect(partyIndex), transportFor, timeoutMs, problemWith,
+      presignDutyCycle: 1, // tests run presigning flat out; the pacing has its own test
       guard: new DoubleSigningGuard({ storage: new MemoryStorage() }),
       presignatures: new PresignatureStore({ storage: new MemoryStorage(), keyName: `test.${partyIndex}` }),
     }));

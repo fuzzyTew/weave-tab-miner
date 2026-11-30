@@ -36,6 +36,24 @@ class SumProtocol {
   }
 }
 
+class BusyProtocol {
+  /** A toy protocol that works `slices` times for `sliceMs` (busy, as a proof would be), yielding between, then outputs. */
+  constructor({ slices, sliceMs }) {
+    Object.assign(this, { slices, sliceMs });
+    this.done = 0;
+  }
+
+  proceed() {
+    if (this.done === this.slices) return { output: this.done };
+    const until = performance.now() + this.sliceMs;
+    while (performance.now() < until); // busy on purpose: the work being paced
+    this.done++;
+    return { yield: true };
+  }
+
+  receive() {}
+}
+
 class ThresholdTest extends TestCase {
   async run() {
     const sums = (transports) => Promise.all(transports.map((transport, index) =>
@@ -45,6 +63,11 @@ class ThresholdTest extends TestCase {
     const channels = [0, 1, 2].map((partyIndex) => new BroadcastChannelTransport({ sessionId: 'test', partyIndex }));
     this.report('three parties over a BroadcastChannel each get the sum', (await sums(channels)).join() === '6,6,6');
     channels.forEach((channel) => channel.close());
+
+    const started = performance.now();
+    await ProtocolDriver.run({ machine: new BusyProtocol({ slices: 5, sliceMs: 10 }), transport: new MemoryTransportHub().connect(0), dutyCycle: 0.25 });
+    const share = 50 / (performance.now() - started);
+    this.report('at a duty cycle of a quarter, the work takes about a quarter of the time', share > 0.18 && share < 0.3, `${(share * 100).toFixed(0)}% busy`);
 
     const lonely = new MemoryTransportHub();
     const stalled = await ProtocolDriver.run({ machine: new SumProtocol({ partyCount: 2, value: 1 }), transport: lonely.connect(0), timeoutMs: 50 }).catch((error) => error.message);

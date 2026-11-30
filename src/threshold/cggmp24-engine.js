@@ -114,14 +114,15 @@ export class Cggmp24Engine {
    * numbered by position in `signers`), resolving this party's presignature (JSON text;
    * secret, and for one message only). Every round of signing but the last: about as slow
    * as signing itself, run ahead while there is time. `presignatureId` (text) names this
-   * presignature among all of them, and so must never repeat.
+   * presignature among all of them, and so must never repeat. `dutyCycle` caps its share of
+   * one core (ProtocolDriver): presigning is made ahead, so it need not hurry.
    */
-  async presign({ keyShare, partyIndex, signers, presignatureId, transport, timeoutMs, signal = null }) {
+  async presign({ keyShare, partyIndex, signers, presignatureId, transport, timeoutMs, signal = null, dutyCycle = 1 }) {
     const position = Cggmp24Engine.positionOf(partyIndex, signers);
     const executionId = new TextEncoder().encode(`/presign/${presignatureId}`);
     const presignature = await ProtocolDriver.run({
       machine: Cggmp24Engine.machine(this.bindings.ThresholdSession.presign(executionId, position, Uint16Array.from(signers), keyShare)),
-      transport, timeoutMs, signal,
+      transport, timeoutMs, signal, dutyCycle,
     });
     return JSON.stringify(presignature);
   }

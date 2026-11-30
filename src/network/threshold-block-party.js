@@ -22,7 +22,9 @@ export class ThresholdBlockParty {
    * `presignatures` (a PresignatureStore, or null) holds presignatures made ahead with
    * keepPresigned: with one for the signers, a block is signed in one round (milliseconds)
    * instead of every round (seconds). A block found while none is ready, or that another
-   * signer has no copy of, is signed the slow way.
+   * signer has no copy of, is signed the slow way. Presigning takes at most
+   * `presignDutyCycle` of one core (a quarter by default: minutes of work, made ahead,
+   * while the device is used as normal); signing a found block takes all it needs.
    *
    * `transactionProblemWith(transactionJson)` answers (or resolves) why this party will not
    * sign a transaction (text) or null; by default it signs none, since a transaction moves
@@ -39,9 +41,9 @@ export class ThresholdBlockParty {
    * 'refused', requestId, reason, evidence (or absent) }. The transport must authenticate senders and should
    * encrypt (docs/ARCHITECTURE.md, "Transports must be authenticated").
    */
-  constructor({ engine, keyShare, partyIndex, requests, transportFor, guard, presignatures = null, problemWith, transactionProblemWith = () => 'this party signs no transactions', onEvidence = () => {}, timeoutMs = 60_000 }) {
+  constructor({ engine, keyShare, partyIndex, requests, transportFor, guard, presignatures = null, problemWith, transactionProblemWith = () => 'this party signs no transactions', onEvidence = () => {}, timeoutMs = 60_000, presignDutyCycle = 0.25 }) {
     if (typeof problemWith !== 'function') throw new Error('problemWith is required: () => null to sign every block, or ThresholdBlockParty.checkingSolutions');
-    Object.assign(this, { engine, keyShare, partyIndex, requests, transportFor, guard, presignatures, problemWith, transactionProblemWith, onEvidence, timeoutMs });
+    Object.assign(this, { engine, keyShare, partyIndex, requests, transportFor, guard, presignatures, problemWith, transactionProblemWith, onEvidence, timeoutMs, presignDutyCycle });
     this.running = new Map(); // request id -> AbortController of a run this party is in
     requests.onMessage((message) => this.receive(message));
   }
@@ -161,7 +163,7 @@ export class ThresholdBlockParty {
   async presign({ requestId, signers }, signal) {
     const presignature = await this.engine.presign({
       keyShare: this.keyShare, partyIndex: this.partyIndex, signers, presignatureId: requestId,
-      transport: this.transportFor(requestId, signers.indexOf(this.partyIndex), signers), timeoutMs: this.timeoutMs, signal,
+      transport: this.transportFor(requestId, signers.indexOf(this.partyIndex), signers), timeoutMs: this.timeoutMs, signal, dutyCycle: this.presignDutyCycle,
     });
     this.presignatures.add({ id: requestId, signers, presignature });
   }
