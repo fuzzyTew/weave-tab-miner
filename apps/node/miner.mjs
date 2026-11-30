@@ -1,7 +1,7 @@
 // apps/node/miner.mjs — server mode: the same mining library as the page, run from Node 18+.
 //
 //   node apps/node/miner.mjs --keyfile wallet.json | --address <43-char address>
-//                       [--partition 62] [--chunks 16] [--state ~/.weave-tab-miner]
+//                       [--partition 62] [--chunks 16] [--state ~/.weave-tab-miner] [--localnet <node URL>]
 //                       [--vdf server|local|replay] [--sample data/sample-block.json]
 //                       [--stub-randomx] [--test-ease 1000000000] [--aim-at-held]
 //                       [--store /path/to/folder | s3://bucket/prefix] [--medium nvme|hard-drive|usb-flash|disc-library]
@@ -13,6 +13,8 @@
 // --state keeps the followed chain state (so a restart catches up rather than reading every
 // account again) and the record of signed blocks (so a restart can never sign a second
 // block at one height).
+// --localnet mines on a localnet node instead of the mainnet (NetworkTarget.localnet, as the
+// page's ?localnet=): its rules, its seeded data, and VDF steps computed here (--vdf local).
 // --sample uses a saved block (and its two chunks) instead of the network.
 // --stub-randomx swaps real RandomX for SHA-256 stand-ins (fast, but finds nothing real).
 // --store keeps packed chunks in that folder (FileChunkStore), so they outlast the run and
@@ -58,7 +60,7 @@ class CommandLineOptions {
   /**
    * `--name value` pairs and bare `--flag`s, with defaults.
    */
-  static DEFAULTS = { partition: null, chunks: '8', vdf: 'server', sample: null, testEase: '1', aimAtHeld: false, stubRandomx: false, address: null, keyfile: null, state: join(homedir(), '.weave-tab-miner'), store: null, medium: null };
+  static DEFAULTS = { partition: null, chunks: '8', vdf: 'server', sample: null, testEase: '1', aimAtHeld: false, stubRandomx: false, address: null, keyfile: null, localnet: null, state: join(homedir(), '.weave-tab-miner'), store: null, medium: null };
 
   static parse(argv) {
     const options = { ...CommandLineOptions.DEFAULTS };
@@ -119,7 +121,9 @@ class ServerMiner {
    */
   constructor(options, identity) {
     this.options = options;
-    this.gateway = new ArweaveGateway({ log: (message) => console.error(`warn: ${message}`) });
+    this.network = options.localnet ? NetworkTarget.localnet(options.localnet) : NetworkTarget.MAINNET;
+    this.gateway = new ArweaveGateway({ gatewayUrls: this.network.nodeUrls ?? undefined, log: (message) => console.error(`warn: ${message}`) });
+    this.vdfSteps = new VdfStepRecord(); // the steps a published block lists since its parent
     this.identity = identity;
     options.address = identity.address;
     // With a store, chunks leave memory once saved and are read back when a step needs them.
@@ -153,7 +157,7 @@ class ServerMiner {
   async holdChunks() {
     await this.restoreChunks();
     const filler = new ChunkFiller({
-      gateway: this.gateway, identity: this.identity, entropySource: this.entropySource, storage: this.storage,
+      gateway: this.gateway, network: this.network, identity: this.identity, entropySource: this.entropySource, storage: this.storage,
       save: this.store ? (entries) => this.store.save(this.options.address, entries) : undefined,
       onPackProgress: (done, total) => process.stdout.write(`\rpacking: entropy ${done}/${total}`),
       onSkip: (weaveByte, error) => console.error(`chunk at ${weaveByte} failed: ${error.message}`),
@@ -168,13 +172,15 @@ class ServerMiner {
       if (chunks.length) await filler.packAndHold(chunks);
       return;
     }
-    await filler.fill({ partitionNumber: this.partitionNumber, partitionUpperBound: this.session.partitionUpperBound, wanted: Number(this.options.chunks) });
+    await filler.fill({ partitionNumber: this.partitionNumber, partitionUpperBound: this.session.partitionUpperBound, wanted: Math.min(Number(this.options.chunks), this.network.heldChunkLimit ?? Infinity) });
   }
 
   makeMiner() {
+    const allowed = this.network.rules.minerAllowance();
     return new Miner({
       identity: this.identity, partitionNumbers: this.storage.partitionsToMine(this.partitionNumber), storage: this.storage, h0Hasher: this.h0Hasher,
-      testMode: { aimRange1AtHeldData: this.options.aimAtHeld, difficultyEase: Number(this.options.testEase) },
+      // Whatever the network's rules allow goes on top of the test options (a localnet's take any held chunk and any hash).
+      testMode: { aimRange1AtHeldData: this.options.aimAtHeld || allowed.aimRange1AtHeldData, difficultyEase: Math.max(Number(this.options.testEase), allowed.difficultyEase) },
     });
   }
 
@@ -191,7 +197,8 @@ class ServerMiner {
   publishBlocker() {
     if (!this.identity.wallet) return 'mining for an --address without its key, so a block could not be signed (use --keyfile)';
     if (this.options.stubRandomx || Number(this.options.testEase) !== 1 || this.options.aimAtHeld) return 'stand-ins or test options are on, so solutions are not real';
-    if (this.options.sample || this.options.vdf !== 'server') return 'only live VDF steps from a server keep pace with the network (--vdf server)';
+    const keepsPace = this.options.vdf === 'server' || (this.network.stepsComputedHere && this.options.vdf === 'local');
+    if (this.options.sample || !keepsPace) return `only live VDF steps keep pace with the network (--vdf ${this.network.stepsComputedHere ? 'local' : 'server'})`;
     return null;
   }
 
@@ -203,10 +210,20 @@ class ServerMiner {
   async startPublishing() {
     const log = (message, level) => (level === 'warn' || level === 'error' ? console.error : console.log)(`publishing: ${message}`);
     this.publishing = new PublishingNode({
-      gateway: this.gateway, rules: NetworkTarget.MAINNET.rules, log, onStatus: (text) => console.log(`publishing: ${text}`),
-      chainStateStore: new ChainStateStore({ network: NetworkTarget.MAINNET, log, objects: new FileObjectStore({ directory: join(this.options.state, 'chain-state'), log }) }),
+      gateway: this.gateway, rules: this.network.rules, log, onStatus: (text) => console.log(`publishing: ${text}`),
+      chainStateStore: new ChainStateStore({ network: this.network, log, objects: new FileObjectStore({ directory: join(this.options.state, 'chain-state'), log }) }),
       signingGuardStorage: new FileStringStorage({ path: join(this.options.state, 'signed-blocks.json') }),
     });
+    if (this.network.nodeUrls) {
+      this.nodeUrls = this.network.nodeUrls;
+    } else {
+      await this.findNodes(log);
+    }
+    this.publishing.prepare(this.block, this.nodeUrls); // in the background: tens of seconds, the first time
+  }
+
+  /** Arweave nodes to read state from and post to: those gateways' peers that answer, then the gathered list. */
+  async findNodes(log) {
     const gathered = JSON.parse(readFileSync(join(dirname(fileURLToPath(import.meta.url)), '../../data/sources.json'), 'utf8')).nodes?.map((entry) => entry.url) ?? [];
     let listed = [];
     try {
@@ -223,7 +240,6 @@ class ServerMiner {
     this.gateway.preferPeers(answered);
     this.nodeUrls = [...new Set([...answered, ...gathered])];
     log(`${answered.length} nodes answered; ${this.nodeUrls.length} to read state from and post to`);
-    this.publishing.prepare(this.block, this.nodeUrls); // in the background: tens of seconds, the first time
   }
 
   /** A new tip: the session moves onto it (keeping the VDF server's newest seeds), and so does the publishing state. */
@@ -241,7 +257,7 @@ class ServerMiner {
       console.error('solution not published: the chain state is not ready yet');
       return;
     }
-    await this.vdfPool.fillSince(Number(this.publishing.parentBlock.nonce_limiter_info.global_step_number), report.stepNumber);
+    await this.vdfPool?.fillSince(Number(this.publishing.parentBlock.nonce_limiter_info.global_step_number), report.stepNumber);
     const published = await this.publishing.publish(report, {
       key: this.identity.wallet, address: this.identity.address,
       stepSource: new RecordedVdfSteps(this.vdfSteps.outputsByStep, new ComputedVdfSteps(), this.vdfSteps.checkpointsByStep),
@@ -280,13 +296,12 @@ class ServerMiner {
         computeStep: async ({ stepNumber, previousOutput }) => {
           const started = performance.now();
           const checkpoints = chain.computeStep(stepNumber, previousOutput, this.session.nextSeed);
+          this.vdfSteps.addComputedStep(stepNumber, checkpoints);
           return { stepNumber, output: checkpoints.at(-1), checkpoints, seconds: (performance.now() - started) / 1000 };
         },
       });
     }
     // Steps from a public VDF server, if any peer or gateway answers GET /vdf.
-    // The record keeps the steps a published block lists since its parent.
-    this.vdfSteps = new VdfStepRecord();
     const { pool, failures } = await VdfServerPool.connect([...VdfServerClient.PUBLIC_SERVER_URLS, ...ArweaveGateway.DEFAULT_GATEWAY_URLS], { record: this.vdfSteps, log: (message) => console.error(`warn: ${message}`) });
     if (!pool) throw new Error(`no VDF server answered (${failures.map((failure) => `${failure.url}: ${failure.reason}`).join('; ')}); use --vdf local (slower) instead`);
     console.log(`VDF steps from ${pool.serverUrls.join(', ')}`);
@@ -309,7 +324,7 @@ class ServerMiner {
     const blocker = this.publishBlocker();
     if (blocker) console.log(`solutions will not be published: ${blocker}`);
     else await this.startPublishing();
-    if (this.options.vdf === 'server' && !this.options.sample) {
+    if (this.options.vdf !== 'replay' && !this.options.sample) {
       this.tipFollower = new TipFollower({ currentBlock: () => this.gateway.currentBlock(), onNewTip: (block) => this.takeTip(block), log: (message) => console.error(`warn: ${message}`), height: this.block.height });
       this.tipFollower.start();
     }
