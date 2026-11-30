@@ -125,7 +125,7 @@ jobs:
         run: node test/block-fields.test.mjs localnet_fixtures
 
       - name: Check block ids, signatures and signing against the localnet's blocks
-        run: node test/block-hash.test.mjs localnet_fixtures && node test/block-signer.test.mjs localnet_fixtures && node test/secp256k1-key.test.mjs localnet_fixtures && node test/threshold.test.mjs localnet_fixtures && node test/threshold-cggmp24.test.mjs localnet_fixtures && node test/merkle-path.test.mjs localnet_fixtures && node test/solution-check.test.mjs localnet_fixtures && node test/group-membership.test.mjs && node test/group-share.test.mjs && node test/share-ledger.test.mjs && node test/group-reform.test.mjs && node test/peers.test.mjs localnet_fixtures && node test/cloud.test.mjs localnet_fixtures
+        run: node test/block-hash.test.mjs localnet_fixtures && node test/block-signer.test.mjs localnet_fixtures && node test/secp256k1-key.test.mjs localnet_fixtures && node test/threshold.test.mjs localnet_fixtures && node test/threshold-cggmp24.test.mjs localnet_fixtures && node test/merkle-path.test.mjs localnet_fixtures && node test/solution-check.test.mjs localnet_fixtures && node test/group-membership.test.mjs && node test/group-share.test.mjs && node test/share-ledger.test.mjs && node test/group-reform.test.mjs && node test/peers.test.mjs localnet_fixtures && node test/cloud.test.mjs localnet_fixtures && node test/trystero-mesh.test.mjs localnet_fixtures
 
       - name: Run the slow threshold protocols for real (presigning, and signing every round)
         run: node test/threshold-cggmp24-slow.test.mjs localnet_fixtures
@@ -207,7 +207,15 @@ jobs:
           git fetch --depth 1 origin localnet-fixtures && git archive FETCH_HEAD | tar x
           node test/peers-browser.test.mjs localnet_fixtures
 
-      - name: Join a cloud server from two devices of the built page, then come back
+      - name: Check the vendored Trystero bundle is what its pinned package makes
+        run: node scripts/vendor-trystero.mjs --check
+
+      - name: Meet in a Trystero room through a local Nostr relay, and sign a block across two pages
+        env:
+          PLAYWRIGHT_CHANNEL: chrome
+        run: node test/trystero-browser.test.mjs localnet_fixtures
+
+      - name: Join a mining cloud from two devices of the built page, then come back
         env:
           PLAYWRIGHT_CHANNEL: chrome
         run: node test/cloud-browser.test.mjs dist/weave-tab-miner.html

@@ -7,42 +7,18 @@
 // Run: node test/peers-browser.test.mjs [fixtures directory]
 //   (PLAYWRIGHT_MODULE=/path/to/playwright/index.mjs to use a Playwright other than this
 //   repository's; PLAYWRIGHT_CHANNEL=chrome for an installed Chrome, as check-page.mjs)
-import { existsSync, readFileSync, readdirSync } from 'node:fs';
-import { createServer } from 'node:http';
+import { existsSync, readdirSync } from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { BlockVerifier } from '../src/blocks/block-verifier.js';
+import { BrowserHarness } from './browser-harness.mjs';
 import { TestCase } from './test-case.mjs';
 
 class PeersBrowserTest extends TestCase {
-  static ROOT = fileURLToPath(new URL('..', import.meta.url));
-  static TYPES = { '.js': 'text/javascript', '.mjs': 'text/javascript', '.json': 'application/json', '.wasm': 'application/wasm', '.html': 'text/html' };
-
-  /** Serves this repository's files (and nothing outside it) on a free local port. */
-  static serve() {
-    const server = createServer((request, response) => {
-      const relative = decodeURIComponent(new URL(request.url, 'http://local').pathname);
-      const file = path.join(PeersBrowserTest.ROOT, relative === '/' ? 'test/peers-browser-page.html' : relative);
-      if (!file.startsWith(PeersBrowserTest.ROOT) || !existsSync(file)) {
-        response.writeHead(404).end();
-        return;
-      }
-      response.writeHead(200, { 'content-type': PeersBrowserTest.TYPES[path.extname(file)] ?? 'application/octet-stream' }).end(readFileSync(file));
-    });
-    return new Promise((resolve) => server.listen(0, '127.0.0.1', () => resolve(server)));
-  }
-
-  static async chromium() {
-    const module = process.env.PLAYWRIGHT_MODULE ? await import(process.env.PLAYWRIGHT_MODULE) : await import('playwright-core').catch(() => import('playwright'));
-    return module.chromium;
-  }
-
   async run() {
     const fixtures = process.argv[2] ?? 'localnet_fixtures';
-    const server = await PeersBrowserTest.serve();
+    const server = await BrowserHarness.serve('test/peers-browser-page.html');
     const origin = `http://127.0.0.1:${server.address().port}`;
-    // Headless Chromium hides local addresses behind mDNS names, which do not resolve here.
-    const browser = await (await PeersBrowserTest.chromium()).launch({ channel: process.env.PLAYWRIGHT_CHANNEL || undefined, args: ['--disable-features=WebRtcHideLocalIpsWithMdns'] });
+    const browser = await BrowserHarness.launch();
     try {
       const pages = await Promise.all([0, 1, 2].map(async () => {
         const page = await browser.newPage();
@@ -67,11 +43,11 @@ class PeersBrowserTest extends TestCase {
       this.report('a signed message goes from B to C over their own link', echoed === 'yes: are you there?', String(echoed));
 
       const childFile = existsSync(fixtures) ? readdirSync(fixtures).filter((file) => file.startsWith('block_')).sort()[0] : null;
-      if (!childFile || !existsSync(path.join(PeersBrowserTest.ROOT, 'vendor/threshold-cggmp24/threshold-cggmp24_bg.wasm'))) {
+      if (!childFile || !existsSync(path.join(BrowserHarness.ROOT, 'vendor/threshold-cggmp24/threshold-cggmp24_bg.wasm'))) {
         console.log('SKIP  signing across pages: needs localnet fixtures and the cggmp24 build');
         return this.finish();
       }
-      const childUrl = `/${path.relative(PeersBrowserTest.ROOT, path.resolve(fixtures, childFile))}`;
+      const childUrl = `/${path.relative(BrowserHarness.ROOT, path.resolve(fixtures, childFile))}`;
       await Promise.all(pages.map((page, keyIndex) => page.evaluate(({ keyIndex, keyMembers }) => window.peers.joinGroup({ keyIndex, keyMembers }), { keyIndex, keyMembers: ids })));
       const started = Date.now();
       const signed = await b.evaluate((url) => window.peers.signBlock(url, [1, 2]), childUrl).catch(async (error) => {

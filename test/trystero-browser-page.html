@@ -1,0 +1,68 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>trystero test page</title>
+<!-- One member's page for test/trystero-browser.test.mjs: the vendored Trystero bundle and the
+     peers layer from the repository. The test drives it through window.member. -->
+<script src="/vendor/trystero/trystero.iife.js"></script>
+<script type="module">
+import { DoubleSigningGuard, MemoryStorage } from '/src/blocks/signing-guard.js';
+import { Bytes } from '/src/core/bytes.js';
+import { ThresholdBlockParty } from '/src/network/threshold-block-party.js';
+import { AuthenticatedMesh } from '/src/peers/authenticated-mesh.js';
+import { ChannelMux } from '/src/peers/channel-mux.js';
+import { TrysteroMesh } from '/src/peers/trystero-mesh.js';
+import { Cggmp24Engine } from '/src/threshold/cggmp24-engine.js';
+import { PresignatureStore } from '/src/threshold/presignature-store.js';
+import { Secp256k1Key } from '/src/wallet/secp256k1-key.js';
+
+class TrysteroMember {
+  /** One member meeting others in a Trystero room through the test's Nostr relay. */
+  start({ relayUrl, roomId }) {
+    this.identity = Secp256k1Key.generate();
+    this.room = new TrysteroMesh({ joinRoom: globalThis.Trystero.joinRoom, appId: 'weave-tab-miner test', roomId, password: roomId, relayUrls: [relayUrl], selfId: Bytes.toHex(this.identity.ownerBytes) });
+    this.members = new AuthenticatedMesh({ mesh: this.room, identity: this.identity, isMember: () => true });
+    this.mux = new ChannelMux({ mesh: this.members });
+    this.heard = [];
+    this.members.onMessage((message) => this.heard.push(message));
+    return this.room.selfId;
+  }
+
+  async waitForPeers(count, timeoutMs) {
+    const until = Date.now() + timeoutMs;
+    while (this.room.peerIds().length < count && Date.now() < until) await new Promise((resolve) => setTimeout(resolve, 100));
+    return this.room.peerIds();
+  }
+
+  async say(to, text) {
+    await this.members.send(to, { text });
+  }
+
+  async waitToHear(timeoutMs) {
+    const until = Date.now() + timeoutMs;
+    while (!this.heard.length && Date.now() < until) await new Promise((resolve) => setTimeout(resolve, 50));
+    return this.heard.map(({ message }) => message.text);
+  }
+
+  async joinGroup({ keyIndex, keyMembers }) {
+    const glue = await import('/vendor/threshold-cggmp24/threshold-cggmp24.js');
+    await glue.default('/vendor/threshold-cggmp24/threshold-cggmp24_bg.wasm');
+    const shares = await (await fetch('/test/fixtures/threshold-shares.json')).json();
+    const presigned = await (await fetch('/test/fixtures/threshold-presignatures.json')).json();
+    this.party = new ThresholdBlockParty({
+      engine: new Cggmp24Engine(glue), keyShare: shares.shares[keyIndex], partyIndex: keyIndex, problemWith: () => null, timeoutMs: 10_000,
+      requests: this.mux.transport('requests', keyMembers), transportFor: this.mux.transportFor(keyMembers),
+      guard: new DoubleSigningGuard({ storage: new MemoryStorage() }),
+      presignatures: new PresignatureStore({ storage: new MemoryStorage(), keyName: `trystero.${keyIndex}` }),
+    });
+    const { signers, presignatures } = presigned.sets[0];
+    if (signers.includes(keyIndex)) this.party.presignatures.add({ id: 'fixture-0', signers, presignature: JSON.stringify(presignatures[signers.indexOf(keyIndex)]) });
+  }
+
+  async signBlock(childUrl, signers) {
+    const { child } = await (await fetch(childUrl)).json();
+    return this.party.sign(child, signers);
+  }
+}
+
+window.member = new TrysteroMember();
+</script>

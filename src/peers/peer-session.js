@@ -13,7 +13,8 @@ export class PeerSession {
   /**
    * The peers layer put together for a page, every part replaceable: `identity` is this
    * member's key (Secp256k1Key), `links` the direct links (a WebRtcMesh by default, with
-   * `iceServers`), and `roster` whom to take messages from. By default the roster trusts
+   * `iceServers`, whose invite codes and introductions this sets up; or a TrysteroMesh,
+   * which finds peers itself), and `roster` whom to take messages from. By default the roster trusts
    * whoever this device exchanged codes with, and whomever they introduce: fine among
    * friends, and to be replaced by GroupMembership's roster once a group key is made.
    * `openToAll` takes messages from anyone instead: a public cloud, where trust is for
@@ -35,7 +36,7 @@ export class PeerSession {
     this.relay = relayUrl ? new RelayMesh({ serverUrl: relayUrl, identity }) : null;
     this.links = this.relay ? new FallbackMesh({ meshes: [this.direct, this.relay] }) : this.direct;
     this.members = new AuthenticatedMesh({ mesh: this.links, identity, isMember: (memberId) => this.openToAll || this.roster.has(memberId) });
-    this.introductions = new MeshIntroductions({
+    this.introductions = typeof this.direct.onSignal !== 'function' ? null : new MeshIntroductions({
       links: this.direct, members: this.members,
       vouch: (memberIds, byMemberId) => { if (this.roster.has(byMemberId)) memberIds.forEach((memberId) => this.roster.add(memberId)); },
     });
@@ -48,15 +49,21 @@ export class PeerSession {
   dialDirect(memberIds, { maxDirectLinks, redialMs }) {
     for (const memberId of memberIds) {
       if (this.direct.peerIds().length >= maxDirectLinks) return;
-      if (memberId <= this.selfId || this.direct.links.has(memberId)) continue;
+      if (memberId <= this.selfId || this.direct.links?.has(memberId) || typeof this.direct.connect !== 'function') continue;
       if (Date.now() - (this.dialedAt.get(memberId) ?? -Infinity) < redialMs) continue;
       this.dialedAt.set(memberId, Date.now());
       this.direct.connect(memberId).catch(() => {}); // the relay carries on if it fails
     }
   }
 
+  /** Whether this session's links take invite codes (a WebRtcMesh's do). */
+  get invitesWork() {
+    return this.introductions !== null;
+  }
+
   /** An invite code for someone to paste. */
   invite() {
+    if (!this.invitesWork) throw new Error('these links find peers themselves; invite codes are for direct WebRTC links');
     return WebRtcInvite.create(this.direct);
   }
 
@@ -66,6 +73,7 @@ export class PeerSession {
    * member is trusted.
    */
   async useCode(code) {
+    if (!this.invitesWork) throw new Error('these links find peers themselves; invite codes are for direct WebRTC links');
     const { invite, from } = WebRtcInvite.decode(code);
     this.roster.add(from);
     if (this.direct.links.has(invite)) return { linked: await WebRtcInvite.complete(this.direct, code) };

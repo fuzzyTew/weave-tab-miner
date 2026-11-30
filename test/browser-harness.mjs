@@ -1,0 +1,35 @@
+// test/browser-harness.mjs — what the browser tests share: this repository served on a local
+// port, and Chromium launched through whichever Playwright is at hand.
+import { existsSync, readFileSync } from 'node:fs';
+import { createServer } from 'node:http';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+export class BrowserHarness {
+  static ROOT = fileURLToPath(new URL('..', import.meta.url));
+  static TYPES = { '.js': 'text/javascript', '.mjs': 'text/javascript', '.json': 'application/json', '.wasm': 'application/wasm', '.html': 'text/html' };
+
+  /** Serves this repository's files (and nothing outside it) on a free local port; "/" is `indexPage`. */
+  static serve(indexPage) {
+    const server = createServer((request, response) => {
+      const relative = decodeURIComponent(new URL(request.url, 'http://local').pathname);
+      const file = path.join(BrowserHarness.ROOT, relative === '/' ? indexPage : relative);
+      if (!file.startsWith(BrowserHarness.ROOT) || !existsSync(file)) {
+        response.writeHead(404).end();
+        return;
+      }
+      response.writeHead(200, { 'content-type': BrowserHarness.TYPES[path.extname(file)] ?? 'application/octet-stream' }).end(readFileSync(file));
+    });
+    return new Promise((resolve) => server.listen(0, '127.0.0.1', () => resolve(server)));
+  }
+
+  /**
+   * Chromium, through PLAYWRIGHT_MODULE (a path to another Playwright's index.mjs) or this
+   * repository's, on PLAYWRIGHT_CHANNEL if set (chrome, in CI). Headless Chromium hides
+   * local addresses behind mDNS names, which do not resolve here, so that is turned off.
+   */
+  static async launch() {
+    const module = process.env.PLAYWRIGHT_MODULE ? await import(process.env.PLAYWRIGHT_MODULE) : await import('playwright-core').catch(() => import('playwright'));
+    return module.chromium.launch({ channel: process.env.PLAYWRIGHT_CHANNEL || undefined, args: ['--disable-features=WebRtcHideLocalIpsWithMdns'] });
+  }
+}
