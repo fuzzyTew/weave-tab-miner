@@ -44,6 +44,7 @@ export * from './group/group-reform.js';
 export * from './group/group-share.js';
 export * from './group/misconduct-evidence.js';
 export * from './group/share-ledger.js';
+export * from './group/withdrawal-policy.js';
 export * from './mining/bucket-set.js';
 export * from './mining/capacity-advice.js';
 export * from './mining/difficulty.js';

@@ -18,14 +18,24 @@ export class ShareLedger {
    * locked (rewardFound) as held, and while it is outstanding each share pays a fee of
    * `feeShare` of its value into the balance, which builds that surplus. Without a fee, a pay-per-share balance runs out in time, however large.
    *
-   * Amounts are winston (BigInt). The ledger only counts: paying out is a transaction the
-   * group signs. snapshot() and fromSnapshot() keep it.
+   * Donations (deposit) go to a bonus pool, never to the loan or the float: each share
+   * then earns an extra of the pool spread over the next `bonusWindowShares` shares, at
+   * most `maxBonusShare` of its own value (doubling it, at most, by default). So people
+   * who give to the group raise everyone's pay at once, and the float stays whole.
+   *
+   * Members are credited, not paid: their earnings stay under the group's key until they
+   * withdraw them to their own wallets (withdrawable, recordWithdrawal), each withdrawal a
+   * transaction the committee signs after checking it against its own copy of this
+   * ledger (WithdrawalPolicy). Amounts are winston (BigInt). snapshot() and
+   * fromSnapshot() keep it.
    */
-  constructor({ expectedRewardWinston, sharesPerBlock, loanWinston = 0n, floatWinston = loanWinston, feeShare = 0.02 }) {
-    Object.assign(this, { expectedRewardWinston, sharesPerBlock, loanWinston, floatWinston, feeShare });
+  constructor({ expectedRewardWinston, sharesPerBlock, loanWinston = 0n, floatWinston = loanWinston, feeShare = 0.02, bonusWindowShares = sharesPerBlock * 10, maxBonusShare = 1 }) {
+    Object.assign(this, { expectedRewardWinston, sharesPerBlock, loanWinston, floatWinston, feeShare, bonusWindowShares, maxBonusShare });
     this.balance = loanWinston;
     this.loanOutstanding = loanWinston;
-    this.paid = new Map(); // member id -> winston paid
+    this.bonusPool = 0n; // donations, paid out as bonuses on shares
+    this.credited = new Map(); // member id -> winston credited (earned, and in the group's keeping until withdrawn)
+    this.withdrawn = new Map(); // member id -> winston sent to the member's own wallet
     this.owed = []; // [{ memberId, winston }], oldest first (paid from owedStart on)
     this.owedStart = 0; // debts before this index are paid; dropped in batches, so paying is O(1) each
     this.owedTotal = 0n; // kept as debts come and go, so reading it is O(1)
@@ -55,10 +65,17 @@ export class ShareLedger {
   }
 
   credit(memberId, winston) {
-    this.paid.set(memberId, (this.paid.get(memberId) ?? 0n) + winston);
+    this.credited.set(memberId, (this.credited.get(memberId) ?? 0n) + winston);
   }
 
-  /** An accepted share by `memberId`: paid now as far as the balance goes, the rest owed. */
+  /** The bonus the next share earns from donations: the pool spread over the bonus window, capped. */
+  get shareBonus() {
+    const spread = this.bonusPool / BigInt(this.bonusWindowShares);
+    const cap = (this.shareValue * BigInt(Math.round(this.maxBonusShare * 1e6))) / 1_000_000n;
+    return spread < cap ? spread : cap;
+  }
+
+  /** An accepted share by `memberId`: paid now as far as the balance goes, the rest owed; plus its bonus from donations. */
   recordShare(memberId) {
     const value = this.sharePay;
     const now = value < this.balance ? value : this.balance;
@@ -68,6 +85,50 @@ export class ShareLedger {
       this.owed.push({ memberId, winston: value - now });
       this.owedTotal += value - now;
     }
+    const bonus = this.shareBonus;
+    if (bonus > 0n) {
+      this.bonusPool -= bonus;
+      this.credit(memberId, bonus);
+    }
+  }
+
+  /** A donation: into the bonus pool, raising every share's pay until it is spent. With `toFloat`, it strengthens the float instead. */
+  deposit(winston, { toFloat = false } = {}) {
+    if (toFloat) {
+      this.balance += winston;
+      this.settleDebts();
+    } else {
+      this.bonusPool += winston;
+    }
+  }
+
+  /** Pays debts, oldest first, from the balance, as far as it goes. */
+  settleDebts() {
+    while (this.balance > 0n && this.owedStart < this.owed.length) {
+      const debt = this.owed[this.owedStart];
+      const pay = debt.winston < this.balance ? debt.winston : this.balance;
+      this.credit(debt.memberId, pay);
+      debt.winston -= pay;
+      this.owedTotal -= pay;
+      this.balance -= pay;
+      if (debt.winston === 0n) this.owedStart++;
+    }
+    // Paid debts are dropped in batches: shifting one at a time costs O(n) each.
+    if (this.owedStart > 1024 && this.owedStart * 2 > this.owed.length) {
+      this.owed = this.owed.slice(this.owedStart);
+      this.owedStart = 0;
+    }
+  }
+
+  /** What `memberId` may withdraw now. */
+  withdrawable(memberId) {
+    return (this.credited.get(memberId) ?? 0n) - (this.withdrawn.get(memberId) ?? 0n);
+  }
+
+  /** A withdrawal the committee signed and posted: `winston` sent to the member's wallet. */
+  recordWithdrawal(memberId, winston) {
+    if (winston > this.withdrawable(memberId)) throw new Error('more than the member has been credited');
+    this.withdrawn.set(memberId, (this.withdrawn.get(memberId) ?? 0n) + winston);
   }
 
   /** A block the group found: its reward is locked until rewardReleased. */
@@ -78,22 +139,8 @@ export class ShareLedger {
   /** A block reward released to the group: debts are paid oldest first, then the balance grows, and any surplus over the float repays the loan. */
   rewardReleased(winston) {
     this.lockedTotal = this.lockedTotal > winston ? this.lockedTotal - winston : 0n;
-    let rest = winston;
-    while (rest > 0n && this.owedStart < this.owed.length) {
-      const debt = this.owed[this.owedStart];
-      const pay = debt.winston < rest ? debt.winston : rest;
-      this.credit(debt.memberId, pay);
-      debt.winston -= pay;
-      this.owedTotal -= pay;
-      rest -= pay;
-      if (debt.winston === 0n) this.owedStart++;
-    }
-    // Paid debts are dropped in batches: shifting one at a time costs O(n) each.
-    if (this.owedStart > 1024 && this.owedStart * 2 > this.owed.length) {
-      this.owed = this.owed.slice(this.owedStart);
-      this.owedStart = 0;
-    }
-    this.balance += rest;
+    this.balance += winston;
+    this.settleDebts();
     const surplus = this.balance + this.lockedTotal - this.floatWinston;
     if (this.loanOutstanding > 0n && surplus > 0n) {
       const repayable = surplus < this.balance ? surplus : this.balance;
@@ -111,8 +158,9 @@ export class ShareLedger {
   snapshot() {
     const text = (value) => value.toString();
     return {
-      balance: text(this.balance), loanOutstanding: text(this.loanOutstanding), lockedTotal: text(this.lockedTotal),
-      paid: [...this.paid].map(([memberId, winston]) => [memberId, text(winston)]),
+      balance: text(this.balance), loanOutstanding: text(this.loanOutstanding), lockedTotal: text(this.lockedTotal), bonusPool: text(this.bonusPool),
+      credited: [...this.credited].map(([memberId, winston]) => [memberId, text(winston)]),
+      withdrawn: [...this.withdrawn].map(([memberId, winston]) => [memberId, text(winston)]),
       owed: this.debts.map(({ memberId, winston }) => ({ memberId, winston: text(winston) })),
     };
   }
@@ -123,7 +171,9 @@ export class ShareLedger {
     ledger.balance = BigInt(snapshot.balance);
     ledger.loanOutstanding = BigInt(snapshot.loanOutstanding);
     ledger.lockedTotal = BigInt(snapshot.lockedTotal ?? 0);
-    ledger.paid = new Map(snapshot.paid.map(([memberId, winston]) => [memberId, BigInt(winston)]));
+    ledger.bonusPool = BigInt(snapshot.bonusPool ?? 0);
+    ledger.credited = new Map((snapshot.credited ?? snapshot.paid).map(([memberId, winston]) => [memberId, BigInt(winston)]));
+    ledger.withdrawn = new Map((snapshot.withdrawn ?? []).map(([memberId, winston]) => [memberId, BigInt(winston)]));
     ledger.owed = snapshot.owed.map(({ memberId, winston }) => ({ memberId, winston: BigInt(winston) }));
     ledger.owedTotal = ledger.owed.reduce((total, debt) => total + debt.winston, 0n);
     return ledger;
