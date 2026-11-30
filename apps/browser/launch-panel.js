@@ -86,7 +86,7 @@ export class LaunchPanel {
     if (!this.session || !this.storage) return;
     const partitionNumbers = this.storage.partitionsToMine(this.partitionNumber);
     const expectedSecondsPerSolution = this.storage.byteCount ? SolutionOdds.expectedSecondsPerSolution({ storage: this.storage, partitionNumbers, session: this.session }) : Infinity;
-    this.earnings.update({ expectedSecondsPerSolution, rewardWinston: this.tipRewardWinston ?? 0n, mining: Boolean(this.running) });
+    this.earnings.update({ expectedSecondsPerSolution, rewardWinston: this.tipRewardWinston ?? 0n, mining: this.miningForReal });
   }
 
   async refreshStoragePrice() {
@@ -98,14 +98,26 @@ export class LaunchPanel {
     }
   }
 
+  /** Mining that could earn: on the live chain, with real RandomX and no test settings (a sample replay or eased difficulty earns nothing). */
+  get miningForReal() {
+    return Boolean(this.running) && this.blockOrigin === 'live' && !this.isTestMode && Boolean(this.usingRealRandomx);
+  }
+
+  /** Whose the earnings are: the shared key's are anyone's to spend (its keyfile is public). */
+  get earningsOwner() {
+    if (!this.identity) return '';
+    return this.identity.address === this.sharedKeyAddress() ? ', for the shared account (anyone can spend it)' : ', for this address';
+  }
+
   tickEarnings() {
+    if (this.miningForReal !== this.earnings.mining) this.refreshEarningRates(); // started or stopped since the last refresh
     const earned = this.earnings.tick();
     const held = this.storage?.byteCount ?? 0;
     this.view.setText('earnHeld', PageView.formatBytes(held));
     this.view.setText('earnExpected', `${EarningsEstimate.microAr(earned).toFixed(3)} µAR`);
     const bytes = this.earnings.storageBytes;
     this.view.setText('earnStorage', bytes === null ? '…' : PageView.formatBytes(bytes));
-    this.view.setText('earnRate', this.earnings.mining && this.earnings.winstonPerSecond ? `${EarningsEstimate.microAr(this.earnings.winstonPerSecond * 3600).toFixed(3)} µAR an hour` : 'not mining');
+    this.view.setText('earnRate', this.earnings.mining && this.earnings.winstonPerSecond ? `${EarningsEstimate.microAr(this.earnings.winstonPerSecond * 3600).toFixed(3)} µAR an hour${this.earningsOwner}` : this.running ? 'not counted: a sample or test settings' : 'not mining');
     if (Math.floor(Date.now() / 1000) % 10 === 0) {
       try {
         localStorage.setItem(LaunchPanel.EARNED, String(earned));
