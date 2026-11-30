@@ -73,6 +73,7 @@ export * from './network/node-client.js';
 export * from './network/peers.js';
 export * from './network/pending-transactions.js';
 export * from './network/publishing-node.js';
+export * from './network/tip-follower.js';
 export * from './network/source-record.js';
 export * from './network/threshold-block-party.js';
 export * from './network/vdf-client.js';
