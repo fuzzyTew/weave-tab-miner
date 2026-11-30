@@ -18,15 +18,19 @@ class PageCheck extends TestCase {
 
   /** The command line's arguments: [path to the built page]. The browser is BrowserHarness's (PLAYWRIGHT_* there). */
   static async main([htmlPath = fileURLToPath(new URL('../dist/weave-tab-miner.html', import.meta.url))]) {
+    const check = new PageCheck(htmlPath);
     try {
-      await new PageCheck(htmlPath).run();
+      await check.run();
     } catch (error) {
       console.error(error);
       process.exitCode = 1;
+    } finally {
+      // Closed here too, so a failed check ends at once instead of holding the job until its timeout.
+      await check.browser?.close();
     }
   }
 
-  /** Opens the view holding `selector` (BrowserHarness.reveal), then does `action` (click, fill, check) on it. */
+  /** Opens the view holding `selector` (BrowserHarness.reveal), then does `action` (click, fill, check, uncheck) on it. */
   async act(page, action, selector, ...rest) {
     await BrowserHarness.reveal(page, selector);
     return page[action](selector, ...rest);
@@ -41,7 +45,7 @@ class PageCheck extends TestCase {
   }
 
   async run() {
-    const browser = await BrowserHarness.launch();
+    const browser = this.browser = await BrowserHarness.launch();
     const context = await BrowserHarness.returningVisitor(browser, { viewport: { width: 1200, height: 1000 } }); // the welcome has its own test
     const page = await context.newPage();
     const errors = [];
@@ -105,7 +109,7 @@ class PageCheck extends TestCase {
     await this.act(page, 'click', '#startButton');
     await page.waitForFunction(() => /no pass|found/.test(document.getElementById('stepRows').textContent), null, { timeout: 120000 }).catch(() => {});
     await this.act(page, 'click', '#stopButton');
-    await page.uncheck('#aimCheckbox');
+    await this.act(page, 'uncheck', '#aimCheckbox');
     this.report('a step reads a held chunk back from storage', /no pass|found/.test(await this.text(page, '#stepRows')), (await this.text(page, '#stepRows')).slice(0, 120));
 
     // Export this address's chunk, then import it into a fresh browser profile.
@@ -164,7 +168,6 @@ class PageCheck extends TestCase {
     await page.setViewportSize({ width: 1200, height: 1000 });
     await page.screenshot({ path: 'page-check.png', fullPage: true });
     this.report('no page errors', errors.length === 0, errors.join(' | '));
-    await browser.close();
     this.finish();
   }
 }
