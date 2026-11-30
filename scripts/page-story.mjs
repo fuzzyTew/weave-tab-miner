@@ -5,9 +5,9 @@
 // Run: node scripts/page-story.mjs [output directory] [minutes, default 4] [localnet proxy URL]
 // PLAYWRIGHT_CHANNEL=chrome uses an installed Chrome instead of Playwright's own.
 import { mkdirSync, writeFileSync } from 'node:fs';
-import { createRequire } from 'node:module';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { BrowserHarness } from './browser-harness.mjs';
 
 class PageStory {
   static VIEWPORTS = { desktop: { width: 1280, height: 900 }, phone: { width: 390, height: 844 } };
@@ -50,9 +50,8 @@ class PageStory {
   }
 
   async run() {
-    const { chromium } = createRequire(import.meta.url)('playwright-core');
     mkdirSync(this.outputDirectory, { recursive: true });
-    const browser = await chromium.launch(process.env.PLAYWRIGHT_CHANNEL ? { channel: process.env.PLAYWRIGHT_CHANNEL } : {});
+    const browser = await BrowserHarness.launch();
     const pages = {};
     for (const [name, viewport] of Object.entries(PageStory.VIEWPORTS)) {
       pages[name] = await browser.newPage({ viewport });
@@ -62,8 +61,8 @@ class PageStory {
     }
     await this.shoot(pages, 'as first opened');
 
-    // Both widths press the button, so each shows its own progress; the desktop one decides stages.
-    await Promise.all(Object.values(pages).map((page) => page.click('#quickStartButton')));
+    // Both widths press the welcome's Start, as a newcomer would, so each shows its own progress; the desktop one decides stages.
+    await Promise.all(Object.values(pages).map((page) => page.click('#launchStartButton')));
     const deadline = Date.now() + this.minutes * 60000;
     let lastSnapshot = await this.statusSnapshot(pages.desktop);
     let lastShotAt = Date.now();

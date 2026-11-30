@@ -1,4 +1,4 @@
-// test/browser-harness.mjs — what the browser tests share: this repository served on a local
+// scripts/browser-harness.mjs — what the browser tests share: this repository served on a local
 // port, and Chromium launched through whichever Playwright is at hand.
 import { existsSync, readFileSync } from 'node:fs';
 import { createServer } from 'node:http';
@@ -33,9 +33,9 @@ export class BrowserHarness {
     return module.chromium.launch({ channel: process.env.PLAYWRIGHT_CHANNEL || undefined, args: ['--disable-features=WebRtcHideLocalIpsWithMdns'] });
   }
 
-  /** A browser profile that has seen the page's welcome before (LaunchPanel.WELCOMED), so tests of other parts start past it. */
-  static async returningVisitor(browser) {
-    const context = await browser.newContext();
+  /** A browser profile (with `options`, a viewport say) that has seen the page's welcome before (LaunchPanel.WELCOMED), so runs about other parts start past it. */
+  static async returningVisitor(browser, options = {}) {
+    const context = await browser.newContext(options);
     await context.addInitScript(() => localStorage.setItem('weave-tab-miner.welcomed', 'yes'));
     return context;
   }

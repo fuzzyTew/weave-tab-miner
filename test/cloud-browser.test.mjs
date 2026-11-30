@@ -4,11 +4,11 @@
 // directly, and each shows both members in the record they keep between them. Once every tab
 // has closed, a tab on the first device comes back as the same member and still has the
 // record. With a cloud server given, the server gets a copy of the record too.
-// Run: node test/cloud-browser.test.mjs [path to the built page]   (PLAYWRIGHT_* as in browser-harness.mjs)
+// Run: node test/cloud-browser.test.mjs [path to the built page]   (PLAYWRIGHT_* as in scripts/browser-harness.mjs)
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { CloudServer } from '../apps/node/cloud-server.mjs';
-import { BrowserHarness } from './browser-harness.mjs';
+import { BrowserHarness } from '../scripts/browser-harness.mjs';
 import { NostrTestRelay } from './nostr-test-relay.mjs';
 import { TestCase } from './test-case.mjs';
 

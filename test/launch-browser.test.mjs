@@ -2,10 +2,10 @@
 // it opens by itself on the first visit with a small storage default, the slider shows its
 // amount, "Not now" closes it for good, "What is this?" brings it back, and the earnings bar
 // is there, honestly labelled, from the start.
-// Run: node test/launch-browser.test.mjs [path to the built page]   (PLAYWRIGHT_* as in browser-harness.mjs)
+// Run: node test/launch-browser.test.mjs [path to the built page]   (PLAYWRIGHT_* as in scripts/browser-harness.mjs)
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { BrowserHarness } from './browser-harness.mjs';
+import { BrowserHarness } from '../scripts/browser-harness.mjs';
 import { TestCase } from './test-case.mjs';
 
 class LaunchBrowserTest extends TestCase {

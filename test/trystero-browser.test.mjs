@@ -2,11 +2,11 @@
 // they meet in a password-protected room through a Nostr relay (a local one, see
 // nostr-test-relay.mjs, so no public relay is needed), link directly by WebRTC, exchange a
 // sealed message, and sign a localnet block with the group key over the link.
-// Run: node test/trystero-browser.test.mjs [fixtures directory]   (PLAYWRIGHT_* as in browser-harness.mjs)
+// Run: node test/trystero-browser.test.mjs [fixtures directory]   (PLAYWRIGHT_* as in scripts/browser-harness.mjs)
 import { existsSync, readdirSync } from 'node:fs';
 import path from 'node:path';
 import { BlockVerifier } from '../src/blocks/block-verifier.js';
-import { BrowserHarness } from './browser-harness.mjs';
+import { BrowserHarness } from '../scripts/browser-harness.mjs';
 import { NostrTestRelay } from './nostr-test-relay.mjs';
 import { TestCase } from './test-case.mjs';
 

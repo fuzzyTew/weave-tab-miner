@@ -3,9 +3,9 @@
 // Run: node scripts/page-screenshots.mjs [output directory]   (default: ./screenshots)
 // PLAYWRIGHT_CHANNEL=chrome uses an installed Chrome instead of Playwright's own.
 import { mkdirSync } from 'node:fs';
-import { createRequire } from 'node:module';
 import { pathToFileURL } from 'node:url';
 import { resolve } from 'node:path';
+import { BrowserHarness } from './browser-harness.mjs';
 
 class PageScreenshots {
   static VIEWPORTS = { desktop: { width: 1280, height: 900 }, phone: { width: 390, height: 844 } };
@@ -15,9 +15,8 @@ class PageScreenshots {
   }
 
   async run() {
-    const { chromium } = createRequire(import.meta.url)('playwright-core');
     mkdirSync(this.outputDirectory, { recursive: true });
-    const browser = await chromium.launch(process.env.PLAYWRIGHT_CHANNEL ? { channel: process.env.PLAYWRIGHT_CHANNEL } : {});
+    const browser = await BrowserHarness.launch(); // a first visit: the welcome is what a newcomer sees first
     const url = pathToFileURL(resolve('dist/weave-tab-miner.html')).href;
     for (const [name, viewport] of Object.entries(PageScreenshots.VIEWPORTS)) {
       const page = await browser.newPage({ viewport });

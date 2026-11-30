@@ -7,25 +7,19 @@ import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { BrowserHarness } from '../scripts/browser-harness.mjs';
 import { TestCase } from './test-case.mjs';
 
 class PageCheck extends TestCase {
-  constructor(htmlPath, chromium) {
+  constructor(htmlPath) {
     super();
     this.url = `file://${path.resolve(htmlPath)}`;
-    this.chromium = chromium;
   }
 
-  /**
-   * The command line's arguments: [path to the built page]. playwright-core drives an
-   * installed browser without downloading one. In CI it uses the runner's own Google Chrome
-   * (PLAYWRIGHT_CHANNEL=chrome); elsewhere a Playwright-installed Chromium, or the browser
-   * named by PLAYWRIGHT_CHANNEL.
-   */
+  /** The command line's arguments: [path to the built page]. The browser is BrowserHarness's (PLAYWRIGHT_* there). */
   static async main([htmlPath = fileURLToPath(new URL('../dist/weave-tab-miner.html', import.meta.url))]) {
-    const { chromium } = await import('playwright-core').catch(() => import('playwright'));
     try {
-      await new PageCheck(htmlPath, chromium).run();
+      await new PageCheck(htmlPath).run();
     } catch (error) {
       console.error(error);
       process.exitCode = 1;
@@ -41,8 +35,8 @@ class PageCheck extends TestCase {
   }
 
   async run() {
-    const browser = await this.chromium.launch(process.env.PLAYWRIGHT_CHANNEL ? { channel: process.env.PLAYWRIGHT_CHANNEL } : {});
-    const context = await browser.newContext({ viewport: { width: 1200, height: 1000 } });
+    const browser = await BrowserHarness.launch();
+    const context = await BrowserHarness.returningVisitor(browser, { viewport: { width: 1200, height: 1000 } }); // the welcome has its own test
     const page = await context.newPage();
     const errors = [];
     page.on('pageerror', (error) => errors.push(error.message));

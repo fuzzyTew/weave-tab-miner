@@ -10,7 +10,7 @@
 import { existsSync, readdirSync } from 'node:fs';
 import path from 'node:path';
 import { BlockVerifier } from '../src/blocks/block-verifier.js';
-import { BrowserHarness } from './browser-harness.mjs';
+import { BrowserHarness } from '../scripts/browser-harness.mjs';
 import { TestCase } from './test-case.mjs';
 
 class PeersBrowserTest extends TestCase {

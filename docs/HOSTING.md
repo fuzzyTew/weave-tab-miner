@@ -151,4 +151,4 @@ page is hosted.
 - Unit tests: `node --test test/*.test.mjs`
 - S3 signing against AWS's published example: `node test/s3-chunk-store.test.mjs`
 - Two browsers joining a cloud, with and without a server:
-  `node test/cloud-browser.test.mjs` (needs Playwright; see test/browser-harness.mjs)
+  `node test/cloud-browser.test.mjs` (needs Playwright; see scripts/browser-harness.mjs)

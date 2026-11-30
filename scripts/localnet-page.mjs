@@ -4,10 +4,10 @@
 // person's tab takes (state, chunks, packing, VDF, mining, building, signing, posting).
 // Run by the localnet workflow's page mode:
 //   node scripts/localnet-page.mjs [blocks to wait for, default 2] [minutes allowed, default 30] [proxy URL]
-import { createRequire } from 'node:module';
 import { pathToFileURL } from 'node:url';
 import { resolve } from 'node:path';
 import { LocalnetClient } from './localnet-client.mjs';
+import { BrowserHarness } from './browser-harness.mjs';
 
 class LocalnetPageRun {
   static POLL_MS = 2000;
@@ -31,11 +31,10 @@ class LocalnetPageRun {
   }
 
   async run() {
-    const { chromium } = createRequire(import.meta.url)('playwright-core');
     const startHeight = await this.client.height();
     console.log(`localnet at height ${startHeight}; waiting for ${this.blocksWanted} blocks from the tab`);
-    const browser = await chromium.launch(process.env.PLAYWRIGHT_CHANNEL ? { channel: process.env.PLAYWRIGHT_CHANNEL } : {});
-    const page = await browser.newPage();
+    const browser = await BrowserHarness.launch();
+    const page = await (await BrowserHarness.returningVisitor(browser)).newPage();
     page.on('console', (message) => { if (['error', 'warning'].includes(message.type())) console.log(`page ${message.type()}: ${message.text()}`); });
     page.on('pageerror', (error) => console.log(`page error: ${error.message}`));
     const url = `${pathToFileURL(resolve('dist/weave-tab-miner.html')).href}?localnet=${encodeURIComponent(this.proxyUrl)}`;
