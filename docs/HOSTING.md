@@ -130,8 +130,8 @@ curl https://cloud.example.org/cloud/info
 # {"name":"my cloud","iceServers":[...],"listening":0,"events":0}
 ```
 
-**4. Tell members.** In the page, open "Join a mining cloud", then Advanced, and put
-`https://cloud.example.org` in the server field.
+**4. Tell members.** In the page, open Settings, and under Peers put
+`https://cloud.example.org` in the cloud server field; then join from Peers.
 
 **Firewalls.** A STUN server lets most members link directly. Members behind strict
 NATs need either a TURN server (coturn, on the same machine) or the cloud server's relay.
@@ -143,8 +143,8 @@ Tabs use public Nostr relays to find each other: only to meet, not for the data 
 exchange. Your own relay means a cloud doesn't depend on public ones. Any Nostr relay
 works, for example [strfry](https://github.com/hoytech/strfry) or
 [nostr-rs-relay](https://github.com/scsibug/nostr-rs-relay). Put it behind Caddy the same
-way, as `wss://relay.example.org`, and give members that URL under Advanced, in the relays
-field. Members on different relays won't find each other, so a cloud should share
+way, as `wss://relay.example.org`, and give members that URL for Settings, under Peers, in the
+relays field. Members on different relays won't find each other, so a cloud should share
 its relay list.
 
 ## 4. A copy of the page
