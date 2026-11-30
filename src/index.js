@@ -78,6 +78,7 @@ export * from './peers/authenticated-mesh.js';
 export * from './peers/channel-mux.js';
 export * from './peers/memory-mesh.js';
 export * from './peers/mesh-introductions.js';
+export * from './peers/peer-session.js';
 export * from './peers/webrtc-invite.js';
 export * from './peers/webrtc-mesh.js';
 export * from './storage/browser-object-store.js';

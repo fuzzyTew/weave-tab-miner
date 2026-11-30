@@ -4,10 +4,7 @@
 <!-- One member's page for test/peers-browser.test.mjs: the peers layer and the group key's
      signing, loaded straight from the repository. The test drives it through window.peers. -->
 <script type="module">
-import { AuthenticatedMesh } from '/src/peers/authenticated-mesh.js';
-import { ChannelMux } from '/src/peers/channel-mux.js';
-import { MeshIntroductions } from '/src/peers/mesh-introductions.js';
-import { WebRtcInvite } from '/src/peers/webrtc-invite.js';
+import { PeerSession } from '/src/peers/peer-session.js';
 import { WebRtcMesh } from '/src/peers/webrtc-mesh.js';
 import { DoubleSigningGuard, MemoryStorage } from '/src/blocks/signing-guard.js';
 import { Bytes } from '/src/core/bytes.js';
@@ -19,12 +16,11 @@ import { Secp256k1Key } from '/src/wallet/secp256k1-key.js';
 class TestMember {
   /** One member: its key, its links, its signed messages and channels; then its share of the group key. */
   start() {
-    this.identity = Secp256k1Key.generate();
-    this.roster = new Set();
-    this.links = new WebRtcMesh({ selfId: Bytes.toHex(this.identity.ownerBytes), iceWaitMs: 500 });
-    this.members = new AuthenticatedMesh({ mesh: this.links, identity: this.identity, isMember: (memberId) => this.roster.has(memberId) });
-    this.introductions = new MeshIntroductions({ links: this.links, members: this.members });
-    this.mux = new ChannelMux({ mesh: this.members });
+    const identity = Secp256k1Key.generate();
+    this.session = new PeerSession({ identity, links: new WebRtcMesh({ selfId: Bytes.toHex(identity.ownerBytes), iceWaitMs: 500 }) });
+    this.links = this.session.links;
+    this.members = this.session.members;
+    this.mux = this.session.channels;
     this.members.onMessage(({ from, message }) => {
       if (message?.kind === 'ask') this.members.send(from, { kind: 'answer', text: `yes: ${message.text}` });
       if (message?.kind === 'answer') this.answered?.(message.text);
@@ -32,20 +28,21 @@ class TestMember {
     return this.links.selfId;
   }
 
+  /** Trusts only `roster` up front, when given; with an empty one, trust comes from codes and introductions. */
   trust(roster) {
-    roster.forEach((memberId) => this.roster.add(memberId));
+    roster.forEach((memberId) => this.session.roster.add(memberId));
   }
 
   invite() {
-    return WebRtcInvite.create(this.links);
+    return this.session.invite();
   }
 
   async accept(code) {
-    return (await WebRtcInvite.accept(this.links, code)).reply;
+    return (await this.session.useCode(code)).reply;
   }
 
-  complete(code) {
-    return WebRtcInvite.complete(this.links, code);
+  async complete(code) {
+    return (await this.session.useCode(code)).linked;
   }
 
   async waitForLinks(count, timeoutMs) {

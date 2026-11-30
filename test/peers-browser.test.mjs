@@ -1,5 +1,6 @@
-// test/peers-browser.test.mjs — the peers layer between real browser pages over WebRTC: page A
-// invites B and C with codes, B and C are introduced through A and link directly, and then
+// test/peers-browser.test.mjs — the peers layer (PeerSession) between real browser pages over
+// WebRTC: page A invites B and C with codes, B and C are introduced through A (and trust
+// each other on A's word) and link directly, and then
 // B and C (key shares 1 and 2) sign a localnet block with the group key over their link,
 // every message signed by its member. The pages load the library straight from this
 // repository, served on a local port.
@@ -51,7 +52,7 @@ class PeersBrowserTest extends TestCase {
       }));
       const [a, b, c] = pages;
       const ids = await Promise.all(pages.map((page) => page.evaluate(() => window.peers.start())));
-      await Promise.all(pages.map((page) => page.evaluate((roster) => window.peers.trust(roster), ids)));
+      // No roster given: A trusts B and C from their codes, they trust A likewise, and B and C trust each other because A introduced them.
 
       for (const invitee of [b, c]) {
         const invite = await a.evaluate(() => window.peers.invite());
