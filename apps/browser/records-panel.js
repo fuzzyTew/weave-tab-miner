@@ -71,7 +71,7 @@ export class RecordsPanel {
   async sendRecord() {
     const wallet = this.identity?.wallet;
     if (!wallet) {
-      this.view.setText('recordStatus', 'Sending needs a key: generate one or load a keyfile in Identity. An address alone cannot sign.');
+      this.view.setText('recordStatus', 'Sending needs a key: generate one or load a keyfile under Identity, above. An address alone cannot sign.');
       return;
     }
     const rewardWinston = await this.quoteRecord();
@@ -102,7 +102,7 @@ export class RecordsPanel {
   async sendRecordFree() {
     const wallet = this.identity?.wallet;
     if (!wallet) {
-      this.view.setText('recordStatus', 'Storing needs a key to sign with: generate one or load a keyfile in Identity. It needs no AR.');
+      this.view.setText('recordStatus', 'Storing needs a key to sign with: generate one or load a keyfile under Identity, above. It needs no AR.');
       return;
     }
     const data = this.recordBytes();

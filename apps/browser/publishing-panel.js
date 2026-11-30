@@ -25,7 +25,7 @@ export class PublishingPanel {
     // Replayed steps are old, and steps computed here fall ever further behind the network's,
     // so a solution on them would come after newer blocks and could not be built on the tip.
     const keepsPace = this.view.elements.vdfModeServer.checked || (this.network.stepsComputedHere && this.view.elements.vdfModeLocal.checked);
-    if (!keepsPace) return 'Only VDF steps from a server keep pace with the network; choose "Live: steps from every VDF server that answers" in Mine (on an https copy, servers need insecure content allowed).';
+    if (!keepsPace) return 'Only VDF steps from a server keep pace with the network; choose "Live: steps from every VDF server that answers" in Settings, under Mining (on an https copy, servers need insecure content allowed).';
     if (!this.identity?.wallet) return 'Mining for an address without its key, so a block could not be signed; use the shared key or a keyfile.';
     const blocked = PeerAccess.blockedReason();
     if (blocked) return `Publishing needs Arweave nodes directly, and ${blocked}. Allow insecure content for this site in the browser's settings and reload, or use the downloaded copy.`;
@@ -63,7 +63,7 @@ export class PublishingPanel {
       urls = this.publishNodeUrls();
     }
     if (!urls.length) {
-      this.setPublishStatus('Not publishing: no Arweave node answered. "Find gateways and peers" in Network tries again; the activity log says why each failed.');
+      this.setPublishStatus('Not publishing: no Arweave node answered. "Find gateways and peers" in Peers, under Network, tries again; the activity log says why each failed.');
       return;
     }
     await this.publishing.prepare(this.block, urls);

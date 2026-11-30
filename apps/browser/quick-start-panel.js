@@ -40,14 +40,14 @@ export class QuickStartPanel {
       return;
     }
     this.view.elements.vdfModeLocal.checked = true;
-    const hint = PeerAccess.blockedReason() ? ' (on this https copy, tick "insecure content allowed" in Network, or use a downloaded copy, to reach the public servers)' : '';
+    const hint = PeerAccess.blockedReason() ? ' (on this https copy, tick "insecure content allowed" in Settings, under Sources, or use a downloaded copy, to reach the public servers)' : '';
     this.quickStartStage(`No VDF server answered${hint}; computing steps in this tab, which uses a whole CPU core`, 'done');
   }
 
   /**
    * Mines for the identity already chosen if it is a real one, otherwise for the shared key.
    * Each stage reuses what earlier visits left (tested sources, saved chunks) and says what
-   * it chose, so the person can see why and change any part in the sections below.
+   * it chose, so the person can see why and change any part in the other views.
    */
   async quickStart() {
     const button = this.view.elements.quickStartButton;
@@ -67,7 +67,7 @@ export class QuickStartPanel {
       }
       this.quickStartStage('Fetching the current block…');
       if (!(await this.loadLiveBlock())) {
-        this.quickStartStage('Could not reach Arweave from this network. Open "Notes" above, under "If this network blocks Arweave": another network, a hotspot, or your own gateway in Network.', 'failed');
+        this.quickStartStage('Could not reach Arweave from this network. Open Learn, then Notes, under "If this network blocks Arweave": another network, a hotspot, or your own gateway in Settings, under Sources.', 'failed');
         return;
       }
       this.quickStartStage(`Current block ${this.session.height.toLocaleString()}, partition ${this.partitionNumber}`, 'done');
@@ -96,7 +96,7 @@ export class QuickStartPanel {
       await this.start();
       this.quickStartStage('Mining. The wait and what limits it are under "Why the wait is this long".', 'done');
       const blocker = this.publishBlocker();
-      this.quickStartStage(blocker ? `A solution would not be published: ${blocker}` : 'Getting ready to publish any solution as a block (see "Publishing" in Mine).', blocker ? 'note' : 'done');
+      this.quickStartStage(blocker ? `A solution would not be published: ${blocker}` : 'Getting ready to publish any solution as a block (see "Publishing" in Mining).', blocker ? 'note' : 'done');
     } catch (error) {
       this.quickStartStage(`Stopped: ${error.message.split('\n')[0]}`, 'failed');
       this.view.log(`quick start: ${error.message}`, 'error');

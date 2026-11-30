@@ -54,28 +54,28 @@ export class GuidePanel {
       {
         title: 'Who blocks pay', state: identity?.wallet ? 'done' : 'todo',
         text: this.keyChoiceText(identity, wait),
-        action: 'in Identity, choose a key: your own (generate one, or load your keyfile, and keep the keyfile safe: it is the only way to spend what it earns), or the shared key, which pools your storage with everyone else mining for it.',
+        action: 'in Wallet, under Identity, choose a key: your own (generate one, or load your keyfile, and keep the keyfile safe: it is the only way to spend what it earns), or the shared key, which pools your storage with everyone else mining for it.',
       },
       {
         title: 'Data held', state: held > 0 ? 'done' : 'todo',
         text: held > 0 ? `${PageView.formatBytes(held)} in ${this.storage.partitionsToMine(this.partitionNumber).length} partition(s); twice the data, half the wait` : 'nothing held yet: no step can try anything',
-        action: 'in Hold data, fetch chunks (or press the one-button start above), and set "Storage to use" as high as this device allows.',
+        action: 'in Storage, fetch chunks (or press Start at the top), and set "Storage to use" as high as this device allows.',
       },
       {
         title: 'Mining at the network\'s pace', state: this.running && stepsPerSecond >= GuidePanel.PACE_KEPT ? 'done' : 'todo',
         text: this.running ? `${stepsPerSecond.toFixed(2)} steps a second; the network makes one` : 'not mining',
-        action: this.running ? 'in Mine, take VDF steps from a server: computing them here is slower than the network.' : 'press Start in Mine (or the one-button start above), and keep this tab open.',
+        action: this.running ? 'in Settings, under Mining, take VDF steps from a server: computing them here is slower than the network.' : 'press Start at the top, and keep this tab open.',
       },
       {
         title: 'Ready to publish', state: this.publishing.ready ? 'done' : 'todo',
         text: this.publishing.ready ? 'a solution becomes a signed block sent to nodes' : 'the tab cannot yet turn a solution into a block',
-        action: 'wait for "Ready to publish" in Mine (it reads all accounts once, a few minutes); if it says why not, follow that.',
+        action: 'wait for "Ready to publish" in Mining (it reads all accounts once, a few minutes); if it says why not, follow that.',
       },
     ];
     if (wait) {
       needs.push({
         title: 'The wait', state: 'note',
-        text: `about ${PageView.formatDuration(wait.seconds)} for a block here, as held now. A block within a year needs about ${PageView.formatBytes(wait.forYear.bytes)} held (${wait.forYear.partitions.toFixed(1)} whole partitions), each partition mined every step; pooling storage with others (Pool odds) shares smaller payouts sooner.`,
+        text: `about ${PageView.formatDuration(wait.seconds)} for a block here, as held now. A block within a year needs about ${PageView.formatBytes(wait.forYear.bytes)} held (${wait.forYear.partitions.toFixed(1)} whole partitions), each partition mined every step; pooling storage with others (Pool odds, in Mining) shares smaller payouts sooner.`,
       });
     }
     return needs;
