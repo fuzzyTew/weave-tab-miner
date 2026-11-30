@@ -2,19 +2,77 @@
 // codes, who is linked, and a hello to check the links. Mining together with a group key
 // builds on these links. Its methods are mixed into BrowserNodeApp (see app.js), so `this`
 // is the app.
+import { Bytes } from '../../src/core/bytes.js';
+import { CloudLog } from '../../src/group/cloud-log.js';
 import { PeerSession } from '../../src/peers/peer-session.js';
 import { Secp256k1Key } from '../../src/wallet/secp256k1-key.js';
 
 export class GroupPanel {
-  /** This tab's peer session, made on first use with a member key of its own (kept in memory, like the page's other keys). */
+  /**
+   * Linking with other devices (by invite codes) and joining a mining cloud (through its
+   * server): the page's side of PeerSession and CloudLog.
+   */
+  static MEMBER_KEY = 'weave-tab-miner.member-key';
+  static CLOUD_URL = 'weave-tab-miner.cloud-url';
+  static STATUS_EVERY_MS = 60_000;
+  static LOG_EVERY_MS = 15_000;
+
+  /**
+   * This tab's member key: kept in this browser, so coming back is coming back as the same
+   * member, with its history. It names this tab to peers and signs what it says; it holds
+   * no funds, unlike the mining key.
+   */
+  get memberKey() {
+    if (!this.memberKeyHeld) {
+      let saved = null;
+      try {
+        saved = localStorage.getItem(GroupPanel.MEMBER_KEY);
+      } catch {
+        // storage refused (a private window, say): a key for this visit only
+      }
+      this.memberKeyHeld = saved ? new Secp256k1Key(Bytes.fromHex(saved)) : Secp256k1Key.generate();
+      try {
+        if (!saved) localStorage.setItem(GroupPanel.MEMBER_KEY, Bytes.toHex(this.memberKeyHeld.secretKey));
+      } catch {
+        // as above
+      }
+    }
+    return this.memberKeyHeld;
+  }
+
+  /** Puts the last cloud joined back in the cloud field. */
+  restoreCloudField() {
+    try {
+      this.view.elements.cloudUrl.value = localStorage.getItem(GroupPanel.CLOUD_URL) ?? '';
+    } catch {
+      // nothing remembered
+    }
+  }
+
+  forgetMemberKey() {
+    try {
+      localStorage.removeItem(GroupPanel.MEMBER_KEY);
+    } catch {
+      // nothing kept
+    }
+    this.setGroupStatus('This tab\'s member key is forgotten; reload for a new one.');
+  }
+
+  /** This tab's peer session, made on first use (or remade to join a cloud, with `relayUrl`). */
+  makePeerSession(options = {}) {
+    this.peerSessionMade?.close();
+    this.peerSessionMade = new PeerSession({ identity: this.memberKey, ...options });
+    this.peerSessionMade.onLinksChanged(() => this.refreshGroupPanel());
+    this.peerSessionMade.onMessage(({ from, message }) => {
+      if (message?.kind === 'hello') this.setGroupStatus(`${GroupPanel.shortId(from)} says hello.`);
+    });
+    this.view.setText('memberId', GroupPanel.shortId(this.peerSessionMade.selfId));
+    return this.peerSessionMade;
+  }
+
   get peerSession() {
     if (!this.peerSessionMade) {
-      this.peerSessionMade = new PeerSession({ identity: Secp256k1Key.generate() });
-      this.peerSessionMade.onLinksChanged(() => this.refreshGroupPanel());
-      this.peerSessionMade.onMessage(({ from, message }) => {
-        if (message?.kind === 'hello') this.setGroupStatus(`${GroupPanel.shortId(from)} says hello.`);
-      });
-      this.view.setText('memberId', GroupPanel.shortId(this.peerSessionMade.selfId));
+      this.makePeerSession();
     }
     return this.peerSessionMade;
   }
@@ -58,6 +116,78 @@ export class GroupPanel {
 
   refreshGroupPanel() {
     const linked = this.peerSession.linkedMembers();
-    this.view.setText('groupLinked', linked.length ? linked.map(GroupPanel.shortId).join(', ') : 'none yet');
+    const direct = new Set(this.peerSession.directMembers());
+    this.view.setText('groupLinked', linked.length ? linked.map((memberId) => `${GroupPanel.shortId(memberId)}${direct.has(memberId) ? '' : ' (by relay)'}`).join(', ') : 'none yet');
+  }
+
+  /**
+   * Joins the cloud whose server is in the cloud field: meets its members through the
+   * relay (and directly where networks allow), adds this tab to its log, reports this
+   * tab's mining every minute, and shows the log's members.
+   */
+  async joinCloud() {
+    const url = this.view.elements.cloudUrl.value.trim().replace(/\/+$/, '');
+    if (!/^https?:\/\//.test(url)) return this.setCloudStatus('Enter the cloud server\'s address, starting https://');
+    try {
+      localStorage.setItem(GroupPanel.CLOUD_URL, url);
+    } catch {
+      // not remembered; nothing else changes
+    }
+    this.setCloudStatus('Joining…');
+    try {
+      const info = await (await fetch(`${url}/cloud/info`)).json();
+      this.cloud = { url, log: new CloudLog(), seen: 0 };
+      this.makePeerSession({ relayUrl: url, openToAll: true, iceServers: info.iceServers ?? [] });
+      await this.postCloudEvent('joined', {});
+      clearInterval(this.cloudTimers?.status);
+      clearInterval(this.cloudTimers?.log);
+      this.cloudTimers = {
+        status: setInterval(() => this.postCloudStatus(), GroupPanel.STATUS_EVERY_MS),
+        log: setInterval(() => this.readCloudLog(), GroupPanel.LOG_EVERY_MS),
+      };
+      await this.postCloudStatus();
+      await this.readCloudLog();
+      this.setCloudStatus(`Joined ${info.name}.`);
+    } catch (error) {
+      this.setCloudStatus(`Could not join: ${error.message}`);
+    }
+  }
+
+  setCloudStatus(text) {
+    this.view.setText('cloudStatus', text);
+  }
+
+  async postCloudEvent(kind, data) {
+    const event = await CloudLog.sign(this.memberKey, { seq: Date.now(), kind, data });
+    const response = await fetch(`${this.cloud.url}/cloud/log`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(event) });
+    if (!response.ok) throw new Error(`the cloud refused the ${kind} event: ${(await response.json()).error}`);
+  }
+
+  /** What this tab reports of its own mining (self-reported: the dashboard says so). */
+  async postCloudStatus() {
+    const storage = this.storage;
+    await this.postCloudEvent('status', {
+      chunksHeld: storage?.chunkCount ?? 0,
+      partitions: storage?.partitionsHeld?.length ?? 0,
+      mining: Boolean(this.running),
+    }).catch((error) => this.setCloudStatus(error.message));
+  }
+
+  async readCloudLog() {
+    const { events } = await (await fetch(`${this.cloud.url}/cloud/log?since=${this.cloud.seen}`)).json();
+    this.cloud.seen += events.length;
+    for (const event of events) await this.cloud.log.add(event); // each checked here, not trusted to the server
+    this.showCloud();
+  }
+
+  showCloud() {
+    const { members, events } = this.cloud.log.view();
+    const linked = new Set(this.peerSession.linkedMembers());
+    const rows = members.map((member) => {
+      const status = member.status ? `${member.status.chunksHeld} chunks held${member.status.mining ? ', mining' : ''} (as reported)` : 'no report yet';
+      const here = member.id === this.peerSession.selfId ? ' (this tab)' : linked.has(member.id) ? ' (linked)' : '';
+      return `${member.name ?? GroupPanel.shortId(member.id)}${here}: ${status}; last heard ${new Date(member.lastAt).toLocaleTimeString()}`;
+    });
+    this.view.setText('cloudMembers', `${members.length} member(s), ${events} log events. ${rows.join(' · ')}`);
   }
 }

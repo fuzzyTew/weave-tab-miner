@@ -408,6 +408,17 @@
       <div class="row"><button id="useCodeButton" class="primary" type="button">Use code</button></div>
       <p class="stage-note">Linked: <span id="groupLinked">none yet</span></p>
       <p class="stage-note" id="groupStatus">—</p>
+      <h3>Join a mining cloud</h3>
+      <p class="stage-note">A cloud server (apps/node/cloud.mjs, run by anyone) lets everyone meet, behind any firewall, and keeps the cloud's record while browsers come and go. It passes messages on but cannot read or fake them.</p>
+      <label for="cloudUrl">Cloud server
+        <input id="cloudUrl" type="url" placeholder="https://cloud.example.org">
+      </label>
+      <div class="row">
+        <button id="joinCloudButton" class="primary" type="button">Join</button>
+        <button id="forgetMemberButton" type="button">Forget this tab's member key</button>
+      </div>
+      <p class="stage-note" id="cloudStatus">—</p>
+      <p class="stage-note" id="cloudMembers"></p>
       <details class="more"><summary>Across the internet</summary>
         <p class="stage-note">Links are direct and encrypted (WebRTC). Without a STUN server, devices link on one network only; across the internet, each device must learn its public address, and devices behind strict routers need a relay (TURN). Neither is set up yet, so try two devices on the same Wi-Fi, or two tabs.</p>
       </details>

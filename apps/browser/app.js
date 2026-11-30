@@ -211,6 +211,9 @@ class BrowserNodeApp {
     onClick('inviteButton', this.makeInviteCode);
     onClick('useCodeButton', this.useGroupCode);
     onClick('helloButton', this.sayHello);
+    onClick('joinCloudButton', this.joinCloud);
+    onClick('forgetMemberButton', this.forgetMemberKey);
+    this.restoreCloudField();
     onClick('quickStartButton', this.quickStart);
     onClick('sharedKeyButton', this.useSharedKey);
     onClick('verifySampleButton', this.verifyAgainstSample);

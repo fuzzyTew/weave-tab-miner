@@ -207,6 +207,11 @@ jobs:
           git fetch --depth 1 origin localnet-fixtures && git archive FETCH_HEAD | tar x
           node test/peers-browser.test.mjs localnet_fixtures
 
+      - name: Join a cloud server from two devices of the built page, then come back
+        env:
+          PLAYWRIGHT_CHANNEL: chrome
+        run: node test/cloud-browser.test.mjs dist/weave-tab-miner.html
+
       - name: Screenshot the page at desktop and phone widths, for review
         env:
           PLAYWRIGHT_CHANNEL: chrome
