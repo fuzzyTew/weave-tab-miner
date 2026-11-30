@@ -33,6 +33,18 @@ export class BrowserHarness {
     return module.chromium.launch({ channel: process.env.PLAYWRIGHT_CHANNEL || undefined, args: ['--disable-features=WebRtcHideLocalIpsWithMdns'] });
   }
 
+  /**
+   * Opens the page's view holding `selector` (ShellPanel: views are named after # in the
+   * address), so it can be clicked or filled; elements outside any view need nothing.
+   */
+  static async reveal(page, selector) {
+    await page.evaluate((target) => {
+      const name = document.querySelector(target)?.closest('[data-view]')?.dataset.view;
+      if (name) location.hash = name;
+    }, selector);
+    await page.waitForSelector(selector, { state: 'visible' }).catch(() => {}); // hidden for its own reasons: the action that follows says so
+  }
+
   /** A browser profile (with `options`, a viewport say) that has seen the page's welcome before (LaunchPanel.WELCOMED), so runs about other parts start past it. */
   static async returningVisitor(browser, options = {}) {
     const context = await browser.newContext(options);

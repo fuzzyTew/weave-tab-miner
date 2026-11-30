@@ -38,13 +38,40 @@
     --stub-bg: #3d3220; --real-bg: #1f3a31; color-scheme: dark;
   }
 
-  body {
-    background: var(--bg); color: var(--ink); font: 15px/1.5 var(--font-body);
-    padding-left: max(16px, env(safe-area-inset-left, 0px));
-    padding-right: max(16px, env(safe-area-inset-right, 0px));
-    padding-block: 24px 48px;
+  body { margin: 0; background: var(--bg); color: var(--ink); font: 15px/1.5 var(--font-body); }
+
+  /* The app shell: a top bar, a sidebar of views, the open view, and a status bar, as a desktop P2P client has. */
+  .app { display: grid; grid-template-columns: 184px minmax(0, 1fr); grid-template-rows: auto 1fr auto; min-height: 100vh; }
+  .topbar { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 12px; align-items: center; justify-content: space-between; padding: 10px max(16px, env(safe-area-inset-right, 0px)) 10px max(16px, env(safe-area-inset-left, 0px)); background: var(--panel); border-bottom: 1px solid var(--rule); position: sticky; top: 0; z-index: 2; }
+  .brand-name { font-family: var(--font-display); font-weight: 600; font-size: 1.25rem; }
+  .topbar-state { display: flex; gap: 12px; align-items: center; }
+  .topbar-fact { font-family: var(--font-data); font-size: 0.9rem; color: var(--muted); }
+  .pill { font-size: 0.78rem; text-transform: uppercase; letter-spacing: 0.08em; padding: 3px 10px; border: 1px solid var(--rule); border-radius: 999px; color: var(--muted); }
+  .pill[data-state="mining"] { color: var(--accent-ink); background: var(--accent); border-color: var(--accent); }
+  .pill[data-state="starting"] { color: var(--warn); border-color: var(--warn); }
+  .sidebar { display: flex; flex-direction: column; gap: 2px; padding: 16px 8px; border-right: 1px solid var(--rule); position: sticky; top: 56px; align-self: start; }
+  .sidebar a { display: flex; justify-content: space-between; gap: 8px; padding: 8px 12px; color: var(--ink); text-decoration: none; border-radius: 4px; }
+  .sidebar a:hover { background: var(--panel); }
+  .sidebar a[aria-current="page"] { background: var(--accent); color: var(--accent-ink); }
+  .badge { font-family: var(--font-data); font-size: 0.75rem; opacity: 0.8; }
+  .views { padding: 20px max(16px, env(safe-area-inset-right, 0px)) 32px 20px; min-width: 0; display: grid; gap: 20px; align-content: start; max-width: 1080px; }
+  .view { display: grid; gap: 20px; }
+  .view[hidden] { display: none; }
+  .statusbar { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 6px 20px; padding: 6px 16px; font-size: 0.82rem; color: var(--muted); background: var(--panel); border-top: 1px solid var(--rule); position: sticky; bottom: 0; z-index: 2; }
+  .statusbar b { font-family: var(--font-data); font-weight: 500; color: var(--ink); }
+  .peer-table td, .peer-table th { white-space: nowrap; }
+  .peers-cloud { grid-column: 1 / -1; }
+  fieldset.stage { margin: 0; }
+  fieldset.stage legend { font-family: var(--font-display); font-weight: 600; text-transform: uppercase; letter-spacing: 0.06em; padding: 0 4px; }
+  .settings { display: grid; gap: 12px; }
+  @media (max-width: 760px) {
+    .app { grid-template-columns: minmax(0, 1fr); }
+    .sidebar { flex-direction: row; overflow-x: auto; padding: 6px 8px; border-right: 0; border-bottom: 1px solid var(--rule); top: 0; position: static; }
+    .sidebar a { flex: none; }
+    .views { padding: 16px; }
+    .statusbar { flex-wrap: nowrap; overflow-x: auto; white-space: nowrap; }
+    #revisionNote { display: none; }
   }
-  .page { max-width: 1080px; margin: 0 auto; display: grid; gap: 20px; }
   h1, h2 { font-family: var(--font-display); font-weight: 600; text-wrap: balance; margin: 0; }
   h1 { font-size: 2rem; letter-spacing: 0.01em; }
   h2 { font-size: 1.05rem; text-transform: uppercase; letter-spacing: 0.06em; }
@@ -117,7 +144,6 @@
 
   .stages { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; }
   .stage { background: var(--panel); border: 1px solid var(--rule); padding: 14px; display: grid; gap: 10px; align-content: start; min-width: 0; }
-  .stage-number { color: var(--accent); font-family: var(--font-data); margin-right: 6px; }
   .stage-note { color: var(--muted); font-size: 0.85rem; overflow-wrap: anywhere; }
   .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
   label { font-size: 0.85rem; color: var(--muted); display: grid; gap: 4px; }
@@ -135,7 +161,7 @@
   .source-ok { color: var(--good); }
   .source-failed { color: var(--muted); }
   .permaweb-links { margin: 0; padding-left: 18px; font-family: var(--font-data); font-size: 0.8rem; overflow-wrap: anywhere; }
-  input[type="text"], input[type="number"], select {
+  input[type="text"], input[type="number"], input[type="url"], select {
     font: 0.9rem var(--font-data); color: var(--ink); background: var(--bg);
     border: 1px solid var(--rule); padding: 6px 8px; width: 100%; min-width: 0;
   }
@@ -169,21 +195,452 @@
   @media (prefers-reduced-motion: no-preference) { button { transition: background 120ms; } }
 </style>
 
-<main class="page">
-  <header style="display:grid; gap:6px">
-    <h1>Weave Tab Miner</h1>
-    <p class="lede">Mine Arweave in a browser tab: hold a little of the weave, follow the network's clock (the VDF), and if a solution comes, the tab builds the block and sends it to the network.</p>
-    <p class="stage-note" id="revisionNote"></p>
-  </header>
-
-  <section class="earnings" aria-live="polite" aria-label="What this device is doing">
-    <div class="earning"><div class="readout-label">Helping keep Arweave's data</div><div class="earning-value" id="earnHeld">0 B</div></div>
-    <div class="earning"><div class="readout-label">Earned so far (expected value)</div><div class="earning-value" id="earnExpected">0.000 µAR</div><div class="stage-note" id="earnRate">not mining</div></div>
-    <div class="earning"><div class="readout-label">Buys, as permanent storage</div><div class="earning-value" id="earnStorage">…</div></div>
-    <div class="earning earning-action"><button id="whatIsThisButton" type="button">What is this?</button></div>
-  </section>
-
-  <dialog id="launchDialog" class="launch" aria-labelledby="launchHeading">
+<div class="app">
+    <header class="topbar">
+      <div class="brand"><span class="brand-name">Weave Tab Miner</span> <span class="stage-note" id="revisionNote"></span></div>
+      <div class="topbar-state">
+        <span class="pill" id="appState" data-state="stopped">Stopped</span>
+        <span class="topbar-fact">Block <b id="topHeight">—</b></span>
+        <button id="topStartButton" class="primary" type="button">Start</button>
+      </div>
+    </header>
+    <nav class="sidebar" aria-label="Sections">
+      <a href="#overview" data-nav="overview">Overview</a>
+      <a href="#storage" data-nav="storage">Storage <span class="badge" id="navStorage"></span></a>
+      <a href="#mining" data-nav="mining">Mining <span class="badge" id="navMining"></span></a>
+      <a href="#peers" data-nav="peers">Peers <span class="badge" id="navPeers"></span></a>
+      <a href="#wallet" data-nav="wallet">Wallet</a>
+      <a href="#activity" data-nav="activity">Activity</a>
+      <a href="#settings" data-nav="settings">Settings</a>
+      <a href="#learn" data-nav="learn">Learn</a>
+    </nav>
+    <main class="views">
+    <div class="banner" id="solutionBanner" hidden>
+      <strong id="solutionTitle">Solution found!</strong>
+      <span id="solutionDetail"></span>
+    </div>
+    <section class="reminder share-request" id="shareRequest" hidden>
+      <h3>A copy of this page asked for your saved chunks</h3>
+      <p class="stage-note" id="shareRequestNote">—</p>
+      <div class="row"><button id="sendChunksButton" class="primary" type="button">Send them</button></div>
+    </section>
+    <div class="view" data-view="overview" aria-label="Overview" hidden>
+    <header style="display:grid; gap:6px">
+      <h1>Overview</h1>
+      <p class="lede">Mine Arweave in a browser tab: hold a little of the weave, follow the network's clock (the VDF), and if a solution comes, the tab builds the block and sends it to the network.</p>
+    </header>
+    <section class="earnings" aria-live="polite" aria-label="What this device is doing">
+      <div class="earning"><div class="readout-label">Helping keep Arweave's data</div><div class="earning-value" id="earnHeld">0 B</div></div>
+      <div class="earning"><div class="readout-label">Earned so far (expected value)</div><div class="earning-value" id="earnExpected">0.000 µAR</div><div class="stage-note" id="earnRate">not mining</div></div>
+      <div class="earning"><div class="readout-label">Buys, as permanent storage</div><div class="earning-value" id="earnStorage">…</div></div>
+      <div class="earning earning-action"><button id="whatIsThisButton" type="button">What is this?</button></div>
+    </section>
+    <section class="quick-start" aria-labelledby="quickStartHeading">
+      <h2 id="quickStartHeading">Mine with one button</h2>
+      <p class="stage-note">Finds sources that answer here, loads the current block, fetches some data if none is held, and starts. Each step shows below as it goes, with what to do if one fails. Every part can be changed in the other views.</p>
+      <div class="row"><button id="quickStartButton" class="primary" type="button">Start mining for the shared account</button></div>
+      <ol class="quick-start-stages" id="quickStartStages"></ol>
+    </section>
+    <section class="earn-guide" aria-labelledby="earnHeading">
+      <h2 id="earnHeading">To earn AR here</h2>
+      <ol class="earn-steps" id="earnSteps"></ol>
+      <p class="earn-next" id="earnNext">Next: press Start at the top.</p>
+      <details class="more"><summary>More storage, or another device?</summary>
+        <p class="stage-note" id="capacityNote">Start mining to measure this.</p>
+        <ul id="capacityChecks"></ul>
+      </details>
+    </section>
+    <div class="readouts" aria-live="polite">
+      <div class="readout"><div class="readout-label">Block height</div><div class="readout-value" id="networkHeight">—</div></div>
+      <div class="readout"><div class="readout-label">Latest VDF step</div><div class="readout-value" id="networkStep">—</div></div>
+      <div class="readout"><div class="readout-label">Data held, packed</div><div class="readout-value"><span id="heldBytes">0 B</span> · <span id="heldChunks">0 chunks</span></div></div>
+      <div class="readout"><div class="readout-label">Steps mined</div><div class="readout-value" id="stepsMined">0</div></div>
+      <div class="readout readout-wait"><div class="readout-label">Expected wait for a solution</div><div class="readout-value" id="expectedWait">—</div></div>
+      <div class="readout"><div class="readout-label">RandomX</div><div class="readout-value readout-small" id="randomxStatus">—</div></div>
+    </div>
+    <section class="keep-copy" aria-labelledby="runHeading">
+      <h2 id="runHeading" class="visually-hidden">Keep a copy</h2>
+        <div class="row"><a id="downloadLink" class="button-link" download="weave-tab-miner.html" href="#">Download this page</a></div>
+        <p class="stage-note" id="downloadNote"></p>
+        <p class="stage-note" id="permawebNote"></p>
+        <ul id="permawebLinks" class="permaweb-links"></ul>
+    </section>
+    </div>
+    <div class="view" data-view="storage" aria-label="Storage" hidden>
+    <div class="stages">
+      <section class="stage" aria-labelledby="holdHeading">
+        <h2 id="holdHeading">Hold data</h2>
+        <label for="storageTargetInput">Storage to use: <span id="storageTargetText">—</span>
+          <input id="storageTargetInput" type="range" min="0" max="2147483648" step="67108864" value="2147483648">
+        </label>
+        <label for="storageAmountInput">or type an amount: <input id="storageAmountInput" type="number" min="0.1" step="0.5" inputmode="decimal" style="width:6em"> GiB</label>
+        <meter id="storageFillMeter" min="0" max="1" value="0" title="How much of the storage set aside is filled"></meter>
+        <div class="row"><button id="holdButton" type="button">Fetch and pack</button><button id="stopHoldButton" type="button" hidden>Stop early</button></div>
+        <progress id="holdProgress" max="1" value="0" hidden></progress>
+        <p class="stage-note" id="holdStatus">—</p>
+        <p class="stage-note" id="packStatus"></p>
+        <details class="more"><summary>How the data is picked</summary>
+          <p class="stage-note">With a live block, each browser gets its own randomly picked partition (kept between visits), and each fetch starts at a random position in it, so tabs sharing a key rarely hold the same data. A live block fetches chunks at one position in successive 3.5 GB sectors of your partition: they share their 32 packing entropies, so 1 or 1,024 of them cost the same packing time. Packed chunks are kept in this browser for this address.</p>
+        </details>
+        <p class="stage-note" id="storageNote"></p>
+        <div class="row"><button id="keepStorageButton" type="button" hidden>Ask the browser to keep this site's data</button></div>
+        <div class="row">
+          <button id="exportChunksButton" type="button">Export packed chunks</button>
+          <label class="button-link" for="importChunksInput">Import packed chunks<input id="importChunksInput" type="file" accept=".bin,application/octet-stream" hidden></label>
+        </div>
+        <details class="more"><summary>About export and import</summary>
+          <p class="stage-note">Export saves this address's packed chunks to a file; import loads such a file in another browser or a copy opened from disk, with no packing again. Chunks saved for other addresses are repacked for this one when mining starts, so all storage counts.</p>
+        </details>
+        <div class="row"><button id="bringChunksButton" type="button" hidden>Bring chunks from the website copy</button></div>
+        <ul class="saved-addresses" id="savedAddresses"></ul>
+      </section>
+    </div>
+    <details class="limits notes">
+      <summary id="limitsHeading">Why the wait is this long, and the measured pace</summary>
+      <p id="limitHeadline">—</p>
+      <ol id="limitList"></ol>
+      <p id="rangeHitNote">—</p>
+      <h4>How big a disk</h4>
+      <p id="sizingNote">—</p>
+      <ul id="sizingLimits"></ul>
+      <p class="stage-note">Past these, a node program on a computer with a large disk does better than a tab (apps/node in this project, or the Arweave node itself). Two ways a tab can use an attached drive today: run a portable browser whose profile lives on a USB drive, so the data travels with you and the browser's allowance counts that drive; or, on a computer you keep, start the browser with its profile on a larger disk. A USB hard drive moves its head for each chunk (roughly 10 ms), so a solid-state drive suits mining better.</p>
+      <p class="stage-note" id="waitNote"></p>
+    </details>
+    </div>
+    <div class="view" data-view="mining" aria-label="Mining" hidden>
+    <div class="stages">
+      <section class="stage" aria-labelledby="mineHeading">
+        <h2 id="mineHeading">Mine</h2>
+        <div class="row">
+          <button id="startButton" class="primary" type="button">Start mining</button>
+          <button id="stopButton" type="button" disabled>Stop</button>
+        </div>
+        <p class="stage-note" id="vdfStatus">Loading a block picks the steps: the sample replays its own, a live block takes them from VDF servers.</p>
+        <p class="stage-note"><b>Publishing:</b> <span id="publishStatus">starts with real mining on the live block.</span></p>
+        <p class="stage-note">Where VDF steps come from, and the test options, are in <a href="#settings">Settings</a>.</p>
+      </section>
+      <section class="stage" aria-labelledby="poolHeading">
+        <h2 id="poolHeading">Pool odds</h2>
+        <p class="stage-note">If many tabs held distinct data under one address, as a pool would, in whole partitions:</p>
+        <div class="row">
+          <label for="poolTabsInput">Tabs<input id="poolTabsInput" type="number" min="1" step="1" value="10000"></label>
+          <label for="poolSizeInput">GiB per tab<input id="poolSizeInput" type="number" min="0" step="1" value="20"></label>
+          <label for="poolFeeInput">Pool fee %<input id="poolFeeInput" type="number" min="0" max="100" step="0.5" value="4"></label>
+          <label for="poolThresholdInput">Payout at AR<input id="poolThresholdInput" type="number" min="0" step="0.1" value="0.5"></label>
+        </div>
+        <dl class="facts">
+          <dt>Stored together</dt><dd id="poolStored">—</dd>
+          <dt>A block about every</dt><dd id="poolWait">—</dd>
+          <dt>Earnings at this block's reward</dt><dd id="poolEarnings">—</dd>
+          <dt>One tab's first payout</dt><dd id="poolPayout">—</dd>
+        </dl>
+        <details class="more"><summary>Where the defaults come from</summary>
+          <p class="stage-note">The defaults are VirdPool's (ar.virdpool.com): 4% fee, 0.5 AR threshold, PPLNS. This assumes the pool's members together answer every range-2 lookup; a tab alone, trying one-chunk solutions only, waits about 100 times longer.</p>
+        </details>
+      </section>
+    </div>
+    <section aria-labelledby="stepsHeading">
+      <h2 id="stepsHeading">Steps</h2>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Step</th><th>VDF from</th><th>H0</th><th>Range 1 start</th><th>Range 2 start</th><th>H1 tries</th><th>H2 tries</th><th>Result</th></tr></thead>
+          <tbody id="stepRows"></tbody>
+        </table>
+      </div>
+    </section>
+    <section aria-labelledby="explorerHeading">
+      <h2 id="explorerHeading">Step explorer: <span id="explorerTitle">no step yet</span></h2>
+      <p class="stage-note">Every value of one mining step, with the line of the Arweave node source that defines it. Click a row in Steps to show that step.</p>
+      <div class="table-wrap">
+        <table class="explorer">
+          <thead><tr><th>Value</th><th>Computed</th><th>Source (ArweaveTeam/arweave @ 18d402c)</th></tr></thead>
+          <tbody id="explorerRows"></tbody>
+        </table>
+      </div>
+    </section>
+    </div>
+    <div class="view" data-view="peers" aria-label="Peers" hidden>
+    <div class="stages">
+      <section class="stage peers-cloud" aria-labelledby="cloudHeading">
+        <h2 id="cloudHeading">Mining cloud</h2>
+        <p class="stage-note">Members of a cloud find each other through public Nostr relays (Trystero) and link directly, with no server of ours. The cloud's name is also its password: only those who know it can see who is in it. Each member keeps a copy of the cloud's record.</p>
+        <label for="cloudName">Cloud name
+          <input id="cloudName" type="text" value="public" autocomplete="off">
+        </label>
+        <div class="row">
+          <button id="joinCloudButton" class="primary" type="button">Join</button>
+          <button id="forgetMemberButton" type="button">Forget this tab's member key</button>
+        </div>
+        <p class="stage-note" id="cloudStatus">—</p>
+        <p class="stage-note" id="cloudMembers"></p>
+        <div class="table-wrap">
+          <table class="peer-table">
+            <thead><tr><th>Member</th><th>Link</th><th>Data held</th><th>Mining</th><th>Last heard</th></tr></thead>
+            <tbody id="cloudMemberRows"><tr><td colspan="5" class="stage-note">Join a cloud to see its members.</td></tr></tbody>
+          </table>
+        </div>
+        <p class="stage-note">Relays and a cloud server are in <a href="#settings">Settings</a>.</p>
+        <details class="more"><summary>Across the internet</summary>
+          <p class="stage-note">Links are direct and encrypted (WebRTC). Joining a cloud uses public STUN servers, so each device learns its public address and most link across the internet. Devices behind strict routers cannot link directly; a cloud server (in Settings, under Peers) relays for them. Links made by code use no STUN server, so they work on one network only: two devices on the same Wi-Fi, or two tabs.</p>
+        </details>
+      </section>
+      <section class="stage" aria-labelledby="groupHeading">
+        <h2 id="groupHeading">Link by code</h2>
+        <p class="stage-note">Early: links only, so far. Link this tab directly with other devices, to mine for one group key later. One device makes an invite code; the other pastes it and sends back the reply code it gets; the first pastes that. Anyone already linked introduces newcomers to the rest. Codes are passed however you already talk; no server is involved. This tab's member id: <span id="memberId" class="address">made on first use</span></p>
+        <div class="row">
+          <button id="inviteButton" type="button">Make an invite code</button>
+          <button id="helloButton" type="button">Say hello</button>
+        </div>
+        <label for="groupCodeOut">Code to send
+          <textarea id="groupCodeOut" rows="3" readonly></textarea>
+        </label>
+        <label for="groupCodeIn">Paste a code you were sent
+          <textarea id="groupCodeIn" rows="3"></textarea>
+        </label>
+        <div class="row"><button id="useCodeButton" class="primary" type="button">Use code</button></div>
+        <p class="stage-note">Linked: <span id="groupLinked">none yet</span></p>
+        <p class="stage-note" id="groupStatus">—</p>
+      </section>
+      <section class="stage" aria-labelledby="networkHeading">
+        <h2 id="networkHeading">Network</h2>
+        <div class="row">
+          <button id="liveButton" type="button">Load live block</button>
+          <button id="sampleButton" type="button">Use sample block</button>
+          <button id="verifySampleButton" type="button">Verify against the sample</button>
+        </div>
+        <p class="stage-note" id="networkStatus">Loading the sample block…</p>
+        <p class="stage-note">The sample is mainnet block 2,040,257, bundled with this page so it works where Arweave is blocked.</p>
+        <div class="row"><button id="peersButton" type="button">Find gateways and peers</button></div>
+        <p class="stage-note" id="peerStatus">—</p>
+      </section>
+    </div>
+    </div>
+    <div class="view" data-view="wallet" aria-label="Wallet" hidden>
+    <div class="stages">
+      <section class="stage" aria-labelledby="identityHeading">
+        <h2 id="identityHeading">Identity</h2>
+        <div class="row"><button id="sharedKeyButton" type="button">Use the shared key</button><button id="generateButton" type="button">Generate a key</button></div>
+        <details class="more"><summary>About the shared key</summary>
+          <p class="stage-note">The shared key comes with this page, so tabs can mine together without each needing a key, and their storage adds up: alone, a small device may wait years for a block, while together the wait shrinks with every device that joins. Its keyfile is public, though, so anyone can spend what it earns: it shows the idea, and is not a place to save. Your own key keeps rewards yours, with a wait set by your storage alone; group keys that need several members to sign or spend (threshold keys) are being built. This browser never signs two competing blocks with one key, which would get the address banned; tabs on different devices sharing the key could still both solve at one height, which is rare (see Notes).</p>
+        </details>
+        <label for="addressInput">or use a mining address
+          <input id="addressInput" type="text" spellcheck="false" autocomplete="off" placeholder="43-character address">
+        </label>
+        <div class="row"><button id="addressButton" type="button">Use this address</button></div>
+        <label for="keyfileInput">or paste a keyfile (JWK JSON); it stays in this tab
+          <textarea id="keyfileInput" rows="2" spellcheck="false" autocomplete="off" placeholder='{"kty":"RSA", …}'></textarea>
+        </label>
+        <div class="row">
+          <button id="keyfileButton" type="button">Load keyfile</button>
+          <button id="copyKeyfileButton" type="button">Copy keyfile backup</button>
+        </div>
+        <div class="address" id="identityAddress">—</div>
+        <p class="stage-note" id="identityStatus">Packing and H0 are both bound to this address.</p>
+      </section>
+      <section class="stage" aria-labelledby="walletHeading">
+        <h2 id="walletHeading">Wallet</h2>
+        <label for="walletAddressInput">Address to check
+          <input id="walletAddressInput" type="text" spellcheck="false" autocomplete="off">
+        </label>
+        <div class="row"><button id="walletButton" type="button">Check balance and history</button></div>
+        <dl class="facts">
+          <dt>Balance</dt><dd id="walletBalance">—</dd>
+          <dt>Mining rewards still locked</dt><dd id="walletReserved">—</dd>
+          <dt>Latest sent, from the nodes</dt><dd id="walletLatestSent">—</dd>
+        </dl>
+        <div class="history">
+          <div><span class="readout-label">Sent</span><ul id="walletSent"></ul></div>
+          <div><span class="readout-label">Received</span><ul id="walletReceived"></ul></div>
+        </div>
+        <p class="stage-note" id="walletStatus">Mining rewards are paid into the balance directly, not as transactions, so a miner's withdrawals show under Sent.</p>
+      </section>
+      <section class="stage" aria-labelledby="recordHeading">
+        <h2 id="recordHeading">Store a record</h2>
+        <label for="recordInput">Text to store permanently, signed by your key
+          <textarea id="recordInput" rows="4">A small permanent record, sent from a browser tab.</textarea>
+        </label>
+        <p class="stage-note" id="recordSize">49 bytes</p>
+        <div class="row">
+          <button id="quoteButton" type="button">Get price</button>
+          <button id="sendButton" class="primary" type="button">Sign and send</button>
+          <button id="freeSendButton" type="button">Store free through Turbo</button>
+        </div>
+        <p class="stage-note" id="recordStatus">—</p>
+        <details class="more"><summary>Sign and send, or store free?</summary>
+          <p class="stage-note">Sign and send: a normal Arweave transaction straight to a gateway, paid in AR from your key, no bundler involved, up to 256 KiB. Store free: signed by your key as an ANS-104 item and handed to ArDrive's Turbo bundler, which stores up to 100 KiB without payment, so a key with no AR works; getting it into a block then depends on Turbo.</p>
+        </details>
+        <a id="recordLink" href="https://arweave.net" target="_blank" rel="noopener" class="address"></a>
+      </section>
+    </div>
+    </div>
+    <div class="view" data-view="activity" aria-label="Activity" hidden>
+    <section aria-labelledby="logHeading">
+      <h2 id="logHeading">Activity</h2>
+      <ul class="log" id="activityLog"></ul>
+    </section>
+    <section aria-labelledby="ledgerHeading">
+      <h2 id="ledgerHeading">What is real here</h2>
+      <div class="ledger">
+        <div class="stage">
+          <span class="chip chip-real">Tested against mainnet</span>
+          <ul>
+            <li>Following the chain: all 317,041 accounts, then each new block's transactions and reward, match every block's account root.</li>
+            <li>A real block rebuilt here from nothing but its solution comes out with the same block id.</li>
+            <li>VDF steps and seeds, difficulty retargets and price adjustments match recent mainnet blocks.</li>
+            <li>Replaying block 2,040,257 with real RandomX finds its own solution again: the same nonce and hash.</li>
+            <li>Packing that block's unpacked chunks reproduces its packed sub-chunks exactly.</li>
+            <li>The VDF recomputes step 119,924,183 to the block's output.</li>
+            <li>Transactions match arweave-js, which verifies transactions signed here.</li>
+          </ul>
+        </div>
+        <div class="stage">
+          <span class="chip chip-stub">Not yet seen on mainnet</span>
+          <ul>
+            <li>This page, in a browser tab, mines blocks an Arweave test network (a localnet) takes, one per VDF step, from its own accounts, packing, VDF steps and signatures; none has reached mainnet yet, because that needs a real solution.</li>
+            <li>If the 512 MiB RandomX cache cannot be allocated, the page falls back to SHA-256 stand-ins and says so.</li>
+          </ul>
+        </div>
+      </div>
+    </section>
+    </div>
+    <div class="view" data-view="settings" aria-label="Settings" hidden>
+    <section class="settings" aria-labelledby="settingsHeading">
+      <h2 id="settingsHeading">Settings</h2>
+      <p class="stage-note">Everything here is remembered in this browser where it says so; the defaults suit most devices.</p>
+      <div class="stages">
+        <fieldset class="stage">
+          <legend>Appearance</legend>
+          <label for="themeSelect">Theme
+            <select id="themeSelect">
+              <option value="system" selected>Follow the system</option>
+              <option value="light">Light</option>
+              <option value="dark">Dark</option>
+            </select>
+          </label>
+          <div class="row"><button id="showWelcomeButton" type="button">Show the welcome again</button></div>
+        </fieldset>
+        <fieldset class="stage">
+          <legend>Mining</legend>
+            <label class="choice" for="vdfModeReplay"><input id="vdfModeReplay" name="vdfMode" type="radio" checked> Replay the block's last 15 VDF steps, one a second</label>
+            <label class="choice" for="vdfModeServer"><input id="vdfModeServer" name="vdfMode" type="radio"> Live: steps from every VDF server that answers (needed to publish)</label>
+            <label class="choice" for="vdfModeLocal"><input id="vdfModeLocal" name="vdfMode" type="radio"> Live: compute VDF steps in this tab (about 20 times slower)</label>
+            <label class="choice" for="aimCheckbox"><input id="aimCheckbox" type="checkbox"> Test: aim range 1 at held data</label>
+            <label for="easeSelect">Test: make each hash this many times likelier to pass
+              <select id="easeSelect">
+                <option value="1" selected>1 (real difficulty)</option>
+                <option value="1000000">1,000,000</option>
+                <option value="1000000000">1,000,000,000</option>
+              </select>
+            </label>
+            <label for="vdfServerInput">VDF server address (optional; tried first, remembered)
+              <input id="vdfServerInput" type="url" placeholder="http://host:1984" autocomplete="off">
+            </label>
+        </fieldset>
+        <fieldset class="stage">
+          <legend>Storage</legend>
+            <label for="partitionInput">Partition (3.6 TB each)
+              <input id="partitionInput" type="number" min="0" step="1">
+            </label>
+          <p class="stage-note">How much to hold is in <a href="#storage">Storage</a>.</p>
+        </fieldset>
+        <fieldset class="stage">
+          <legend>Sources</legend>
+            <label class="choice" id="mixedContentChoice"><input id="mixedContentCheckbox" type="checkbox"> Try plain-http nodes and VDF servers too. This ticks itself when the browser lets them through (allowing "insecure content" for this site in the browser's settings does that, then reload). If the browser still switches a name like vdf-server-3.arweave.xyz to https, use its IP address instead, with :1984.</label>
+            <label for="seedInput">Your own gateways or nodes, one per line; tried first
+              <textarea id="seedInput" rows="2" spellcheck="false" autocomplete="off" placeholder="https://gateway.example&#10;203.0.113.7:1984"></textarea>
+            </label>
+            <div class="row"><button id="testSourcesButton" type="button">Test all sources</button></div>
+            <ul class="source-results" id="sourceResults"></ul>
+        </fieldset>
+        <fieldset class="stage">
+          <legend>Peers</legend>
+              <label for="cloudRelays">Nostr relays (blank: Trystero's public list)
+                <input id="cloudRelays" type="text" placeholder="wss://relay.example.org wss://…" autocomplete="off">
+              </label>
+              <label for="cloudUrl">Cloud server (optional: a relay for networks that block direct links, and a copy of the record that is always on; apps/node/cloud.mjs)
+                <input id="cloudUrl" type="url" placeholder="https://cloud.example.org">
+              </label>
+        </fieldset>
+      </div>
+    </section>
+    </div>
+    <div class="view" data-view="learn" aria-label="Learn" hidden>
+    <section class="lesson" aria-labelledby="lessonHeading">
+      <h2 id="lessonHeading">How a step is mined</h2>
+      <svg class="lesson-diagram" viewBox="0 0 720 120" role="img" aria-label="VDF step, then H0 per partition, then range 1 and range 2, then H1 and H2 tries, then the difficulty, then a block">
+        <g class="lesson-boxes">
+          <rect x="4" y="40" width="96" height="40" rx="6"/><text x="52" y="65">VDF step</text>
+          <rect x="124" y="40" width="96" height="40" rx="6"/><text x="172" y="65">H0</text>
+          <rect x="244" y="10" width="110" height="40" rx="6"/><text x="299" y="35">range 1</text>
+          <rect x="244" y="70" width="110" height="40" rx="6"/><text x="299" y="95">range 2</text>
+          <rect x="378" y="10" width="96" height="40" rx="6"/><text x="426" y="35">H1</text>
+          <rect x="378" y="70" width="96" height="40" rx="6"/><text x="426" y="95">H2</text>
+          <rect x="498" y="40" width="104" height="40" rx="6"/><text x="550" y="65">difficulty</text>
+          <rect x="626" y="40" width="90" height="40" rx="6"/><text x="671" y="65">block</text>
+        </g>
+        <g class="lesson-arrows">
+          <path d="M100 60 H124"/><path d="M220 60 L244 30"/><path d="M220 60 L244 90"/>
+          <path d="M354 30 H378"/><path d="M354 90 H378"/><path d="M426 50 V70"/>
+          <path d="M474 30 L498 55"/><path d="M474 90 L498 65"/><path d="M602 60 H626"/>
+        </g>
+      </svg>
+      <p class="stage-note">Told with the numbers of the latest step mined here, once there is one.</p>
+      <ol class="lesson-steps" id="lessonSteps">
+        <li><strong>The clock</strong> — the network's VDF gives a new step about every second: an output nobody can compute sooner.</li>
+        <li><strong>H0</strong> — for each partition held, H0 = RandomX(step output, partition, seed, your address).</li>
+        <li><strong>Two ranges</strong> — H0 picks range 1 inside that partition and range 2 anywhere in the weave: 10 chunks, 320 nonces each.</li>
+        <li><strong>Tries</strong> — each nonce names an 8 KiB sub-chunk of range 1; held, it gives an H1 try, and with its range-2 partner held, an H2 try.</li>
+        <li><strong>The difficulty</strong> — a hash under it is a solution; H2 passes 100 times as often as H1.</li>
+        <li><strong>A block</strong> — a solution becomes a signed block sent to nodes, before anyone else's next block.</li>
+        <li><strong>Why your own copy</strong> — held data is packed with entropy made from your address, so each miner holds its own copy.</li>
+        <li><strong>When storage is slow</strong> — the ranges likely to pay most are read first.</li>
+      </ol>
+    </section>
+    <details class="notes">
+      <summary>Notes: blocked networks, what is not finished, other ways to keep data</summary>
+      <div class="reminders">
+        <div class="reminder">
+          <h3>If this network blocks Arweave</h3>
+          <p class="stage-note">Try the source test below, another network, or a phone hotspot. Tor can also run inside a web page: <a href="https://www.npmjs.com/package/tor-js" target="_blank" rel="noopener">tor-js</a> and <a href="https://github.com/igor53627/webtor-rs" target="_blank" rel="noopener">webtor-rs</a> build it into WebAssembly and use Snowflake to get through blocks. This page does not include it yet (see TODO.md). On a shared or work network, ask before routing around its filter.</p>
+        </div>
+        <div class="reminder">
+          <h3>Not finished yet</h3>
+          <ul class="stage-note">
+            <li>No block from a tab has yet been seen on the mainnet. A test network (Arweave's localnet) takes a tab's blocks in a row, built from the tab's own accounts, packing, VDF steps and signatures.</li>
+            <li>Tabs sharing a key on different devices could both solve at one height; signing both would get the key banned. Rare; waits on tabs being able to talk to each other.</li>
+            <li>The first visit reads all accounts (about 300,000) from a node before it can publish, which takes minutes on a phone; later visits within a day catch up block by block.</li>
+            <li>The weave's oldest partitions (0–8) are held by their chunks' own ends, not yet seen in a mainnet block, so the page picks partitions from 9 on.</li>
+          </ul>
+          <p class="stage-note">The full list, with what is done, is docs/TODO.md. To continue with Claude, ask: “Continue weave-tab-miner (github.com/fuzzyTew/weave-tab-miner): pick the next task in docs/TODO.md, test it against real nodes, and commit each step separately.”</p>
+        </div>
+        <div class="reminder">
+          <h3>Other ways to keep data permanently</h3>
+          <p class="stage-note">A page can only speak HTTP and a few browser protocols. Tor would let it reach any TCP port, and libp2p in the browser reaches networks such as Autonomi, so one client could compare and mirror across these. Not built yet (see TODO.md).</p>
+        <ul class="alternatives">
+          <li><a href="https://www.arweave.org" target="_blank" rel="noopener">Arweave</a>: pay once; miners are paid to keep replicas, and one surviving copy can restore the rest.</li>
+          <li><a href="https://ardrive.io" target="_blank" rel="noopener">ArDrive Turbo</a>: an Arweave bundler; items up to 100 KiB free, larger ones paid by card or crypto.</li>
+          <li><a href="https://www.autonomys.xyz" target="_blank" rel="noopener">Autonomys</a> (Auto Drive): pay once; farmers are paid to hold erasure-coded pieces of all history.</li>
+          <li><a href="https://autonomi.com" target="_blank" rel="noopener">Autonomi</a> (formerly MaidSafe): pay once at upload; nodes keep copies as they join and leave.</li>
+          <li><a href="https://crust.network" target="_blank" rel="noopener">Crust Network</a>: IPFS pinning paid from a renewal pool that orders can be topped up.</li>
+          <li><a href="https://bsvblockchain.org" target="_blank" rel="noopener">Bitcoin SV</a>: data in transactions; miners are not paid to keep old data and may prune it.</li>
+          <li><a href="https://archive.org" target="_blank" rel="noopener">Internet Archive</a>: free, not a blockchain; one organization keeps it.</li>
+          <li>Your own copies: several places you control, such as optical discs, checked from time to time.</li>
+        </ul>
+        </div>
+      </div>
+    </details>
+    </div>
+    </main>
+    <footer class="statusbar" aria-live="polite" aria-label="Status">
+      <span>State: <b id="statusState">stopped</b></span>
+      <span>Block <b id="statusHeight">—</b></span>
+      <span>Step <b id="statusStep">—</b></span>
+      <span>Peers <b id="statusPeers">0</b></span>
+      <span>Held <b id="statusHeld">0 B</b></span>
+      <span>Earned <b id="statusEarned">0.000 µAR</b> <small>(expected)</small></span>
+    </footer>
+</div>
+<dialog id="launchDialog" class="launch" aria-labelledby="launchHeading">
     <h2 id="launchHeading">Welcome</h2>
     <p>Arweave is a decentralized storage protocol: permanent public storage, for anybody. This page helps keep part of Arweave's data on this device and mines with it, proving it holds the data, for a share of Arweave's rewards. Those rewards buy permanent storage for files of your own.</p>
     <label for="launchStorageInput">Storage to use here: <strong id="launchStorageValue">256 MiB</strong>
@@ -196,375 +653,6 @@
       <button id="launchNotNowButton" type="button">Not now</button>
     </div>
   </dialog>
-
-  <section class="reminder share-request" id="shareRequest" hidden>
-    <h3>A copy of this page asked for your saved chunks</h3>
-    <p class="stage-note" id="shareRequestNote">—</p>
-    <div class="row"><button id="sendChunksButton" class="primary" type="button">Send them</button></div>
-  </section>
-
-  <section class="quick-start" aria-labelledby="quickStartHeading">
-    <h2 id="quickStartHeading">Mine with one button</h2>
-    <p class="stage-note">Finds sources that answer here, loads the current block, fetches some data if none is held, and starts. Each step shows below as it goes, with what to do if one fails. Everything can be changed in the sections further down.</p>
-    <div class="row"><button id="quickStartButton" class="primary" type="button">Start mining for the shared account</button></div>
-    <ol class="quick-start-stages" id="quickStartStages"></ol>
-  </section>
-
-  <section class="earn-guide" aria-labelledby="earnHeading">
-    <h2 id="earnHeading">To earn AR here</h2>
-    <ol class="earn-steps" id="earnSteps"></ol>
-    <p class="earn-next" id="earnNext">Next: press the button above, or work through the numbered sections below.</p>
-    <details class="more"><summary>More storage, or another device?</summary>
-      <p class="stage-note" id="capacityNote">Start mining to measure this.</p>
-      <ul id="capacityChecks"></ul>
-    </details>
-  </section>
-
-  <section class="keep-copy" aria-labelledby="runHeading">
-    <h2 id="runHeading" class="visually-hidden">Keep a copy</h2>
-      <div class="row"><a id="downloadLink" class="button-link" download="weave-tab-miner.html" href="#">Download this page</a></div>
-      <p class="stage-note" id="downloadNote"></p>
-      <p class="stage-note" id="permawebNote"></p>
-      <ul id="permawebLinks" class="permaweb-links"></ul>
-  </section>
-
-  <details class="notes">
-    <summary>Notes: blocked networks, what is not finished, other ways to keep data</summary>
-    <div class="reminders">
-      <div class="reminder">
-        <h3>If this network blocks Arweave</h3>
-        <p class="stage-note">Try the source test below, another network, or a phone hotspot. Tor can also run inside a web page: <a href="https://www.npmjs.com/package/tor-js" target="_blank" rel="noopener">tor-js</a> and <a href="https://github.com/igor53627/webtor-rs" target="_blank" rel="noopener">webtor-rs</a> build it into WebAssembly and use Snowflake to get through blocks. This page does not include it yet (see TODO.md). On a shared or work network, ask before routing around its filter.</p>
-      </div>
-      <div class="reminder">
-        <h3>Not finished yet</h3>
-        <ul class="stage-note">
-          <li>No block from a tab has yet been seen on the mainnet. A test network (Arweave's localnet) takes a tab's blocks in a row, built from the tab's own accounts, packing, VDF steps and signatures.</li>
-          <li>Tabs sharing a key on different devices could both solve at one height; signing both would get the key banned. Rare; waits on tabs being able to talk to each other.</li>
-          <li>The first visit reads all accounts (about 300,000) from a node before it can publish, which takes minutes on a phone; later visits within a day catch up block by block.</li>
-          <li>The weave's oldest partitions (0–8) are held by their chunks' own ends, not yet seen in a mainnet block, so the page picks partitions from 9 on.</li>
-        </ul>
-        <p class="stage-note">The full list, with what is done, is docs/TODO.md. To continue with Claude, ask: “Continue weave-tab-miner (github.com/fuzzyTew/weave-tab-miner): pick the next task in docs/TODO.md, test it against real nodes, and commit each step separately.”</p>
-      </div>
-      <div class="reminder">
-        <h3>Other ways to keep data permanently</h3>
-        <p class="stage-note">A page can only speak HTTP and a few browser protocols. Tor would let it reach any TCP port, and libp2p in the browser reaches networks such as Autonomi, so one client could compare and mirror across these. Not built yet (see TODO.md).</p>
-      <ul class="alternatives">
-        <li><a href="https://www.arweave.org" target="_blank" rel="noopener">Arweave</a>: pay once; miners are paid to keep replicas, and one surviving copy can restore the rest.</li>
-        <li><a href="https://ardrive.io" target="_blank" rel="noopener">ArDrive Turbo</a>: an Arweave bundler; items up to 100 KiB free, larger ones paid by card or crypto.</li>
-        <li><a href="https://www.autonomys.xyz" target="_blank" rel="noopener">Autonomys</a> (Auto Drive): pay once; farmers are paid to hold erasure-coded pieces of all history.</li>
-        <li><a href="https://autonomi.com" target="_blank" rel="noopener">Autonomi</a> (formerly MaidSafe): pay once at upload; nodes keep copies as they join and leave.</li>
-        <li><a href="https://crust.network" target="_blank" rel="noopener">Crust Network</a>: IPFS pinning paid from a renewal pool that orders can be topped up.</li>
-        <li><a href="https://bsvblockchain.org" target="_blank" rel="noopener">Bitcoin SV</a>: data in transactions; miners are not paid to keep old data and may prune it.</li>
-        <li><a href="https://archive.org" target="_blank" rel="noopener">Internet Archive</a>: free, not a blockchain; one organization keeps it.</li>
-        <li>Your own copies: several places you control, such as optical discs, checked from time to time.</li>
-      </ul>
-      </div>
-    </div>
-  </details>
-
-  <div class="readouts" aria-live="polite">
-    <div class="readout"><div class="readout-label">Block height</div><div class="readout-value" id="networkHeight">—</div></div>
-    <div class="readout"><div class="readout-label">Latest VDF step</div><div class="readout-value" id="networkStep">—</div></div>
-    <div class="readout"><div class="readout-label">Data held, packed</div><div class="readout-value"><span id="heldBytes">0 B</span> · <span id="heldChunks">0 chunks</span></div></div>
-    <div class="readout"><div class="readout-label">Steps mined</div><div class="readout-value" id="stepsMined">0</div></div>
-    <div class="readout readout-wait"><div class="readout-label">Expected wait for a solution</div><div class="readout-value" id="expectedWait">—</div></div>
-    <div class="readout"><div class="readout-label">RandomX</div><div class="readout-value readout-small" id="randomxStatus">—</div></div>
-  </div>
-
-  <details class="limits notes">
-    <summary id="limitsHeading">Why the wait is this long, and the measured pace</summary>
-    <p id="limitHeadline">—</p>
-    <ol id="limitList"></ol>
-    <p id="rangeHitNote">—</p>
-    <h4>How big a disk</h4>
-    <p id="sizingNote">—</p>
-    <ul id="sizingLimits"></ul>
-    <p class="stage-note">Past these, a node program on a computer with a large disk does better than a tab (apps/node in this project, or the Arweave node itself). Two ways a tab can use an attached drive today: run a portable browser whose profile lives on a USB drive, so the data travels with you and the browser's allowance counts that drive; or, on a computer you keep, start the browser with its profile on a larger disk. A USB hard drive moves its head for each chunk (roughly 10 ms), so a solid-state drive suits mining better.</p>
-    <p class="stage-note" id="waitNote"></p>
-  </details>
-
-  <div class="banner" id="solutionBanner" hidden>
-    <strong id="solutionTitle">Solution found!</strong>
-    <span id="solutionDetail"></span>
-  </div>
-
-  <div class="stages">
-    <section class="stage" aria-labelledby="identityHeading">
-      <h2 id="identityHeading"><span class="stage-number">1</span>Identity</h2>
-      <div class="row"><button id="sharedKeyButton" type="button">Use the shared key</button><button id="generateButton" type="button">Generate a key</button></div>
-      <details class="more"><summary>About the shared key</summary>
-        <p class="stage-note">The shared key comes with this page, so tabs can mine together without each needing a key, and their storage adds up: alone, a small device may wait years for a block, while together the wait shrinks with every device that joins. Its keyfile is public, though, so anyone can spend what it earns: it shows the idea, and is not a place to save. Your own key keeps rewards yours, with a wait set by your storage alone; group keys that need several members to sign or spend (threshold keys) are being built. This browser never signs two competing blocks with one key, which would get the address banned; tabs on different devices sharing the key could still both solve at one height, which is rare (see Notes).</p>
-      </details>
-      <label for="addressInput">or use a mining address
-        <input id="addressInput" type="text" spellcheck="false" autocomplete="off" placeholder="43-character address">
-      </label>
-      <div class="row"><button id="addressButton" type="button">Use this address</button></div>
-      <label for="keyfileInput">or paste a keyfile (JWK JSON); it stays in this tab
-        <textarea id="keyfileInput" rows="2" spellcheck="false" autocomplete="off" placeholder='{"kty":"RSA", …}'></textarea>
-      </label>
-      <div class="row">
-        <button id="keyfileButton" type="button">Load keyfile</button>
-        <button id="copyKeyfileButton" type="button">Copy keyfile backup</button>
-      </div>
-      <div class="address" id="identityAddress">—</div>
-      <p class="stage-note" id="identityStatus">Packing and H0 are both bound to this address.</p>
-    </section>
-
-    <section class="stage" aria-labelledby="networkHeading">
-      <h2 id="networkHeading"><span class="stage-number">2</span>Network</h2>
-      <div class="row">
-        <button id="liveButton" type="button">Load live block</button>
-        <button id="sampleButton" type="button">Use sample block</button>
-        <button id="verifySampleButton" type="button">Verify against the sample</button>
-      </div>
-      <p class="stage-note" id="networkStatus">Loading the sample block…</p>
-      <p class="stage-note">The sample is mainnet block 2,040,257, bundled with this page so it works where Arweave is blocked.</p>
-      <div class="row"><button id="peersButton" type="button">Find gateways and peers</button></div>
-      <p class="stage-note" id="peerStatus">—</p>
-      <label class="choice" id="mixedContentChoice"><input id="mixedContentCheckbox" type="checkbox"> Try plain-http nodes and VDF servers too. This ticks itself when the browser lets them through (allowing "insecure content" for this site in the browser's settings does that, then reload). If the browser still switches a name like vdf-server-3.arweave.xyz to https, use its IP address instead, with :1984.</label>
-      <label for="seedInput">Your own gateways or nodes, one per line; tried first
-        <textarea id="seedInput" rows="2" spellcheck="false" autocomplete="off" placeholder="https://gateway.example&#10;203.0.113.7:1984"></textarea>
-      </label>
-      <div class="row"><button id="testSourcesButton" type="button">Test all sources</button></div>
-      <ul class="source-results" id="sourceResults"></ul>
-    </section>
-
-    <section class="stage" aria-labelledby="holdHeading">
-      <h2 id="holdHeading"><span class="stage-number">3</span>Hold data</h2>
-      <label for="partitionInput">Partition (3.6 TB each)
-        <input id="partitionInput" type="number" min="0" step="1">
-      </label>
-      <label for="storageTargetInput">Storage to use: <span id="storageTargetText">—</span>
-        <input id="storageTargetInput" type="range" min="0" max="2147483648" step="67108864" value="2147483648">
-      </label>
-      <label for="storageAmountInput">or type an amount: <input id="storageAmountInput" type="number" min="0.1" step="0.5" inputmode="decimal" style="width:6em"> GiB</label>
-      <meter id="storageFillMeter" min="0" max="1" value="0" title="How much of the storage set aside is filled"></meter>
-      <div class="row"><button id="holdButton" type="button">Fetch and pack</button><button id="stopHoldButton" type="button" hidden>Stop early</button></div>
-      <progress id="holdProgress" max="1" value="0" hidden></progress>
-      <p class="stage-note" id="holdStatus">—</p>
-      <p class="stage-note" id="packStatus"></p>
-      <details class="more"><summary>How the data is picked</summary>
-        <p class="stage-note">With a live block, each browser gets its own randomly picked partition (kept between visits), and each fetch starts at a random position in it, so tabs sharing a key rarely hold the same data. A live block fetches chunks at one position in successive 3.5 GB sectors of your partition: they share their 32 packing entropies, so 1 or 1,024 of them cost the same packing time. Packed chunks are kept in this browser for this address.</p>
-      </details>
-      <p class="stage-note" id="storageNote"></p>
-      <div class="row"><button id="keepStorageButton" type="button" hidden>Ask the browser to keep this site's data</button></div>
-      <div class="row">
-        <button id="exportChunksButton" type="button">Export packed chunks</button>
-        <label class="button-link" for="importChunksInput">Import packed chunks<input id="importChunksInput" type="file" accept=".bin,application/octet-stream" hidden></label>
-      </div>
-      <details class="more"><summary>About export and import</summary>
-        <p class="stage-note">Export saves this address's packed chunks to a file; import loads such a file in another browser or a copy opened from disk, with no packing again. Chunks saved for other addresses are repacked for this one when mining starts, so all storage counts.</p>
-      </details>
-      <div class="row"><button id="bringChunksButton" type="button" hidden>Bring chunks from the website copy</button></div>
-      <ul class="saved-addresses" id="savedAddresses"></ul>
-    </section>
-
-    <section class="stage" aria-labelledby="mineHeading">
-      <h2 id="mineHeading"><span class="stage-number">4</span>Mine</h2>
-      <label class="choice" for="vdfModeReplay"><input id="vdfModeReplay" name="vdfMode" type="radio" checked> Replay the block's last 15 VDF steps, one a second</label>
-      <label class="choice" for="vdfModeServer"><input id="vdfModeServer" name="vdfMode" type="radio"> Live: steps from every VDF server that answers (needed to publish)</label>
-      <label class="choice" for="vdfModeLocal"><input id="vdfModeLocal" name="vdfMode" type="radio"> Live: compute VDF steps in this tab (about 20 times slower)</label>
-      <label class="choice" for="aimCheckbox"><input id="aimCheckbox" type="checkbox"> Test: aim range 1 at held data</label>
-      <label for="easeSelect">Test: make each hash this many times likelier to pass
-        <select id="easeSelect">
-          <option value="1" selected>1 (real difficulty)</option>
-          <option value="1000000">1,000,000</option>
-          <option value="1000000000">1,000,000,000</option>
-        </select>
-      </label>
-      <div class="row">
-        <button id="startButton" class="primary" type="button">Start mining</button>
-        <button id="stopButton" type="button" disabled>Stop</button>
-      </div>
-      <label for="vdfServerInput">VDF server address (optional; tried first, remembered)
-        <input id="vdfServerInput" type="url" placeholder="http://host:1984" autocomplete="off">
-      </label>
-      <p class="stage-note" id="vdfStatus">Loading a block picks the steps: the sample replays its own, a live block takes them from VDF servers.</p>
-      <p class="stage-note"><b>Publishing:</b> <span id="publishStatus">starts with real mining on the live block.</span></p>
-    </section>
-  </div>
-
-  <div class="stages">
-    <section class="stage" aria-labelledby="poolHeading">
-      <h2 id="poolHeading">Pool odds</h2>
-      <p class="stage-note">If many tabs held distinct data under one address, as a pool would, in whole partitions:</p>
-      <div class="row">
-        <label for="poolTabsInput">Tabs<input id="poolTabsInput" type="number" min="1" step="1" value="10000"></label>
-        <label for="poolSizeInput">GiB per tab<input id="poolSizeInput" type="number" min="0" step="1" value="20"></label>
-        <label for="poolFeeInput">Pool fee %<input id="poolFeeInput" type="number" min="0" max="100" step="0.5" value="4"></label>
-        <label for="poolThresholdInput">Payout at AR<input id="poolThresholdInput" type="number" min="0" step="0.1" value="0.5"></label>
-      </div>
-      <dl class="facts">
-        <dt>Stored together</dt><dd id="poolStored">—</dd>
-        <dt>A block about every</dt><dd id="poolWait">—</dd>
-        <dt>Earnings at this block's reward</dt><dd id="poolEarnings">—</dd>
-        <dt>One tab's first payout</dt><dd id="poolPayout">—</dd>
-      </dl>
-      <details class="more"><summary>Where the defaults come from</summary>
-        <p class="stage-note">The defaults are VirdPool's (ar.virdpool.com): 4% fee, 0.5 AR threshold, PPLNS. This assumes the pool's members together answer every range-2 lookup; a tab alone, trying one-chunk solutions only, waits about 100 times longer.</p>
-      </details>
-    </section>
-
-    <section class="stage" aria-labelledby="walletHeading">
-      <h2 id="walletHeading">Wallet</h2>
-      <label for="walletAddressInput">Address to check
-        <input id="walletAddressInput" type="text" spellcheck="false" autocomplete="off">
-      </label>
-      <div class="row"><button id="walletButton" type="button">Check balance and history</button></div>
-      <dl class="facts">
-        <dt>Balance</dt><dd id="walletBalance">—</dd>
-        <dt>Mining rewards still locked</dt><dd id="walletReserved">—</dd>
-        <dt>Latest sent, from the nodes</dt><dd id="walletLatestSent">—</dd>
-      </dl>
-      <div class="history">
-        <div><span class="readout-label">Sent</span><ul id="walletSent"></ul></div>
-        <div><span class="readout-label">Received</span><ul id="walletReceived"></ul></div>
-      </div>
-      <p class="stage-note" id="walletStatus">Mining rewards are paid into the balance directly, not as transactions, so a miner's withdrawals show under Sent.</p>
-    </section>
-
-    <section class="stage" aria-labelledby="groupHeading">
-      <h2 id="groupHeading">Mine together</h2>
-      <p class="stage-note">Early: links only, so far. Link this tab directly with other devices, to mine for one group key later. One device makes an invite code; the other pastes it and sends back the reply code it gets; the first pastes that. Anyone already linked introduces newcomers to the rest. Codes are passed however you already talk; no server is involved. This tab's member id: <span id="memberId" class="address">made on first use</span></p>
-      <div class="row">
-        <button id="inviteButton" type="button">Make an invite code</button>
-        <button id="helloButton" type="button">Say hello</button>
-      </div>
-      <label for="groupCodeOut">Code to send
-        <textarea id="groupCodeOut" rows="3" readonly></textarea>
-      </label>
-      <label for="groupCodeIn">Paste a code you were sent
-        <textarea id="groupCodeIn" rows="3"></textarea>
-      </label>
-      <div class="row"><button id="useCodeButton" class="primary" type="button">Use code</button></div>
-      <p class="stage-note">Linked: <span id="groupLinked">none yet</span></p>
-      <p class="stage-note" id="groupStatus">—</p>
-      <h3>Join a mining cloud</h3>
-      <p class="stage-note">Members of a cloud find each other through public Nostr relays (Trystero) and link directly, with no server of ours. The cloud's name is also its password: only those who know it can see who is in it. Each member keeps a copy of the cloud's record.</p>
-      <label for="cloudName">Cloud name
-        <input id="cloudName" type="text" value="public" autocomplete="off">
-      </label>
-      <details class="more"><summary>Advanced: relays and a cloud server</summary>
-        <label for="cloudRelays">Nostr relays (blank: Trystero's public list)
-          <input id="cloudRelays" type="text" placeholder="wss://relay.example.org wss://…" autocomplete="off">
-        </label>
-        <label for="cloudUrl">Cloud server (optional: a relay for networks that block direct links, and a copy of the record that is always on; apps/node/cloud.mjs)
-          <input id="cloudUrl" type="url" placeholder="https://cloud.example.org">
-        </label>
-      </details>
-      <div class="row">
-        <button id="joinCloudButton" class="primary" type="button">Join</button>
-        <button id="forgetMemberButton" type="button">Forget this tab's member key</button>
-      </div>
-      <p class="stage-note" id="cloudStatus">—</p>
-      <p class="stage-note" id="cloudMembers"></p>
-      <details class="more"><summary>Across the internet</summary>
-        <p class="stage-note">Links are direct and encrypted (WebRTC). Without a STUN server, devices link on one network only; across the internet, each device must learn its public address, and devices behind strict routers need a relay (TURN). Neither is set up yet, so try two devices on the same Wi-Fi, or two tabs.</p>
-      </details>
-    </section>
-
-    <section class="stage" aria-labelledby="recordHeading">
-      <h2 id="recordHeading">Store a record</h2>
-      <label for="recordInput">Text to store permanently, signed by your key
-        <textarea id="recordInput" rows="4">A small permanent record, sent from a browser tab.</textarea>
-      </label>
-      <p class="stage-note" id="recordSize">49 bytes</p>
-      <div class="row">
-        <button id="quoteButton" type="button">Get price</button>
-        <button id="sendButton" class="primary" type="button">Sign and send</button>
-        <button id="freeSendButton" type="button">Store free through Turbo</button>
-      </div>
-      <p class="stage-note" id="recordStatus">—</p>
-      <details class="more"><summary>Sign and send, or store free?</summary>
-        <p class="stage-note">Sign and send: a normal Arweave transaction straight to a gateway, paid in AR from your key, no bundler involved, up to 256 KiB. Store free: signed by your key as an ANS-104 item and handed to ArDrive's Turbo bundler, which stores up to 100 KiB without payment, so a key with no AR works; getting it into a block then depends on Turbo.</p>
-      </details>
-      <a id="recordLink" href="https://arweave.net" target="_blank" rel="noopener" class="address"></a>
-    </section>
-  </div>
-
-  <section class="lesson" aria-labelledby="lessonHeading">
-    <h2 id="lessonHeading">How a step is mined</h2>
-    <svg class="lesson-diagram" viewBox="0 0 720 120" role="img" aria-label="VDF step, then H0 per partition, then range 1 and range 2, then H1 and H2 tries, then the difficulty, then a block">
-      <g class="lesson-boxes">
-        <rect x="4" y="40" width="96" height="40" rx="6"/><text x="52" y="65">VDF step</text>
-        <rect x="124" y="40" width="96" height="40" rx="6"/><text x="172" y="65">H0</text>
-        <rect x="244" y="10" width="110" height="40" rx="6"/><text x="299" y="35">range 1</text>
-        <rect x="244" y="70" width="110" height="40" rx="6"/><text x="299" y="95">range 2</text>
-        <rect x="378" y="10" width="96" height="40" rx="6"/><text x="426" y="35">H1</text>
-        <rect x="378" y="70" width="96" height="40" rx="6"/><text x="426" y="95">H2</text>
-        <rect x="498" y="40" width="104" height="40" rx="6"/><text x="550" y="65">difficulty</text>
-        <rect x="626" y="40" width="90" height="40" rx="6"/><text x="671" y="65">block</text>
-      </g>
-      <g class="lesson-arrows">
-        <path d="M100 60 H124"/><path d="M220 60 L244 30"/><path d="M220 60 L244 90"/>
-        <path d="M354 30 H378"/><path d="M354 90 H378"/><path d="M426 50 V70"/>
-        <path d="M474 30 L498 55"/><path d="M474 90 L498 65"/><path d="M602 60 H626"/>
-      </g>
-    </svg>
-    <p class="stage-note">Told with the numbers of the latest step mined here, once there is one.</p>
-    <ol class="lesson-steps" id="lessonSteps">
-      <li><strong>The clock</strong> — the network's VDF gives a new step about every second: an output nobody can compute sooner.</li>
-      <li><strong>H0</strong> — for each partition held, H0 = RandomX(step output, partition, seed, your address).</li>
-      <li><strong>Two ranges</strong> — H0 picks range 1 inside that partition and range 2 anywhere in the weave: 10 chunks, 320 nonces each.</li>
-      <li><strong>Tries</strong> — each nonce names an 8 KiB sub-chunk of range 1; held, it gives an H1 try, and with its range-2 partner held, an H2 try.</li>
-      <li><strong>The difficulty</strong> — a hash under it is a solution; H2 passes 100 times as often as H1.</li>
-      <li><strong>A block</strong> — a solution becomes a signed block sent to nodes, before anyone else's next block.</li>
-      <li><strong>Why your own copy</strong> — held data is packed with entropy made from your address, so each miner holds its own copy.</li>
-      <li><strong>When storage is slow</strong> — the ranges likely to pay most are read first.</li>
-    </ol>
-  </section>
-
-  <section aria-labelledby="stepsHeading">
-    <h2 id="stepsHeading">Steps</h2>
-    <div class="table-wrap">
-      <table>
-        <thead><tr><th>Step</th><th>VDF from</th><th>H0</th><th>Range 1 start</th><th>Range 2 start</th><th>H1 tries</th><th>H2 tries</th><th>Result</th></tr></thead>
-        <tbody id="stepRows"></tbody>
-      </table>
-    </div>
-  </section>
-
-  <section aria-labelledby="explorerHeading">
-    <h2 id="explorerHeading">Step explorer: <span id="explorerTitle">no step yet</span></h2>
-    <p class="stage-note">Every value of one mining step, with the line of the Arweave node source that defines it. Click a row in Steps to show that step.</p>
-    <div class="table-wrap">
-      <table class="explorer">
-        <thead><tr><th>Value</th><th>Computed</th><th>Source (ArweaveTeam/arweave @ 18d402c)</th></tr></thead>
-        <tbody id="explorerRows"></tbody>
-      </table>
-    </div>
-  </section>
-
-  <section aria-labelledby="logHeading">
-    <h2 id="logHeading">Activity</h2>
-    <ul class="log" id="activityLog"></ul>
-  </section>
-
-  <section aria-labelledby="ledgerHeading">
-    <h2 id="ledgerHeading">What is real here</h2>
-    <div class="ledger">
-      <div class="stage">
-        <span class="chip chip-real">Tested against mainnet</span>
-        <ul>
-          <li>Following the chain: all 317,041 accounts, then each new block's transactions and reward, match every block's account root.</li>
-          <li>A real block rebuilt here from nothing but its solution comes out with the same block id.</li>
-          <li>VDF steps and seeds, difficulty retargets and price adjustments match recent mainnet blocks.</li>
-          <li>Replaying block 2,040,257 with real RandomX finds its own solution again: the same nonce and hash.</li>
-          <li>Packing that block's unpacked chunks reproduces its packed sub-chunks exactly.</li>
-          <li>The VDF recomputes step 119,924,183 to the block's output.</li>
-          <li>Transactions match arweave-js, which verifies transactions signed here.</li>
-        </ul>
-      </div>
-      <div class="stage">
-        <span class="chip chip-stub">Not yet seen on mainnet</span>
-        <ul>
-          <li>This page, in a browser tab, mines blocks an Arweave test network (a localnet) takes, one per VDF step, from its own accounts, packing, VDF steps and signatures; none has reached mainnet yet, because that needs a real solution.</li>
-          <li>If the 512 MiB RandomX cache cannot be allocated, the page falls back to SHA-256 stand-ins and says so.</li>
-        </ul>
-      </div>
-    </div>
-  </section>
-</main>
 
 <script src="../../vendor/trystero/trystero.iife.js"></script>
 <script type="module" src="./app.js"></script>

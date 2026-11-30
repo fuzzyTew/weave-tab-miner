@@ -33,10 +33,11 @@ class CloudBrowserTest extends TestCase {
         return page;
       };
       const join = async (page, name, server = '') => {
-        await page.fill('#cloudName', name);
-        await page.evaluate(() => { document.querySelector('#cloudRelays').closest('details').open = true; });
+        await BrowserHarness.reveal(page, '#cloudRelays'); // in Settings
         await page.fill('#cloudRelays', relayUrl);
         await page.fill('#cloudUrl', server);
+        await BrowserHarness.reveal(page, '#cloudName'); // in Peers
+        await page.fill('#cloudName', name);
         await page.click('#joinCloudButton');
         return CloudBrowserTest.until(page, () => /Joined/.test(document.getElementById('cloudStatus').textContent), 10_000);
       };

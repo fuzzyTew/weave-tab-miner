@@ -205,14 +205,24 @@ export class GroupPanel {
     this.showCloud();
   }
 
+  /** The cloud's members, from the record the members keep: a summary line and one table row each. */
   showCloud() {
     const { members, events } = this.cloud.log.view();
     const linked = new Set(this.peerSession.linkedMembers());
+    const direct = new Set(this.peerSession.directMembers());
+    this.view.setText('cloudMembers', `${members.length} member(s), ${events} log events; held data and mining are as each member reports.`);
     const rows = members.map((member) => {
-      const status = member.status ? `${member.status.chunksHeld} chunks held${member.status.mining ? ', mining' : ''} (as reported)` : 'no report yet';
-      const here = member.id === this.peerSession.selfId ? ' (this tab)' : linked.has(member.id) ? ' (linked)' : '';
-      return `${member.name ?? GroupPanel.shortId(member.id)}${here}: ${status}; last heard ${new Date(member.lastAt).toLocaleTimeString()}`;
+      const link = member.id === this.peerSession.selfId ? 'this tab' : !linked.has(member.id) ? 'not linked' : direct.has(member.id) ? 'direct' : 'by relay';
+      const cells = [
+        member.name ?? GroupPanel.shortId(member.id), link,
+        member.status ? `${member.status.chunksHeld.toLocaleString()} chunks` : 'no report yet',
+        member.status ? (member.status.mining ? 'yes' : 'no') : '—',
+        new Date(member.lastAt).toLocaleTimeString(),
+      ];
+      const row = document.createElement('tr');
+      for (const text of cells) row.append(Object.assign(document.createElement('td'), { textContent: text }));
+      return row;
     });
-    this.view.setText('cloudMembers', `${members.length} member(s), ${events} log events. ${rows.join(' · ')}`);
+    this.view.elements.cloudMemberRows.replaceChildren(...rows);
   }
 }

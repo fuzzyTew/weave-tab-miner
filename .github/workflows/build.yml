@@ -218,7 +218,7 @@ jobs:
       - name: Join a mining cloud from two devices of the built page, then come back
         env:
           PLAYWRIGHT_CHANNEL: chrome
-        run: node test/cloud-browser.test.mjs dist/weave-tab-miner.html && node test/launch-browser.test.mjs dist/weave-tab-miner.html
+        run: node test/cloud-browser.test.mjs dist/weave-tab-miner.html && node test/launch-browser.test.mjs dist/weave-tab-miner.html && node test/shell-browser.test.mjs dist/weave-tab-miner.html
 
       - name: Screenshot the page at desktop and phone widths, for review
         env:
