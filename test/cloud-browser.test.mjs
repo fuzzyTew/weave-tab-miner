@@ -52,6 +52,9 @@ class CloudBrowserTest extends TestCase {
       this.report('each shows both members, from the record they keep between them', shown.every(Boolean), (await tabs[1].textContent('#cloudMembers')).slice(0, 100));
 
       const firstMember = await tabs[0].textContent('#memberId');
+      // Opened from disk, Chromium can lose localStorage writes made just before a tab closes
+      // (docs/TODO.md, measured); the record's last write gets a moment to land first.
+      await tabs[0].waitForTimeout(1500);
       await Promise.all(tabs.map((tab) => tab.close()));
       const returning = await open(devices[0]);
       await join(returning, cloud);
