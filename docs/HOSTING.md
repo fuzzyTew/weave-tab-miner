@@ -1,0 +1,154 @@
+# Hosting: helping a cloud get started
+
+None of this is required. A browser tab can mine alone, and tabs find each other for a
+public cloud through public Nostr relays (Trystero), with no server. Each item below
+helps in a particular way. Pick the ones that match what you have.
+
+| You have | Run | It helps by |
+|---|---|---|
+| A storage bucket (Backblaze B2, R2, S3) and any machine | the Node miner with `--store s3://…` | holding many partitions cheaply, off the machine |
+| A small always-on machine (a VPS, a Pi) | the cloud server, behind Caddy | keeping the cloud's log while every tab is closed; relaying for members no direct link reaches |
+| The same machine | your own Nostr relay | meeting without depending on public relays |
+| Any static host | the built page | a copy of the page that does not depend on GitHub |
+
+Everything here runs on Node 18 or newer, with no `npm install` needed: the runtime has no
+dependencies, and the miner's RandomX is vendored.
+
+```sh
+git clone https://github.com/fuzzyTew/weave-tab-miner && cd weave-tab-miner
+```
+
+## 1. The Node miner, with chunks on Backblaze B2
+
+> **Read this first.** As of now, the Node miner *finds* solutions but does not yet
+> *publish* blocks: it prints the solution and stops. The browser page publishes. Until
+> that is wired in (it's listed in docs/TODO.md), run the Node miner to pack and hold data
+> and to measure how fast your store reads. Don't expect rewards from it yet.
+
+**1. Create the bucket.** In the B2 web console, under Buckets, click Create a Bucket. Make
+it private. Note its endpoint (shown on the bucket, like `s3.us-west-004.backblazeb2.com`).
+The region is the middle part (`us-west-004`).
+
+**2. Make a key.** Under Application Keys, click Add a New Application Key. Limit it to
+that one bucket with read and write access. Note the keyID and the applicationKey; the key
+is shown only once.
+
+**3. Put the settings in the environment, not on the command line.** Other users on the
+machine can see command lines in process lists. Keep the four values in a file only you
+can read:
+
+```sh
+cat > ~/.weave-b2 <<'EOF'
+export WEAVE_S3_ENDPOINT=https://s3.us-west-004.backblazeb2.com
+export WEAVE_S3_REGION=us-west-004
+export AWS_ACCESS_KEY_ID=<keyID>
+export AWS_SECRET_ACCESS_KEY=<applicationKey>
+EOF
+chmod 600 ~/.weave-b2
+```
+
+**4. Run.** Use your Arweave wallet's address, the 43-character one: the miner needs only
+the address, never the key.
+
+```sh
+. ~/.weave-b2
+node apps/node/miner.mjs --address <your address> --store s3://<bucket>/weave --medium hard-drive
+```
+
+Chunks go under `weave/<your address>/`, one object each, with an index of which are saved beside them, and they outlast the run. Run the
+same command again and it picks up what's already there. If a setting is missing, the
+miner names which one and exits.
+
+Other S3-compatible stores work the same way. Change only the endpoint and region:
+
+- **Cloudflare R2:** endpoint `https://<account id>.r2.cloudflarestorage.com`, region `auto`.
+- **AWS S3:** endpoint `https://s3.<region>.amazonaws.com`, region `<region>`.
+- **MinIO:** your server's URL, region `us-east-1`.
+
+**What it costs, and the catch.** B2 stores a terabyte for roughly what a small VPS costs a
+month, and B2's downloads are free up to three times what you store. The catch is that
+each chunk read is one HTTP request, which takes tens of milliseconds. Mining reads chunks
+for every VDF step, so a bucket mines more slowly than a local disk. The miner measures this
+as it runs and says how many reads fit each step. A local folder is faster when you have the
+disk: `--store /path/to/folder`.
+
+## 2. The cloud server, on a small always-on machine
+
+It keeps a copy of the cloud's signed log, so a cloud survives every tab closing. It also
+relays messages between members who can't link directly. It holds no keys, and members'
+directed messages are sealed, so it can't read them. It can drop messages or withhold them,
+so run more than one if that matters.
+
+**1. Run it under a service manager.** Here, it's systemd:
+
+```ini
+# /etc/systemd/system/weave-cloud.service
+[Unit]
+Description=weave mining cloud server
+After=network-online.target
+
+[Service]
+User=weave
+WorkingDirectory=/home/weave/weave-tab-miner
+ExecStart=/usr/bin/node apps/node/cloud.mjs --port 8787 --data /home/weave/cloud-log.jsonl --name "my cloud" --stun stun:stun.l.google.com:19302
+Restart=always
+
+[Install]
+WantedBy=multi-user.target
+```
+
+```sh
+sudo systemctl enable --now weave-cloud
+```
+
+**2. Put https in front of it.** The page is served over https, and browsers won't let an
+https page call a plain-http server. Caddy gets and renews the certificate by itself. Point a
+DNS name at the machine first.
+
+```
+# /etc/caddy/Caddyfile
+cloud.example.org {
+    reverse_proxy 127.0.0.1:8787 {
+        flush_interval -1    # members listen over server-sent events: don't buffer them
+    }
+}
+```
+
+**3. Check it.**
+
+```sh
+curl https://cloud.example.org/cloud/info
+# {"name":"my cloud","iceServers":[...],"listening":0,"events":0}
+```
+
+**4. Tell members.** In the page, open "Join a mining cloud", then Advanced, and put
+`https://cloud.example.org` in the server field.
+
+**Firewalls.** A STUN server lets most members link directly. Members behind strict
+NATs need either a TURN server (coturn, on the same machine) or the cloud server's relay.
+The relay works with no setup and is slower.
+
+## 3. Your own Nostr relay
+
+Tabs use public Nostr relays to find each other: only to meet, not for the data they
+exchange. Your own relay means a cloud doesn't depend on public ones. Any Nostr relay
+works, for example [strfry](https://github.com/hoytech/strfry) or
+[nostr-rs-relay](https://github.com/scsibug/nostr-rs-relay). Put it behind Caddy the same
+way, as `wss://relay.example.org`, and give members that URL under Advanced, in the relays
+field. Members on different relays won't find each other, so a cloud should share
+its relay list.
+
+## 4. A copy of the page
+
+`npm run build` writes `dist/weave-tab-miner.html`, one self-contained file. Put it on
+any static host: Netlify, Cloudflare Pages, a B2 bucket set to public, or your own Caddy
+(`file_server`). It even works opened straight from disk. Tabs on different copies meet
+in the same public cloud, because the cloud is named by the app and room, not by where the
+page is hosted.
+
+## Checks
+
+- Unit tests: `node --test test/*.test.mjs`
+- S3 signing against AWS's published example: `node test/s3-chunk-store.test.mjs`
+- Two browsers joining a cloud, with and without a server:
+  `node test/cloud-browser.test.mjs` (needs Playwright; see test/browser-harness.mjs)
