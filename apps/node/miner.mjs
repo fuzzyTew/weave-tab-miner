@@ -1,10 +1,18 @@
 // apps/node/miner.mjs — server mode: the same mining library as the page, run from Node 18+.
 //
-//   node apps/node/miner.mjs --address <43-char address> [--partition 62] [--chunks 16]
+//   node apps/node/miner.mjs --keyfile wallet.json | --address <43-char address>
+//                       [--partition 62] [--chunks 16] [--state ~/.weave-tab-miner]
 //                       [--vdf server|local|replay] [--sample data/sample-block.json]
 //                       [--stub-randomx] [--test-ease 1000000000] [--aim-at-held]
 //                       [--store /path/to/folder | s3://bucket/prefix] [--medium nvme|hard-drive|usb-flash|disc-library]
 //
+// --keyfile is an Arweave wallet (JWK JSON): it mines for the wallet's address and, with live
+// VDF steps and no test options, turns each solution into a block, signs it and posts it to
+// Arweave nodes, mining on meanwhile (PublishingNode, as the page does). With only --address
+// it mines, and stops at the first solution, which it prints: there is no key to sign with.
+// --state keeps the followed chain state (so a restart catches up rather than reading every
+// account again) and the record of signed blocks (so a restart can never sign a second
+// block at one height).
 // --sample uses a saved block (and its two chunks) instead of the network.
 // --stub-randomx swaps real RandomX for SHA-256 stand-ins (fast, but finds nothing real).
 // --store keeps packed chunks in that folder (FileChunkStore), so they outlast the run and
@@ -16,6 +24,7 @@
 // --medium plans reads for that kind of drive (StorageMedium presets, positions in weave
 // order as the store keeps them); without it, read times are measured as mining goes.
 import { readFileSync } from 'node:fs';
+import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Bytes } from '../../src/core/bytes.js';
@@ -26,13 +35,21 @@ import { HeldStorage } from '../../src/mining/held-storage.js';
 import { Miner } from '../../src/mining/miner.js';
 import { ScheduledMiner } from '../../src/mining/scheduled-miner.js';
 import { FileChunkStore } from './file-chunk-store.mjs';
+import { FileObjectStore, FileStringStorage } from './file-stores.mjs';
+import { ArweaveWallet } from '../../src/wallet/wallet.js';
+import { ChainStateStore } from '../../src/storage/chain-state-store.js';
+import { ComputedVdfSteps, RecordedVdfSteps } from '../../src/blocks/vdf-info.js';
+import { NetworkTarget } from '../../src/network/network-target.js';
+import { GatewayDirectory, PeerDirectory } from '../../src/network/peers.js';
+import { PublishingNode } from '../../src/network/publishing-node.js';
+import { TipFollower } from '../../src/network/tip-follower.js';
 import { S3ChunkStore } from '../../src/storage/s3-chunk-store.js';
 import { S3Client } from '../../src/storage/s3-client.js';
 import { StorageMedium } from '../../src/mining/storage-medium.js';
 import { VdfSession, VdfChain } from '../../src/mining/vdf.js';
 import { SolutionOdds } from '../../src/mining/odds.js';
 import { ArweaveGateway } from '../../src/network/gateway.js';
-import { VdfServerClient, VdfServerPool } from '../../src/network/vdf-client.js';
+import { VdfServerClient, VdfServerPool, VdfStepRecord } from '../../src/network/vdf-client.js';
 import { ChunkFiller } from '../../src/network/chunk-filler.js';
 import { ReplayStepSource, ServerStepSource, ComputedStepSource, StepMiningLoop } from '../../src/mining/step-sources.js';
 import { RandomxBundle, RandomxDirectHost, RandomxH0Hasher, RandomxSquaredEntropySource } from '../../src/mining/randomx.js';
@@ -41,7 +58,7 @@ class CommandLineOptions {
   /**
    * `--name value` pairs and bare `--flag`s, with defaults.
    */
-  static DEFAULTS = { partition: null, chunks: '8', vdf: 'server', sample: null, testEase: '1', aimAtHeld: false, stubRandomx: false, address: null, store: null, medium: null };
+  static DEFAULTS = { partition: null, chunks: '8', vdf: 'server', sample: null, testEase: '1', aimAtHeld: false, stubRandomx: false, address: null, keyfile: null, state: join(homedir(), '.weave-tab-miner'), store: null, medium: null };
 
   static parse(argv) {
     const options = { ...CommandLineOptions.DEFAULTS };
@@ -51,7 +68,7 @@ class CommandLineOptions {
       if (typeof options[name] === 'boolean') options[name] = true;
       else options[name] = argv[++index];
     }
-    if (!options.address) throw new Error('--address is required (the mining address to pack and mine for)');
+    if (!options.address && !options.keyfile) throw new Error('--keyfile (a wallet, to mine and publish blocks) or --address (to mine only) is required');
     return options;
   }
 }
@@ -74,21 +91,37 @@ class ServerMiner {
   /** The command's entry point: parses `argv`, runs, and reports an error as the exit code. */
   static async main(argv) {
     try {
-      await new ServerMiner(CommandLineOptions.parse(argv)).run();
+      const options = CommandLineOptions.parse(argv);
+      await new ServerMiner(options, await ServerMiner.identityFor(options)).run();
     } catch (error) {
       console.error(`error: ${error.message}`);
       process.exitCode = 1;
     }
   }
 
+  /** A keyfile's JWK: an Arweave keyfile is one; data/public-key.json wraps one as `jwk`. */
+  static jwkIn(parsed) {
+    return parsed.jwk ?? parsed;
+  }
+
+  /** Who mines: the --keyfile's wallet (which can sign blocks), or the bare --address (which cannot). */
+  static async identityFor(options) {
+    if (!options.keyfile) return MiningIdentity.fromAddress(options.address);
+    const identity = MiningIdentity.fromWallet(await ArweaveWallet.fromJwk(ServerMiner.jwkIn(JSON.parse(readFileSync(options.keyfile, 'utf8')))));
+    if (options.address && options.address !== identity.address) throw new Error(`--address ${options.address} is not the --keyfile's address, ${identity.address}`);
+    return identity;
+  }
+
   /**
    * Loads a block, holds packed chunks, and mines VDF steps from the chosen source,
-   * printing one line per step and stopping at the first solution.
+   * printing one line per step. With a key and live steps it publishes each solution and
+   * mines on (publishBlocker); otherwise it stops at the first.
    */
-  constructor(options) {
+  constructor(options, identity) {
     this.options = options;
     this.gateway = new ArweaveGateway({ log: (message) => console.error(`warn: ${message}`) });
-    this.identity = MiningIdentity.fromAddress(options.address);
+    this.identity = identity;
+    options.address = identity.address;
     // With a store, chunks leave memory once saved and are read back when a step needs them.
     this.store = options.store ? ServerMiner.chunkStoreFor(options.store, (message) => console.error(`warn: ${message}`)) : null;
     this.storage = this.store ? new HeldStorage({ loadChunk: (end) => this.store.loadOne(options.address, end) }) : new HeldStorage();
@@ -154,7 +187,70 @@ class ServerMiner {
     return presets[key];
   }
 
-  /** Mines one step; returns true when a solution was found. */
+  /** Why this run's solutions cannot become blocks, or null when they can. */
+  publishBlocker() {
+    if (!this.identity.wallet) return 'mining for an --address without its key, so a block could not be signed (use --keyfile)';
+    if (this.options.stubRandomx || Number(this.options.testEase) !== 1 || this.options.aimAtHeld) return 'stand-ins or test options are on, so solutions are not real';
+    if (this.options.sample || this.options.vdf !== 'server') return 'only live VDF steps from a server keep pace with the network (--vdf server)';
+    return null;
+  }
+
+  /**
+   * The publishing half, as the page has it (PublishingNode), with its chain state and
+   * signing records in files under --state, and Arweave nodes found through ar.io's list
+   * and gateways' peers.
+   */
+  async startPublishing() {
+    const log = (message, level) => (level === 'warn' || level === 'error' ? console.error : console.log)(`publishing: ${message}`);
+    this.publishing = new PublishingNode({
+      gateway: this.gateway, rules: NetworkTarget.MAINNET.rules, log, onStatus: (text) => console.log(`publishing: ${text}`),
+      chainStateStore: new ChainStateStore({ network: NetworkTarget.MAINNET, log, objects: new FileObjectStore({ directory: join(this.options.state, 'chain-state'), log }) }),
+      signingGuardStorage: new FileStringStorage({ path: join(this.options.state, 'signed-blocks.json') }),
+    });
+    const gathered = JSON.parse(readFileSync(join(dirname(fileURLToPath(import.meta.url)), '../../data/sources.json'), 'utf8')).nodes?.map((entry) => entry.url) ?? [];
+    let listed = [];
+    try {
+      const found = await new GatewayDirectory({ log }).discover();
+      this.gateway.addGateways(found.gatewayUrls);
+      listed = found.nodeUrls;
+    } catch (error) {
+      log(`could not get ar.io's gateway list: ${error.message.split('\n')[0]}`, 'warn');
+    }
+    const answered = await new PeerDirectory({ gateway: this.gateway, log }).discover(listed).catch((error) => {
+      log(`no peers from gateways: ${error.message.split('\n')[0]}`, 'warn');
+      return [];
+    });
+    this.gateway.preferPeers(answered);
+    this.nodeUrls = [...new Set([...answered, ...gathered])];
+    log(`${answered.length} nodes answered; ${this.nodeUrls.length} to read state from and post to`);
+    this.publishing.prepare(this.block, this.nodeUrls); // in the background: tens of seconds, the first time
+  }
+
+  /** A new tip: the session moves onto it (keeping the VDF server's newest seeds), and so does the publishing state. */
+  async takeTip(block) {
+    this.block = block;
+    this.session = VdfSession.fromBlock(block);
+    if (this.latestVdfUpdate) this.session = this.session.withVdfUpdate(this.latestVdfUpdate);
+    console.log(`following the chain: now on block ${this.session.height}`);
+    if (this.publishing && !(await this.publishing.followToTip(block))) this.publishing.prepare(block, this.nodeUrls);
+  }
+
+  /** Builds, signs and posts the block for a real solution; once a node takes it, mining moves onto it. */
+  async publishSolution(report) {
+    if (!this.publishing.ready) {
+      console.error('solution not published: the chain state is not ready yet');
+      return;
+    }
+    await this.vdfPool.fillSince(Number(this.publishing.parentBlock.nonce_limiter_info.global_step_number), report.stepNumber);
+    const published = await this.publishing.publish(report, {
+      key: this.identity.wallet, address: this.identity.address,
+      stepSource: new RecordedVdfSteps(this.vdfSteps.outputsByStep, new ComputedVdfSteps(), this.vdfSteps.checkpointsByStep),
+      h0Hasher: this.h0Hasher, entropySource: this.entropySource,
+    });
+    if (published?.taken.length) this.tipFollower.checkNow({ awaitedHash: published.block.indep_hash });
+  }
+
+  /** Mines one step; returns true when mining should stop (a solution that cannot be published). */
   async mineStep(stepNumber, output) {
     // The scheduled miner keeps plans waiting between steps when storage falls behind.
     this.scheduledMiner ??= new ScheduledMiner({ miner: this.makeMiner(), medium: this.namedMedium() });
@@ -164,10 +260,13 @@ class ServerMiner {
     console.log(`step ${stepNumber}  h0 ${Bytes.toHex(report.h0).slice(0, 12)}  range1 ${report.range1Start}  range2 ${report.range2Start}  h1 ${report.noncesTried}  h2 ${report.h2Tried}`);
     if (!report.solution) return false;
     console.log(`Solution found! ${report.solution.kind}, nonce ${report.solution.nonce}, hash ${Bytes.toHex(report.solution.hash)}`);
-    if (this.options.stubRandomx || Number(this.options.testEase) !== 1 || this.options.aimAtHeld) {
-      console.log('(stand-ins or test options were on, so the network would reject it.)');
+    const blocker = this.publishBlocker();
+    if (blocker) {
+      console.log(`(not published: ${blocker}.)`);
+      return true;
     }
-    return true;
+    this.publishSolution(report); // mining goes on meanwhile: every step is another chance
+    return false;
   }
 
   /** The step source --vdf names (the same ones the page uses: src/mining/step-sources.js). */
@@ -186,12 +285,18 @@ class ServerMiner {
       });
     }
     // Steps from a public VDF server, if any peer or gateway answers GET /vdf.
-    const { pool, failures } = await VdfServerPool.connect([...VdfServerClient.PUBLIC_SERVER_URLS, ...ArweaveGateway.DEFAULT_GATEWAY_URLS], { log: (message) => console.error(`warn: ${message}`) });
+    // The record keeps the steps a published block lists since its parent.
+    this.vdfSteps = new VdfStepRecord();
+    const { pool, failures } = await VdfServerPool.connect([...VdfServerClient.PUBLIC_SERVER_URLS, ...ArweaveGateway.DEFAULT_GATEWAY_URLS], { record: this.vdfSteps, log: (message) => console.error(`warn: ${message}`) });
     if (!pool) throw new Error(`no VDF server answered (${failures.map((failure) => `${failure.url}: ${failure.reason}`).join('; ')}); use --vdf local (slower) instead`);
     console.log(`VDF steps from ${pool.serverUrls.join(', ')}`);
+    this.vdfPool = pool;
     return new ServerStepSource({
       pool, lastMinedStep: () => this.lastMinedStep, pollIntervalMs: VdfServerClient.POLL_INTERVAL_MS,
-      onPoll: ({ newest }) => { this.session = this.session.withVdfUpdate(newest); },
+      onPoll: ({ newest }) => {
+        this.latestVdfUpdate = newest;
+        this.session = this.session.withVdfUpdate(newest);
+      },
       onError: (error) => console.error(`VDF servers: ${error.message}`),
     });
   }
@@ -201,7 +306,14 @@ class ServerMiner {
     await this.holdChunks();
     const seconds = SolutionOdds.expectedSecondsPerSolution({ storage: this.storage, partitionNumbers: this.storage.partitionsToMine(this.partitionNumber), session: this.session });
     console.log(`block ${this.session.height}; holding ${this.storage.byteCount} bytes for ${this.identity.address}; expected wait ${(seconds / 31_557_600).toExponential(2)} years`);
-    // Mines until a solution (then stops), or until a replayed source runs out.
+    const blocker = this.publishBlocker();
+    if (blocker) console.log(`solutions will not be published: ${blocker}`);
+    else await this.startPublishing();
+    if (this.options.vdf === 'server' && !this.options.sample) {
+      this.tipFollower = new TipFollower({ currentBlock: () => this.gateway.currentBlock(), onNewTip: (block) => this.takeTip(block), log: (message) => console.error(`warn: ${message}`), height: this.block.height });
+      this.tipFollower.start();
+    }
+    // Mines until a solution it cannot publish, or until a replayed source runs out.
     const loop = new StepMiningLoop({
       source: await this.stepSource(),
       mineStep: async (stepNumber, output) => {
@@ -209,6 +321,7 @@ class ServerMiner {
       },
     });
     const { ended, error } = await loop.run();
+    this.tipFollower?.stop();
     if (ended === 'failed') throw error;
   }
 }
