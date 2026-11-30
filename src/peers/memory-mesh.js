@@ -7,10 +7,12 @@ export class MemoryMeshHub {
    * who they are (AuthenticatedMesh) and what they say (ChannelMux) are other layers'.
    * Every mesh has: `selfId`; send(to, message), `to` a peer id or null for every peer;
    * onMessage(handler({ from, message })); peerIds(); onPeers(handler(peerIds)); close().
-   * Here join() gives each peer its end, every peer reaches every other, and messages
-   * arrive asynchronously, as over a network.
+   * Here join() gives each peer its end, and messages arrive asynchronously, as over a
+   * network. Every peer reaches every other unless `canLink(a, b)` says no: a firewall
+   * between them, for tests of relaying.
    */
-  constructor() {
+  constructor({ canLink = () => true } = {}) {
+    this.canLink = canLink;
     this.meshes = new Map(); // peer id -> MemoryMesh
   }
 
@@ -36,7 +38,7 @@ export class MemoryMesh {
   }
 
   peerIds() {
-    return [...this.hub.meshes.keys()].filter((peerId) => peerId !== this.selfId);
+    return [...this.hub.meshes.keys()].filter((peerId) => peerId !== this.selfId && this.hub.canLink(this.selfId, peerId) && this.hub.canLink(peerId, this.selfId));
   }
 
   send(to, message) {

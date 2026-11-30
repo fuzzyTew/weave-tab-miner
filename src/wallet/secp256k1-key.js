@@ -2,7 +2,7 @@
 // audited noble-secp256k1 (vendor/noble-secp256k1), as nodes accept since 2.9.
 import { Bytes } from '../core/bytes.js';
 import { Sha256 } from '../core/sha256.js';
-import { getPublicKey, signAsync, utils } from '../../vendor/noble-secp256k1/index.js';
+import { getPublicKey, getSharedSecret, signAsync, utils } from '../../vendor/noble-secp256k1/index.js';
 
 export class Secp256k1Key {
   /**
@@ -31,6 +31,17 @@ export class Secp256k1Key {
 
   get owner() {
     return Bytes.toBase64Url(this.ownerBytes);
+  }
+
+  /**
+   * A secret this key shares with the holder of `otherOwnerBytes` (ECDH: each side
+   * multiplies the other's public point by its own secret, reaching the same point),
+   * hashed with `purpose` so one pair's secret for one use says nothing about another:
+   * SHA-256(purpose ‖ x of the shared point), 32 bytes.
+   */
+  sharedSecret(otherOwnerBytes, purpose) {
+    const point = getSharedSecret(this.secretKey, otherOwnerBytes, true);
+    return Sha256.hash(new TextEncoder().encode(purpose), point.subarray(1));
   }
 
   /** Signs SHA-256 of `message` (hashed inside, with WebCrypto): r ‖ s ‖ recovery id. */

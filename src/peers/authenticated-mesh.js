@@ -16,10 +16,14 @@ export class AuthenticatedMesh {
    * starts at the clock, in microseconds), and a receiver drops any not above the last it
    * took from that sender: a recorded message cannot be played again.
    *
-   * Only connection signals (body.kind 'signal') may travel through another peer, to
-   * reach someone not yet linked directly; everything else goes on direct links only,
-   * since some protocol messages carry secrets meant for one party (the links themselves
-   * are encrypted: WebRTC's DTLS).
+   * A message for one member is sealed for it: encrypted with AES-GCM under a key both
+   * derive from their member keys (ECDH; `identity.sharedSecret`), its sender and
+   * receiver bound in as associated data, then signed in sealed form. So it may travel
+   * through any peer or relay server, which can check who sent it and pass it on but
+   * cannot read or change it; a member not linked to the receiver sends it through its
+   * peers, and whichever is linked to the receiver passes it on. Relays still see who
+   * talks to whom, when and how much. Messages for everyone are signed, not sealed: in
+   * the protocols they are public to all parties anyway.
    */
   constructor({ mesh, identity, isMember, now = () => Date.now() }) {
     Object.assign(this, { mesh, identity, isMember });
@@ -29,6 +33,7 @@ export class AuthenticatedMesh {
     this.lastSeq = new Map(); // member id -> the highest seq taken from it
     this.handlers = [];
     this.rejected = []; // { from, reason }, the most recent few: what was dropped, and why
+    this.pairKeys = new Map(); // member id -> AES-GCM CryptoKey shared with it
     this.sending = Promise.resolve(); // sends in call order: signing is asynchronous, and a later seq overtaking an earlier one would get the earlier dropped
     mesh.onMessage(({ from, message }) => this.receive(from, message));
   }
@@ -51,18 +56,44 @@ export class AuthenticatedMesh {
     return sent;
   }
 
+  static PURPOSE = 'weave-tab-miner peers v1: sealing';
+
+  /** The AES-GCM key shared with `memberId` (made once). */
+  pairKey(memberId) {
+    if (!this.pairKeys.has(memberId)) {
+      const secret = this.identity.sharedSecret(Bytes.fromHex(memberId), AuthenticatedMesh.PURPOSE);
+      this.pairKeys.set(memberId, crypto.subtle.importKey('raw', secret, 'AES-GCM', false, ['encrypt', 'decrypt']));
+    }
+    return this.pairKeys.get(memberId);
+  }
+
+  async seal(to, body) {
+    const iv = crypto.getRandomValues(new Uint8Array(12));
+    const additionalData = new TextEncoder().encode(`${this.selfId}>${to}`);
+    const ciphertext = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv, additionalData }, await this.pairKey(to), new TextEncoder().encode(JSON.stringify(body))));
+    return { sealed: Bytes.toBase64Url(Bytes.concat(iv, ciphertext)) };
+  }
+
+  async open(from, sealed) {
+    const bytes = Bytes.fromBase64Url(sealed);
+    const additionalData = new TextEncoder().encode(`${from}>${this.selfId}`);
+    const plaintext = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: bytes.subarray(0, 12), additionalData }, await this.pairKey(from), bytes.subarray(12));
+    return JSON.parse(new TextDecoder().decode(plaintext));
+  }
+
   async signAndSend(to, body) {
-    const signed = JSON.stringify({ from: this.selfId, to, seq: ++this.seq, body });
+    const content = to === null ? body : await this.seal(to, body);
+    const signed = JSON.stringify({ from: this.selfId, to, seq: ++this.seq, body: content });
     const envelope = { signed, signature: Bytes.toBase64Url(await this.identity.sign(new TextEncoder().encode(signed))) };
     const direct = this.mesh.peerIds();
     if (to === null) {
       if (direct.length) this.mesh.send(null, envelope);
     } else if (direct.includes(to)) {
       this.mesh.send(to, envelope);
-    } else if (body?.kind === 'signal') {
+    } else if (direct.length) {
       for (const peerId of direct) this.mesh.send(peerId, envelope); // whoever is linked to `to` passes it on
     } else {
-      throw new Error(`no direct link to ${to.slice(0, 12)}…, and only connection signals may be passed on`);
+      throw new Error(`no link to ${to.slice(0, 12)}…, directly or through a peer`);
     }
   }
 
@@ -70,7 +101,7 @@ export class AuthenticatedMesh {
     this.rejected = [...this.rejected.slice(-19), { from, reason }];
   }
 
-  receive(linkFrom, envelope) {
+  async receive(linkFrom, envelope) {
     let claims;
     try {
       claims = JSON.parse(envelope.signed);
@@ -81,14 +112,22 @@ export class AuthenticatedMesh {
     }
     if (!this.isMember(claims.from)) return this.reject(claims.from, 'not a member');
     if (claims.to !== null && claims.to !== this.selfId) {
-      // Passing a signal on, unchanged, to the member it is for.
-      if (claims.body?.kind === 'signal' && this.mesh.peerIds().includes(claims.to) && claims.from !== claims.to) this.mesh.send(claims.to, envelope);
+      // Passing a sealed message on, unchanged, to the member it is for (never further).
+      if (this.mesh.peerIds().includes(claims.to) && linkFrom !== claims.to) this.mesh.send(claims.to, envelope);
       return;
     }
-    if (claims.to === this.selfId && linkFrom !== claims.from && claims.body?.kind !== 'signal') return this.reject(claims.from, 'passed on by another peer, which only signals may be');
     if (claims.seq <= (this.lastSeq.get(claims.from) ?? 0)) return this.reject(claims.from, 'a replay, or out of order');
     this.lastSeq.set(claims.from, claims.seq);
-    this.handlers.forEach((handler) => handler({ from: claims.from, message: claims.body }));
+    let body = claims.body;
+    if (claims.to !== null) {
+      if (typeof body?.sealed !== 'string') return this.reject(claims.from, 'a message for one member must be sealed');
+      try {
+        body = await this.open(claims.from, body.sealed);
+      } catch {
+        return this.reject(claims.from, 'its seal does not open');
+      }
+    }
+    this.handlers.forEach((handler) => handler({ from: claims.from, message: body }));
   }
 
   close() {
