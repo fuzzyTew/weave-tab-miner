@@ -5,7 +5,8 @@
 // (the server kept the log).
 // Run: node test/cloud-browser.test.mjs [path to the built page]
 //   (PLAYWRIGHT_MODULE and PLAYWRIGHT_CHANNEL as in peers-browser.test.mjs)
-import { fileURLToPath } from 'node:url';
+import path from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { CloudServer } from '../apps/node/cloud-server.mjs';
 import { TestCase } from './test-case.mjs';
 
@@ -16,7 +17,7 @@ class CloudBrowserTest extends TestCase {
   }
 
   async run() {
-    const pagePath = process.argv[2] ?? fileURLToPath(new URL('../dist/weave-tab-miner.html', import.meta.url));
+    const pageUrl = pathToFileURL(path.resolve(process.argv[2] ?? fileURLToPath(new URL('../dist/weave-tab-miner.html', import.meta.url)))).href;
     const server = new CloudServer({});
     const url = `http://127.0.0.1:${await server.listen()}`;
     // Headless Chromium hides local addresses behind mDNS names, which do not resolve here.
@@ -26,7 +27,7 @@ class CloudBrowserTest extends TestCase {
       const open = async (device) => {
         const page = await device.newPage();
         page.on('pageerror', (error) => console.log(`page error: ${error.message}`));
-        await page.goto(`file://${pagePath}`);
+        await page.goto(pageUrl);
         return page;
       };
       const tabs = [await open(devices[0]), await open(devices[1])];
