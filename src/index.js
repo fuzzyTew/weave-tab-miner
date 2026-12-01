@@ -39,6 +39,7 @@ export * from './core/sha384.js';
 export * from './core/throughput-meter.js';
 export * from './group/cloud-log-sync.js';
 export * from './group/cloud-log.js';
+export * from './group/cloud-share.js';
 export * from './group/group-membership.js';
 export * from './group/group-reform.js';
 export * from './group/group-share.js';

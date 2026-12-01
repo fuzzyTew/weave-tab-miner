@@ -12,8 +12,11 @@ export class CloudLog {
    *   joined   a member's first word: { name } (optional, shown as given)
    *   status   what a member reports of its own mining: { stepsPerSecond, chunksHeld,
    *            partitions }, self-reported and shown as such
-   *   share    a solution against the share difficulty (GroupShare), counted as work only
-   *            once `checkShare(event)` resolves null; null leaves shares unverified
+   *   share    a share's claim (CloudShare: a hash in the top 1-in-odds, mined for the
+   *            pool's address). `checkShare(event)` resolves { problem } to refuse it,
+   *            or { verified }: true when every part was checked, false when this
+   *            member could not check some part (it is counted, as unverified). With no
+   *            checkShare, shares are held unverified.
    * `seq` only grows per author, so a replayed event is a duplicate. Events over
    * `maxEventChars` are refused, so a log stays small enough to keep everywhere.
    */
@@ -48,9 +51,9 @@ export class CloudLog {
     if (this.keys.has(key)) return 'already held';
     let verified = false;
     if (claims.kind === 'share' && this.checkShare) {
-      const problem = await this.checkShare(event);
-      if (problem) return `the share does not check: ${problem}`;
-      verified = true;
+      const outcome = await this.checkShare(event);
+      if (outcome.problem) return `the share does not check: ${outcome.problem}`;
+      verified = outcome.verified;
     }
     this.keys.add(key);
     this.events.push({ claims, event, verified });
