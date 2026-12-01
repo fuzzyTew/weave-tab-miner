@@ -5,6 +5,8 @@
 import { Bytes } from '../../src/core/bytes.js';
 import { CloudLog } from '../../src/group/cloud-log.js';
 import { BrowserObjectStore } from '../../src/storage/browser-object-store.js';
+import { EarningsEstimate } from '../../src/mining/earnings-estimate.js';
+import { CloudShare } from '../../src/group/cloud-share.js';
 import { CloudLogSync } from '../../src/group/cloud-log-sync.js';
 import { PeerSession } from '../../src/peers/peer-session.js';
 import { TrysteroMesh } from '../../src/peers/trystero-mesh.js';
@@ -222,7 +224,7 @@ export class GroupPanel {
         rtcConfig: info.iceServers?.length ? { iceServers: info.iceServers } : undefined, selfId: Bytes.toHex(this.memberKey.ownerBytes),
       });
       const session = this.makePeerSession({ links: room, relayUrl: serverUrl || null, openToAll: true });
-      this.cloud = { name, serverUrl, log: new CloudLog(), seenOnServer: 0 };
+      this.cloud = { name, serverUrl, log: new CloudLog({ checkShare: (event) => this.checkCloudShare(event) }), seenOnServer: 0 };
       const storageKey = `${GroupPanel.CLOUD_LOG}.${name}`;
       await this.moveCloudLogToIndexedDb(storageKey);
       this.cloud.sync = new CloudLogSync({ log: this.cloud.log, session, objects: this.cloudRecords, storageKey, onChange: () => this.showCloud() });
@@ -250,12 +252,57 @@ export class GroupPanel {
 
   /** Signs an event, adds it to the log the members keep, and gives the server a copy if there is one. */
   async postCloudEvent(kind, data) {
-    const event = await CloudLog.sign(this.memberKey, { seq: Date.now(), kind, data });
+    // The time, unless this tab already used it: several shares can come in one millisecond, and a repeated seq is a duplicate.
+    this.lastCloudSeq = Math.max(Date.now(), (this.lastCloudSeq ?? 0) + 1);
+    const event = await CloudLog.sign(this.memberKey, { seq: this.lastCloudSeq, kind, data });
     await this.cloud.sync.publish(event);
     if (this.cloud.serverUrl) {
       const response = await fetch(`${this.cloud.serverUrl}/cloud/log`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(event) });
       if (!response.ok) this.setCloudStatus(`The cloud server refused the ${kind} event: ${(await response.json()).error}`);
     }
+  }
+
+  /**
+   * The address the cloud pools its mining to: for now the shared key that comes with the
+   * page (step 1: shares are recorded, payouts not yet enforced); a group key, later.
+   */
+  get poolAddress() {
+    return this.sharedKeyAddress();
+  }
+
+  /** Whether this tab's mining counts for the cloud: joined, and mining for the pool's address. */
+  get miningForPool() {
+    return Boolean(this.cloud) && this.identity?.address === this.poolAddress;
+  }
+
+  /**
+   * After each mined step: sets this tab's share odds from its hashes a step (a moving
+   * average, so a lucky step does not swing them), and logs the step's shares to the
+   * cloud when its mining counts for the pool. The miner picks up new odds next step.
+   */
+  recordShares(report) {
+    this.cloudShares ??= new CloudShare();
+    const hashes = report.noncesTried + report.h2Tried;
+    this.hashesPerStep = this.hashesPerStep === undefined ? hashes : 0.9 * this.hashesPerStep + 0.1 * hashes;
+    this.shareOdds = this.miningForPool ? this.cloudShares.oddsFor(this.hashesPerStep) : null;
+    if (!this.miningForPool) return;
+    for (const share of report.shares) {
+      const claim = CloudShare.claim({ share, session: this.session, address: this.poolAddress, rewardWinston: this.tipRewardWinston ?? 0n });
+      this.postCloudEvent('share', claim).catch((error) => this.view.log(`a share was not logged: ${error.message}`, 'warn'));
+    }
+  }
+
+  /** Checks another member's share with what this tab knows: its VDF steps, its block, and the chunks it holds (CloudShare.check). */
+  checkCloudShare(event) {
+    this.cloudShares ??= new CloudShare();
+    const claim = JSON.parse(event.signed).data;
+    const latestStep = this.session?.latestStepNumber ?? claim.step;
+    return this.cloudShares.check(claim, {
+      poolAddress: this.poolAddress, latestStep, session: this.session,
+      vdfOutputFor: (step) => this.vdfSteps.outputsByStep.get(step) ?? null,
+      // Only chunks packed for the pool's address hash the same.
+      storage: this.identity?.address === this.poolAddress ? this.storage : null, h0Hasher: this.h0Hasher,
+    });
   }
 
   /** What this tab reports of its own mining (self-reported: the dashboard says so). */
@@ -281,13 +328,17 @@ export class GroupPanel {
     const { members, events } = this.cloud.log.view();
     const linked = new Set(this.peerSession.linkedMembers());
     const direct = new Set(this.peerSession.directMembers());
-    this.view.setText('cloudMembers', `${members.length} member(s), ${events} log events; held data and mining are as each member reports.`);
+    const tally = CloudShare.tally(this.cloud.log.events);
+    const total = [...tally.values()].reduce((sum, entry) => sum + entry.verifiedWinston + entry.unverifiedWinston, 0);
+    this.view.setText('cloudMembers', `${members.length} member(s), ${events} log events. Held data and mining are as each member reports; shares are checked by this tab where it can (it holds the same chunks, or knows the step). Owed is each member's work at its expected value, ${EarningsEstimate.microAr(total).toFixed(3)} µAR in all: recorded, not yet paid out, while the cloud mines to the shared key.`);
     const rows = members.map((member) => {
       const link = member.id === this.peerSession.selfId ? 'this tab' : !linked.has(member.id) ? 'not linked' : direct.has(member.id) ? 'direct' : 'by relay';
       const cells = [
         member.name ?? GroupPanel.shortId(member.id), link,
         member.status ? `${member.status.chunksHeld.toLocaleString()} chunks` : 'no report yet',
         member.status ? (member.status.mining ? 'yes' : 'no') : '—',
+        `${tally.get(member.id)?.verified ?? 0} + ${tally.get(member.id)?.unverified ?? 0}`,
+        `${EarningsEstimate.microAr((tally.get(member.id)?.verifiedWinston ?? 0) + (tally.get(member.id)?.unverifiedWinston ?? 0)).toFixed(6)} µAR`,
         new Date(member.lastAt).toLocaleTimeString(),
       ];
       const row = document.createElement('tr');

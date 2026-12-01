@@ -49,6 +49,7 @@ export class MiningPanel {
         aimRange1AtHeldData: this.view.elements.aimCheckbox.checked || allowed.aimRange1AtHeldData,
         difficultyEase: Math.max(Number(this.view.elements.easeSelect.value), allowed.difficultyEase),
       },
+      shareOdds: this.shareOdds ?? null, // set by recordShares while mining for the cloud's pool
     });
   }
 
@@ -68,6 +69,7 @@ export class MiningPanel {
       this.explorerShown = true;
     }
     this.refreshSummary();
+    this.recordShares(report);
     if (report.solution) this.announceSolution(report, source);
   }
 
