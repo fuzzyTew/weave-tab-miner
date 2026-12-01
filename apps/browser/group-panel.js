@@ -227,8 +227,9 @@ export class GroupPanel {
       this.cloud = { name, serverUrl, log: new CloudLog({ checkShare: (event) => this.checkCloudShare(event) }), seenOnServer: 0 };
       const storageKey = `${GroupPanel.CLOUD_LOG}.${name}`;
       await this.moveCloudLogToIndexedDb(storageKey);
-      this.cloud.sync = new CloudLogSync({ log: this.cloud.log, session, objects: this.cloudRecords, storageKey, onChange: () => this.showCloud() });
+      this.cloud.sync = new CloudLogSync({ log: this.cloud.log, session, objects: this.cloudRecords, storageKey, onChange: () => { this.showCloud(); this.stepPool(); } });
       await this.cloud.sync.start();
+      this.startPool();
       await this.postCloudEvent('joined', {});
       clearInterval(this.cloudTimers?.status);
       clearInterval(this.cloudTimers?.log);
@@ -263,11 +264,11 @@ export class GroupPanel {
   }
 
   /**
-   * The address the cloud pools its mining to: for now the shared key that comes with the
-   * page (step 1: shares are recorded, payouts not yet enforced); a group key, later.
+   * The address the cloud pools its mining to: its pool key's, once formed (PoolPanel), and
+   * until then the shared key that comes with the page (shares recorded, not yet paid).
    */
   get poolAddress() {
-    return this.sharedKeyAddress();
+    return this.poolKeyAddress ?? this.sharedKeyAddress();
   }
 
   /** Whether this tab's mining counts for the cloud: joined, and mining for the pool's address. */

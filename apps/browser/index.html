@@ -363,6 +363,8 @@
     <div class="stages">
       <section class="stage peers-cloud" aria-labelledby="cloudHeading">
         <h2 id="cloudHeading">Mining cloud</h2>
+        <p class="stage-note"><b>Pool key:</b> <span id="poolAddress">not formed yet</span></p>
+        <p class="stage-note"><b>Pool:</b> <span id="poolStatus">starts when this tab joins the cloud.</span></p>
         <p class="stage-note">Members of a cloud find each other through public Nostr relays (Trystero) and link directly, with no server of ours. The cloud's name is also its password: only those who know it can see who is in it. Each member keeps a copy of the cloud's record.</p>
         <label for="cloudName">Cloud name
           <input id="cloudName" type="text" value="public" autocomplete="off">
@@ -555,6 +557,7 @@
         <fieldset class="stage">
           <legend>Peers</legend>
               <label class="choice"><input id="cloudOnStartInput" type="checkbox" checked> Join the public cloud whenever mining starts</label>
+              <label class="choice"><input id="offerPoolShareInput" type="checkbox" checked> Offer to hold a share of the cloud's pool key (makes primes once: a few minutes of one core)</label>
               <label for="cloudRelays">Nostr relays (blank: Trystero's public list)
                 <input id="cloudRelays" type="text" placeholder="wss://relay.example.org wss://…" autocomplete="off">
               </label>

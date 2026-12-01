@@ -5,6 +5,7 @@ import { VdfServerClient } from '../../src/network/vdf-client.js';
 import { PeerAccess } from '../../src/network/peers.js';
 import { ConsensusConstants } from '../../src/core/constants.js';
 import { PageView } from './page-view.js';
+import { MiningIdentity } from '../../src/mining/identity.js';
 
 export class QuickStartPanel {
   // Packed data to fetch when nothing is held yet: 64 chunks (16 MiB), a few minutes of
@@ -58,7 +59,8 @@ export class QuickStartPanel {
     try {
       if (this.running) this.stop();
 
-      if (!this.identity || this.identity.verificationOnly) await this.useSharedKey();
+      if (this.poolKeyAddress && this.identity?.address !== this.poolKeyAddress) await this.setIdentity(MiningIdentity.fromAddress(this.poolKeyAddress), 'the cloud\'s pool key');
+      else if (!this.identity || this.identity.verificationOnly) await this.useSharedKey();
       this.quickStartStage(`Mining for ${this.identity.wallet && this.identity.address === this.sharedKeyAddress() ? 'the shared key' : 'your address'} ${this.identity.address.slice(0, 8)}…`, 'done');
 
       if (!this.sourcesTested) {
