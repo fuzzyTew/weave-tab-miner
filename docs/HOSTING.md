@@ -7,6 +7,7 @@ helps in a particular way. Pick the ones that match what you have.
 | You have | Run | It helps by |
 |---|---|---|
 | A storage bucket (Backblaze B2, R2, S3) and any machine | the Node miner with `--store s3://…` | holding many partitions cheaply, off the machine |
+| A storage bucket and only a browser (a public machine, a phone) | the web page, keeping its chunks in the bucket (section 1b) | filling the bucket and mining from it without installing anything |
 | A small always-on machine (a VPS, a Pi) | the cloud server, behind Caddy | keeping the cloud's log while every tab is closed; relaying for members no direct link reaches |
 | The same machine | your own Nostr relay | meeting without depending on public relays |
 | Any static host | the built page | a copy of the page that does not depend on GitHub |
@@ -80,6 +81,51 @@ each chunk read is one HTTP request, which takes tens of milliseconds. Mining re
 for every VDF step, so a bucket mines more slowly than a local disk. The miner measures this
 as it runs and says how many reads fit each step. A local folder is faster when you have the
 disk: `--store /path/to/folder`.
+
+**Reads add up.** Mining a whole partition (3.6 TB) reads both recall ranges each step: 20
+chunks, 5 MiB, about once a second. That is about 430 GB a day, 13 TB a month, against B2's
+free 10.8 TB for 3.6 TB stored. Past that, B2 charges for downloads; Cloudflare R2 charges
+nothing for downloads but more for storage and per read. A bucket that is only partly filled
+is read only when a recall range lands on what it holds, so it reads in proportion.
+
+## 1b. The web page, with chunks in a bucket
+
+The page keeps its chunks in a bucket the same way the Node miner does (the same
+`S3ChunkStore`, the same folder layout), so either can fill a bucket and either can mine
+from it: seed it from a public machine or a phone, mine from it on a server, or the other
+way round.
+
+**1. Let web pages use the bucket, once.** A browser refuses to talk to a bucket unless the
+bucket allows it (CORS). From any machine with Node:
+
+```sh
+WEAVE_S3_ENDPOINT=https://s3.us-west-004.backblazeb2.com WEAVE_S3_REGION=us-west-004 \
+AWS_ACCESS_KEY_ID=<keyID> AWS_SECRET_ACCESS_KEY=<applicationKey> \
+node apps/node/bucket-cors.mjs <bucket>
+```
+
+This allows reading, writing, listing and deleting, with the key, from any page. Add origins
+after the bucket name (`https://fuzzytew.github.io`) to allow only those pages. Without
+Node: in Cloudflare R2's dashboard, the bucket's settings take a CORS policy (allow GET, PUT,
+DELETE and HEAD, and the headers authorization, x-amz-date, x-amz-content-sha256); in B2, the
+web console's CORS options cover downloads only, so use the `b2` command-line tool with rules
+allowing `s3_get`, `s3_head`, `s3_put` and `s3_delete`.
+
+**2. In the page**, open Settings, then Storage, "Where packed chunks are kept". Fill in the
+endpoint, region (`auto` for R2), bucket, folder (`weave/`, as `--store s3://<bucket>/weave`),
+key ID and key, and press "Keep chunks in this bucket". It lists what is already there and
+holds the chunks saved for the address it mines for; Start then fills the bucket.
+
+**On a public machine:** make a key for this one bucket, leave "Remember the key on this
+device" off (it is off by default), use a private window, and delete the key in B2 when you
+are done. Anyone at that machine could read a remembered key.
+
+**Phones** can seed too: packing is RandomX work, slow on a phone (it shows its rate), but
+every chunk it packs is one a miner elsewhere need not.
+
+**Packing is per address.** Chunks packed for one address are mined only for that address.
+Seed for the address you will mine for; to move to another (a private key now, the cloud's
+pool key later), "Repack for this address" in Storage reads them back and packs them again.
 
 ## 2. The cloud server, on a small always-on machine
 
