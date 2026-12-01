@@ -1,0 +1,151 @@
+// src/group/pool-formation.js — how a cloud's members agree on who holds its pool key and on
+// the key's address, from the signed log they all keep, with nobody in charge.
+import { Bytes } from '../core/bytes.js';
+import { Sha256 } from '../core/sha256.js';
+
+export class PoolFormation {
+  /**
+   * Three CloudLog kinds carry it:
+   *   ready    { } — the author has made its primes (Cggmp24Engine.makePrimes, minutes of
+   *            work, done ahead) and offers to hold a share. It lasts `readyFreshMs`; a
+   *            member still offering says so again before then.
+   *   propose  { formationId, members, threshold } — a committee: `members` (member ids,
+   *            in key-index order) make a key any `threshold` of them can sign with.
+   *   keymade  { formationId, address, publicKey } — the author's share is made, and the
+   *            key it found has this address.
+   *
+   * Any member may propose; members follow the proposal by the lowest member id among
+   * those fresh (made within `proposalFreshMs`), so two members proposing at once settle
+   * on one. A member runs key making only for a proposal naming it. The pool key is a
+   * proposal's once every member it names has said "keymade" with one address: they
+   * computed it each from their own share, so the agreement is the key's check. The
+   * latest such key is the pool's.
+   *
+   * The committee is up to `maxMembers` fresh ready members, most shares first (the log's
+   * own record of work: CloudShare), ties by member id; at least `minMembers`. Its
+   * threshold is a majority: more than half must sign, so no minority can spend.
+   *
+   * This trusts members to follow the protocol: a member who stalls a key's making only
+   * delays it (the next proposal leaves out who did not finish), and spending needs a
+   * majority of the committee. A new key is proposed only when the current one could no
+   * longer sign (proposalFrom); moving the old key's balance to it is the old holders'. GroupMembership's rules (history before holding a share,
+   * thresholds that rise after proven attacks) come later, with re-forming.
+   */
+  constructor({ minMembers = 2, maxMembers = 5, readyFreshMs = 15 * 60_000, proposalFreshMs = 10 * 60_000, now = () => Date.now() } = {}) {
+    Object.assign(this, { minMembers, maxMembers, readyFreshMs, proposalFreshMs, now });
+  }
+
+  static KINDS = ['ready', 'propose', 'keymade'];
+
+  /** A formation's id: the hash of its members and threshold and the moment it was proposed, so a retry is a new formation. */
+  static formationId(members, threshold, at) {
+    return Bytes.toHex(Sha256.hash(new TextEncoder().encode(`pool/${threshold}/${members.join(',')}/${at}`)));
+  }
+
+  /** A key's address, as Arweave names it: the SHA-256 of its public key, base64url. */
+  static addressOf(publicKey) {
+    return Bytes.toBase64Url(Sha256.hash(publicKey));
+  }
+
+  /** Events of the formation kinds, oldest first: { kind, author, at, data }. `logEvents` are a CloudLog's events. */
+  static entries(logEvents) {
+    return logEvents.filter(({ claims }) => PoolFormation.KINDS.includes(claims.kind)).map(({ claims }) => ({ kind: claims.kind, author: claims.author, at: claims.at, data: claims.data }));
+  }
+
+  /**
+   * Member ids with a "ready" within readyFreshMs, most shares first (shareCounts: id →
+   * count), then by id. A member named by a proposal that went stale without its
+   * "keymade" is left out until it says "ready" again after that, so a member that went
+   * away is not chosen over and over.
+   */
+  readyMembers(logEvents, shareCounts = new Map()) {
+    const now = this.now();
+    const entries = PoolFormation.entries(logEvents);
+    const lastReady = new Map();
+    for (const entry of entries) if (entry.kind === 'ready') lastReady.set(entry.author, Math.max(lastReady.get(entry.author) ?? 0, entry.at));
+    const madeBy = new Set(entries.filter((entry) => entry.kind === 'keymade').map((entry) => `${entry.data?.formationId}/${entry.author}`));
+    const failedAt = new Map(); // member -> when its latest unfinished proposal went stale
+    for (const entry of entries) {
+      if (entry.kind !== 'propose' || !PoolFormation.wellFormed(entry.data)) continue;
+      const staleAt = entry.at + this.proposalFreshMs;
+      if (staleAt > now) continue;
+      for (const member of entry.data.members) if (!madeBy.has(`${entry.data.formationId}/${member}`)) failedAt.set(member, Math.max(failedAt.get(member) ?? 0, staleAt));
+    }
+    const ready = [...lastReady].filter(([member, at]) => now - at <= this.readyFreshMs && at > (failedAt.get(member) ?? 0)).map(([member]) => member);
+    return ready.sort((a, b) => (shareCounts.get(b) ?? 0) - (shareCounts.get(a) ?? 0) || (a < b ? -1 : 1));
+  }
+
+  /** The committee a proposal now would name, or null with fewer than minMembers ready: { members (by id), threshold }. */
+  committee(logEvents, shareCounts) {
+    const members = this.readyMembers(logEvents, shareCounts).slice(0, this.maxMembers).sort();
+    if (members.length < this.minMembers) return null;
+    return { members, threshold: Math.floor(members.length / 2) + 1 };
+  }
+
+  /** The proposal to follow: among those fresh and not yet done, the one by the lowest member id (then the latest). Null without one. */
+  activeProposal(logEvents) {
+    const now = this.now();
+    const done = new Set(this.keys(logEvents).map((key) => key.formationId));
+    const fresh = PoolFormation.entries(logEvents).filter((entry) => entry.kind === 'propose' && now - entry.at <= this.proposalFreshMs && PoolFormation.wellFormed(entry.data) && !done.has(entry.data.formationId));
+    fresh.sort((a, b) => (a.author < b.author ? -1 : a.author > b.author ? 1 : b.at - a.at));
+    return fresh[0] ? { ...fresh[0].data, proposer: fresh[0].author, at: fresh[0].at } : null;
+  }
+
+  static wellFormed(proposal) {
+    return typeof proposal?.formationId === 'string' && Array.isArray(proposal.members) && proposal.members.length >= 2
+      && new Set(proposal.members).size === proposal.members.length && Number.isSafeInteger(proposal.threshold)
+      && proposal.threshold > proposal.members.length / 2 && proposal.threshold <= proposal.members.length;
+  }
+
+  /**
+   * Whether `memberId` should propose now: a committee is possible and names it, no lower
+   * id has a fresh proposal, and either there is no pool key yet or too few of its holders
+   * are still ready to sign (fewer than its threshold). A key is not re-made merely because
+   * more members are ready: a new key is a new address, and every member repacks its data
+   * for it. Resolves the proposal's data, or null.
+   */
+  proposalFrom(memberId, logEvents, shareCounts) {
+    const committee = this.committee(logEvents, shareCounts);
+    if (!committee || !committee.members.includes(memberId)) return null;
+    const active = this.activeProposal(logEvents);
+    if (active && active.proposer <= memberId) return null; // follow the lower id's
+    const current = this.poolKey(logEvents);
+    if (current) {
+      const ready = new Set(this.readyMembers(logEvents, shareCounts));
+      if (current.members.filter((member) => ready.has(member)).length >= current.threshold) return null; // the key can still sign
+    }
+    const at = this.now();
+    return { formationId: PoolFormation.formationId(committee.members, committee.threshold, at), members: committee.members, threshold: committee.threshold };
+  }
+
+  /** Every finished key, oldest first: { formationId, address, publicKey, members, threshold, at }, where every member said "keymade" with one address. */
+  keys(logEvents) {
+    const entries = PoolFormation.entries(logEvents);
+    const proposals = new Map(entries.filter((entry) => entry.kind === 'propose' && PoolFormation.wellFormed(entry.data)).map((entry) => [entry.data.formationId, entry]));
+    const made = new Map(); // formationId -> Map(author -> keymade data)
+    for (const entry of entries) {
+      if (entry.kind !== 'keymade' || typeof entry.data?.formationId !== 'string') continue;
+      if (!made.has(entry.data.formationId)) made.set(entry.data.formationId, new Map());
+      made.get(entry.data.formationId).set(entry.author, { ...entry.data, at: entry.at });
+    }
+    const keys = [];
+    for (const [formationId, byAuthor] of made) {
+      const proposal = proposals.get(formationId);
+      if (!proposal) continue;
+      const { members, threshold } = proposal.data;
+      const reports = members.map((member) => byAuthor.get(member));
+      if (reports.some((report) => !report)) continue;
+      const addresses = new Set(reports.map((report) => report.address));
+      if (addresses.size !== 1) continue;
+      const [first] = reports;
+      if (PoolFormation.addressOf(Bytes.fromHex(first.publicKey)) !== first.address) continue;
+      keys.push({ formationId, address: first.address, publicKey: first.publicKey, members, threshold, at: Math.max(...reports.map((report) => report.at)) });
+    }
+    return keys.sort((a, b) => a.at - b.at);
+  }
+
+  /** The pool's key: the latest finished, or null before the first. */
+  poolKey(logEvents) {
+    return this.keys(logEvents).at(-1) ?? null;
+  }
+}
