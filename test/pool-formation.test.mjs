@@ -80,9 +80,9 @@ class PoolFormationTest extends TestCase {
     await stepAll();
     const key = second.pool.poolKey;
     this.report('two ready members form a key, any 2 signing, both reporting one address', key?.members.length === 2 && key.threshold === 2 && first.pool.poolKey?.address === key.address, key?.address);
-    // Both may propose when they become ready together; all follow the lower id's proposal.
-    const keyProposer = PoolFormation.entries(first.log.events).find((entry) => entry.kind === 'propose' && entry.data.formationId === key.formationId)?.author;
-    this.report('the key is the one the lower id proposed', keyProposer === [first.id, second.id].sort()[0]);
+    // Both may propose when they become ready together, and both runs may finish: the first key to finish stands.
+    await stepAll();
+    this.report('two proposals at once still leave one key standing', formation.keys(first.log.events).length === 1 && second.pool.poolKey?.address === key.address, `${formation.keys(first.log.events).length} keys`);
     this.report('each holder keeps its own share', Boolean(await first.pool.poolKeyShare()) && Boolean(await second.pool.poolKeyShare()));
 
     const follower = addMember(false);
@@ -96,6 +96,18 @@ class PoolFormationTest extends TestCase {
     await stepAll();
     const reformed = third.pool.poolKey;
     this.report('when too few holders remain to sign, the members still here make a new key', reformed && reformed.address !== key.address && !reformed.members.includes(first.id) && reformed.members.includes(third.id), reformed?.members.map((id) => id.slice(0, 6)).join(', '));
+
+    // Two proposals made at once, both finished: the first to finish stands, the other is stale.
+    const publicKey = (seed) => Bytes.toHex(StandInEngine.publicKeyOf(JSON.stringify({ formationId: seed })));
+    const event = (author, at, kind, data) => ({ claims: { author, at, kind, data } });
+    const race = [
+      event('a', 10, 'propose', { formationId: 'f1', members: ['a', 'b'], threshold: 2 }),
+      event('b', 10, 'propose', { formationId: 'f2', members: ['a', 'b'], threshold: 2 }),
+      ...['a', 'b'].map((author) => event(author, 20, 'keymade', { formationId: 'f2', address: PoolFormation.addressOf(Bytes.fromHex(publicKey('f2'))), publicKey: publicKey('f2') })),
+      ...['a', 'b'].map((author) => event(author, 25, 'keymade', { formationId: 'f1', address: PoolFormation.addressOf(Bytes.fromHex(publicKey('f1'))), publicKey: publicKey('f1') })),
+    ];
+    const standing = formation.keys(race);
+    this.report('of two proposals made at once and both finished, only the first to finish stands', standing.length === 1 && standing[0].formationId === 'f2' && !formation.activeProposal(race));
     this.finish();
   }
 }

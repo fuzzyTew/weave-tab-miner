@@ -82,11 +82,17 @@ export class PoolFormation {
     return { members, threshold: Math.floor(members.length / 2) + 1 };
   }
 
-  /** The proposal to follow: among those fresh and not yet done, the one by the lowest member id (then the latest). Null without one. */
+  /**
+   * The proposal to follow: among those fresh, not yet done, and made after the latest key
+   * finished (one made before it did not know of it), the one by the lowest member id
+   * (then the latest). Null without one.
+   */
   activeProposal(logEvents) {
     const now = this.now();
-    const done = new Set(this.keys(logEvents).map((key) => key.formationId));
-    const fresh = PoolFormation.entries(logEvents).filter((entry) => entry.kind === 'propose' && now - entry.at <= this.proposalFreshMs && PoolFormation.wellFormed(entry.data) && !done.has(entry.data.formationId));
+    const keys = this.keys(logEvents);
+    const done = new Set(keys.map((key) => key.formationId));
+    const since = keys.at(-1)?.at ?? -Infinity;
+    const fresh = PoolFormation.entries(logEvents).filter((entry) => entry.kind === 'propose' && now - entry.at <= this.proposalFreshMs && entry.at > since && PoolFormation.wellFormed(entry.data) && !done.has(entry.data.formationId));
     fresh.sort((a, b) => (a.author < b.author ? -1 : a.author > b.author ? 1 : b.at - a.at));
     return fresh[0] ? { ...fresh[0].data, proposer: fresh[0].author, at: fresh[0].at } : null;
   }
@@ -118,7 +124,13 @@ export class PoolFormation {
     return { formationId: PoolFormation.formationId(committee.members, committee.threshold, at), members: committee.members, threshold: committee.threshold };
   }
 
-  /** Every finished key, oldest first: { formationId, address, publicKey, members, threshold, at }, where every member said "keymade" with one address. */
+  /**
+   * Every finished key, oldest first: { formationId, address, publicKey, members,
+   * threshold, at }, where every member said "keymade" with one address. A key whose
+   * proposal was made before the key before it finished does not count: two members
+   * proposing at once can both finish, and the first to finish stands (else everyone would
+   * repack twice).
+   */
   keys(logEvents) {
     const entries = PoolFormation.entries(logEvents);
     const proposals = new Map(entries.filter((entry) => entry.kind === 'propose' && PoolFormation.wellFormed(entry.data)).map((entry) => [entry.data.formationId, entry]));
@@ -139,9 +151,12 @@ export class PoolFormation {
       if (addresses.size !== 1) continue;
       const [first] = reports;
       if (PoolFormation.addressOf(Bytes.fromHex(first.publicKey)) !== first.address) continue;
-      keys.push({ formationId, address: first.address, publicKey: first.publicKey, members, threshold, at: Math.max(...reports.map((report) => report.at)) });
+      keys.push({ formationId, address: first.address, publicKey: first.publicKey, members, threshold, at: Math.max(...reports.map((report) => report.at)), proposedAt: proposal.at });
     }
-    return keys.sort((a, b) => a.at - b.at);
+    keys.sort((a, b) => a.at - b.at);
+    const standing = [];
+    for (const key of keys) if (!standing.length || key.proposedAt > standing.at(-1).at) standing.push(key);
+    return standing;
   }
 
   /** The pool's key: the latest finished, or null before the first. */
