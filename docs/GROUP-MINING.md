@@ -273,6 +273,9 @@ Built and tested, as library pieces (`src/group`, `src/threshold`, `src/blocks`)
   - **Blocks signed by the holders** (`RemoteBlockKey`, `PoolSigningService`): a member that
     finds a block asks a holder; the holders check the solution and sign together. Tested
     with the fixture key: a non-holder's localnet block is signed in 148 ms and verifies.
+  - **A full run with the real engine** (`scripts/pool-forming-browser.mjs`): two browser
+    tabs joined one cloud through a local relay, made their primes, and formed one pool
+    key, agreeing on its address, in 10.1 minutes (about 5 for primes, 5 for the key).
   - Members are trusted to follow the protocol: a stalled key making only delays, and
     spending needs a majority of the committee.
 
@@ -280,8 +283,9 @@ Not yet built:
 
 - **Paying members from the pool key by their shares**: the payout transactions
   (`WithdrawalPolicy`, `ShareLedger`) wired to the recorded shares.
-- **A full run with the real engine between browsers**: forming a key takes each member
-  minutes of primes and proofs, so it has been tested with a stand-in and in Rust.
+- **Key making off the page's main thread**: in the full run below, each tab's page was
+  slow to respond while its key was made (aux info's proofs run on the main thread); the
+  primes already run in a worker.
 - **Agreement on shares.** Each member's ledger is the same if all of them see the same
   shares, so a sharechain (as P2Pool's) is the next piece. Until then, members could
   disagree about who is owed what.
