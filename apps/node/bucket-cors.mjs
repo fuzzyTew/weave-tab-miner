@@ -10,6 +10,10 @@ import { createHash } from 'node:crypto';
 import { S3Client } from '../../src/storage/s3-client.js';
 
 class BucketCors {
+  /**
+   * The command: one CORS rule allowing the methods and headers the page's S3Client sends
+   * (METHODS, HEADERS), from the origins given, or every origin when none are.
+   */
   static METHODS = ['GET', 'PUT', 'DELETE', 'HEAD'];
   static HEADERS = ['authorization', 'x-amz-date', 'x-amz-content-sha256', 'content-type', 'range'];
 
