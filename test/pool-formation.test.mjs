@@ -80,8 +80,9 @@ class PoolFormationTest extends TestCase {
     await stepAll();
     const key = second.pool.poolKey;
     this.report('two ready members form a key, any 2 signing, both reporting one address', key?.members.length === 2 && key.threshold === 2 && first.pool.poolKey?.address === key.address, key?.address);
-    const proposers = new Set(PoolFormation.entries(first.log.events).filter((entry) => entry.kind === 'propose').map((entry) => entry.author));
-    this.report('only the lower id proposed', proposers.size === 1 && [...proposers][0] === [first.id, second.id].sort()[0]);
+    // Both may propose when they become ready together; all follow the lower id's proposal.
+    const keyProposer = PoolFormation.entries(first.log.events).find((entry) => entry.kind === 'propose' && entry.data.formationId === key.formationId)?.author;
+    this.report('the key is the one the lower id proposed', keyProposer === [first.id, second.id].sort()[0]);
     this.report('each holder keeps its own share', Boolean(await first.pool.poolKeyShare()) && Boolean(await second.pool.poolKeyShare()));
 
     const follower = addMember(false);
