@@ -22,6 +22,10 @@ class LaunchBrowserTest extends TestCase {
       this.report('with a small storage default', /^256(\.0)? MiB$/.test(await page.textContent('#launchStorageValue')), await page.textContent('#launchStorageValue'));
       await page.fill('#launchStorageInput', '2');
       this.report('the slider shows the amount chosen', /^1(\.0)? GiB$/.test(await page.textContent('#launchStorageValue')), await page.textContent('#launchStorageValue'));
+      await page.fill('#launchStorageInput', '15');
+      this.report('the last choice is all the browser allows, past 4 TiB', /^all this browser allows/.test(await page.textContent('#launchStorageValue')), await page.textContent('#launchStorageValue'));
+      await page.fill('#launchStorageInput', '14');
+      this.report('the one before it is 4 TiB', /^4(\.0)? TiB$/.test(await page.textContent('#launchStorageValue')), await page.textContent('#launchStorageValue'));
       await page.click('#launchNotNowButton');
       this.report('"Not now" closes it', !(await welcomeOpen()));
       await page.reload();
@@ -36,6 +40,7 @@ class LaunchBrowserTest extends TestCase {
       this.report('Start closes it and sets "Storage to use" to the amount chosen', !(await welcomeOpen()) && Number(await page.inputValue('#storageTargetInput')) === 2 ** 30, await page.inputValue('#storageTargetInput'));
       await page.waitForTimeout(300);
       this.report('and starts without a page error', errors.length === 0, errors.join('; '));
+      this.report('unticking the cloud is remembered for later starts (Settings shows it)', !(await page.isChecked('#cloudOnStartInput')));
       this.report('the earnings bar says what it counts', /expected value/.test(await page.textContent('.earnings')) && /µAR/.test(await page.textContent('#earnExpected')), await page.textContent('#earnExpected'));
     } finally {
       await browser.close();

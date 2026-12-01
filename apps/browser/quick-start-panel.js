@@ -53,6 +53,7 @@ export class QuickStartPanel {
     const button = this.view.elements.quickStartButton;
     button.disabled = true;
     this.quickStarting = true;
+    this.joinCloudOnStart();
     this.view.elements.quickStartStages.replaceChildren();
     try {
       if (this.running) this.stop();

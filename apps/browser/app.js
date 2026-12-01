@@ -216,6 +216,9 @@ class BrowserNodeApp {
     onClick('joinCloudButton', this.joinCloud);
     onClick('forgetMemberButton', this.forgetMemberKey);
     this.restoreCloudField();
+    this.loadMemberKey(); // before any link is made, so links and the cloud use the saved key
+    this.view.elements.cloudOnStartInput.checked = this.joinsCloudOnStart;
+    this.view.elements.cloudOnStartInput.addEventListener('change', (event) => { this.joinsCloudOnStart = event.target.checked; });
     onClick('launchStartButton', this.startFromWelcome);
     onClick('launchNotNowButton', this.notNowFromWelcome);
     onClick('whatIsThisButton', this.openWelcome);

@@ -18,8 +18,11 @@ export class LaunchPanel {
   static RATES_EVERY_MS = 30_000;
   static PRICE_EVERY_MS = 600_000;
   static PRICE_SAMPLE_BYTES = 2 ** 20;
-  /** Storage choices on the welcome's slider, in bytes: small first, as the default. */
-  static STORAGE_CHOICES = [2 ** 28, 2 ** 29, 2 ** 30, 2 ** 31, 2 ** 32, 2 ** 33, 2 ** 34, 2 ** 35, 2 ** 36];
+  /**
+   * Storage choices on the welcome's slider: bytes, small first as the default (a newcomer
+   * agrees to little), doubling up to 4 TiB, then "max", all the browser allows (StorageAllowance).
+   */
+  static STORAGE_CHOICES = [...Array.from({ length: 15 }, (_, doubling) => 2 ** (28 + doubling)), 'max'];
 
   startLaunchPanel() {
     let saved = 0;
@@ -49,15 +52,18 @@ export class LaunchPanel {
     this.view.elements.launchDialog.showModal?.();
   }
 
-  get launchStorageBytes() {
+  /** The welcome's choice, as a storage setting: bytes, or "max". */
+  get launchStorageSetting() {
     return LaunchPanel.STORAGE_CHOICES[Number(this.view.elements.launchStorageInput.value)];
   }
 
   showLaunchStorage() {
-    this.view.setText('launchStorageValue', PageView.formatBytes(this.launchStorageBytes));
+    const setting = this.launchStorageSetting;
+    const quota = this.storageQuotaBytes;
+    this.view.setText('launchStorageValue', setting === 'max' ? `all this browser allows${quota ? ` (now about ${PageView.formatBytes(quota)})` : ''}` : PageView.formatBytes(setting));
   }
 
-  /** The welcome's Start: the chosen storage, the one-button start, and the public cloud if ticked. */
+  /** The welcome's Start: the chosen storage, the public cloud if ticked (remembered for later starts), and the one-button start. */
   async startFromWelcome() {
     try {
       localStorage.setItem(LaunchPanel.WELCOMED, 'yes');
@@ -65,11 +71,9 @@ export class LaunchPanel {
       // shown again next visit
     }
     this.view.elements.launchDialog.close?.();
-    const slider = this.view.elements.storageTargetInput;
-    slider.value = String(Math.min(this.launchStorageBytes, Number(slider.max)));
-    slider.dispatchEvent(new Event('input', { bubbles: true }));
-    if (this.view.elements.launchCloudInput.checked && !this.cloud) this.joinCloud();
-    await this.quickStart();
+    this.setStorageTarget(this.launchStorageSetting);
+    this.joinsCloudOnStart = this.view.elements.launchCloudInput.checked;
+    await this.quickStart(); // joins the cloud too, when chosen (GroupPanel.joinsCloudOnStart)
   }
 
   notNowFromWelcome() {

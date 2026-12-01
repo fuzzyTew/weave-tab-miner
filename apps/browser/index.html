@@ -554,6 +554,7 @@
         </fieldset>
         <fieldset class="stage">
           <legend>Peers</legend>
+              <label class="choice"><input id="cloudOnStartInput" type="checkbox" checked> Join the public cloud whenever mining starts</label>
               <label for="cloudRelays">Nostr relays (blank: Trystero's public list)
                 <input id="cloudRelays" type="text" placeholder="wss://relay.example.org wss://…" autocomplete="off">
               </label>
@@ -644,9 +645,10 @@
     <h2 id="launchHeading">Welcome</h2>
     <p>Arweave is a decentralized storage protocol: permanent public storage, for anybody. This page helps keep part of Arweave's data on this device and mines with it, proving it holds the data, for a share of Arweave's rewards. Those rewards buy permanent storage for files of your own.</p>
     <label for="launchStorageInput">Storage to use here: <strong id="launchStorageValue">256 MiB</strong>
-      <input id="launchStorageInput" type="range" min="0" max="8" step="1" value="0">
+      <input id="launchStorageInput" type="range" min="0" max="15" step="1" value="0">
     </label>
-    <label class="check"><input id="launchCloudInput" type="checkbox" checked> Mine together with others in the public cloud (smaller, steadier pay)</label>
+    <label class="check"><input id="launchCloudInput" type="checkbox" checked> Mine together with others in the public cloud</label>
+    <p class="stage-note">Pooled, the pay is the same on average and comes steadily, share by share, rather than a whole block now and then. Pooled payouts are still being built: for now the cloud links members and keeps their shared record, and each device's mining pays its own address.</p>
     <p class="stage-note">It runs while this tab is open, uses a share of one processor core, and you can change or stop it at any time. Earnings shown are the expected value of the work so far: a block, or a group's shares, turns them into credit.</p>
     <div class="row">
       <button id="launchStartButton" class="primary" type="button">Start</button>

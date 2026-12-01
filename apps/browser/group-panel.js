@@ -4,6 +4,7 @@
 // is the app.
 import { Bytes } from '../../src/core/bytes.js';
 import { CloudLog } from '../../src/group/cloud-log.js';
+import { BrowserObjectStore } from '../../src/storage/browser-object-store.js';
 import { CloudLogSync } from '../../src/group/cloud-log-sync.js';
 import { PeerSession } from '../../src/peers/peer-session.js';
 import { TrysteroMesh } from '../../src/peers/trystero-mesh.js';
@@ -16,6 +17,8 @@ export class GroupPanel {
    */
   static MEMBER_KEY = 'weave-tab-miner.member-key';
   static CLOUD_SETTINGS = 'weave-tab-miner.cloud-settings';
+  static JOIN_ON_START = 'weave-tab-miner.join-cloud-on-start';
+  static CLOUD_DATABASE = 'weave-tab-miner-cloud';
   static CLOUD_LOG = 'weave-tab-miner.cloud-log';
   /** This app's name among Trystero's users: rooms of the same name in other apps are other rooms. */
   static APP_ID = 'fuzzytew.github.io/weave-tab-miner';
@@ -25,24 +28,45 @@ export class GroupPanel {
   /**
    * This tab's member key: kept in this browser, so coming back is coming back as the same
    * member, with its history. It names this tab to peers and signs what it says; it holds
-   * no funds, unlike the mining key.
+   * no funds, unlike the mining key. loadMemberKey() reads or makes it; until that has run,
+   * a key made here stands in, and loadMemberKey keeps it.
    */
   get memberKey() {
-    if (!this.memberKeyHeld) {
-      let saved = null;
-      try {
-        saved = localStorage.getItem(GroupPanel.MEMBER_KEY);
-      } catch {
-        // storage refused (a private window, say): a key for this visit only
-      }
-      this.memberKeyHeld = saved ? new Secp256k1Key(Bytes.fromHex(saved)) : Secp256k1Key.generate();
-      try {
-        if (!saved) localStorage.setItem(GroupPanel.MEMBER_KEY, Bytes.toHex(this.memberKeyHeld.secretKey));
-      } catch {
-        // as above
-      }
-    }
+    this.memberKeyHeld ??= Secp256k1Key.generate();
     return this.memberKeyHeld;
+  }
+
+  /**
+   * Reads this browser's member key, or saves a new one, in IndexedDB (cloudRecords), which
+   * commits each write: localStorage lost late writes when the page was opened from disk
+   * (docs/TODO.md), and a lost key is a new member. A key an earlier visit kept in
+   * localStorage moves across. Runs once; later calls wait on the first.
+   */
+  loadMemberKey() {
+    this.memberKeyLoading ??= (async () => {
+      let saved = await this.cloudRecords.get(GroupPanel.MEMBER_KEY);
+      let old = null;
+      try {
+        old = localStorage.getItem(GroupPanel.MEMBER_KEY);
+      } catch {
+        // storage refused
+      }
+      saved ??= old;
+      // The saved key wins over a stand-in, unless a session already speaks as the stand-in.
+      if (saved && !this.peerSessionMade) this.memberKeyHeld = new Secp256k1Key(Bytes.fromHex(saved));
+      else if (saved && saved !== Bytes.toHex(this.memberKey.secretKey)) this.view.log('a link was made before the saved member key loaded, so this visit speaks as a new member', 'warn');
+      const stored = saved === Bytes.toHex(this.memberKey.secretKey) && !old ? true : await this.cloudRecords.put(GroupPanel.MEMBER_KEY, Bytes.toHex(this.memberKey.secretKey));
+      if (stored && old) {
+        try {
+          localStorage.removeItem(GroupPanel.MEMBER_KEY);
+        } catch {
+          // left where it was
+        }
+      }
+      if (!stored) this.view.log('this browser would not keep the member key: it is for this visit only', 'warn');
+      return this.memberKey;
+    })();
+    return this.memberKeyLoading;
   }
 
   /** Puts the last cloud joined back in the cloud fields. */
@@ -57,12 +81,13 @@ export class GroupPanel {
     }
   }
 
-  forgetMemberKey() {
+  async forgetMemberKey() {
     try {
       localStorage.removeItem(GroupPanel.MEMBER_KEY);
     } catch {
-      // nothing kept
+      // nothing kept there
     }
+    await this.cloudRecords.delete(GroupPanel.MEMBER_KEY);
     this.setGroupStatus('This tab\'s member key is forgotten; reload for a new one.');
   }
 
@@ -135,6 +160,46 @@ export class GroupPanel {
    * members, each device holding its own copy. A cloud server, if one is given, adds a
    * relay for networks that block direct links and a copy of the log that never sleeps.
    */
+  /** Where the member key and clouds' logs are kept in this browser: IndexedDB, which commits each write (localStorage can lose late ones). */
+  get cloudRecords() {
+    this.cloudRecordsStore ??= new BrowserObjectStore({ databaseName: GroupPanel.CLOUD_DATABASE, storeName: 'records', log: (message) => this.view.log(message, 'warn') });
+    return this.cloudRecordsStore;
+  }
+
+  /** Earlier visits kept the log in localStorage: moves it across once, if IndexedDB has none yet. */
+  async moveCloudLogToIndexedDb(storageKey) {
+    try {
+      const old = localStorage.getItem(storageKey);
+      if (old === null) return;
+      if (!(await this.cloudRecords.get(storageKey)) && (await this.cloudRecords.put(storageKey, JSON.parse(old)))) localStorage.removeItem(storageKey);
+    } catch (error) {
+      this.view.log(`the earlier copy of the cloud's log could not be moved: ${error.message}`, 'warn');
+    }
+  }
+
+  /** Whether each start also joins the public cloud: yes unless the person said no (the welcome, or Settings). */
+  get joinsCloudOnStart() {
+    try {
+      return localStorage.getItem(GroupPanel.JOIN_ON_START) !== 'no';
+    } catch {
+      return true;
+    }
+  }
+
+  set joinsCloudOnStart(joins) {
+    this.view.elements.cloudOnStartInput.checked = joins;
+    try {
+      localStorage.setItem(GroupPanel.JOIN_ON_START, joins ? 'yes' : 'no');
+    } catch {
+      // applies to this visit
+    }
+  }
+
+  /** On a start: joins the cloud, when that is the choice and it is not joined already. */
+  joinCloudOnStart() {
+    if (this.joinsCloudOnStart && !this.cloud && !this.cloudJoining) this.joinCloud();
+  }
+
   async joinCloud() {
     const name = this.view.elements.cloudName.value.trim() || 'public';
     const serverUrl = this.view.elements.cloudUrl.value.trim().replace(/\/+$/, '');
@@ -147,7 +212,9 @@ export class GroupPanel {
       // not remembered; nothing else changes
     }
     this.setCloudStatus(`Joining ${name}…`);
+    this.cloudJoining = true;
     try {
+      await this.loadMemberKey();
       const info = serverUrl ? await (await fetch(`${serverUrl}/cloud/info`)).json() : { iceServers: [] };
       const room = new TrysteroMesh({
         joinRoom: globalThis.Trystero.joinRoom, appId: GroupPanel.APP_ID, roomId: name, password: name,
@@ -156,7 +223,9 @@ export class GroupPanel {
       });
       const session = this.makePeerSession({ links: room, relayUrl: serverUrl || null, openToAll: true });
       this.cloud = { name, serverUrl, log: new CloudLog(), seenOnServer: 0 };
-      this.cloud.sync = new CloudLogSync({ log: this.cloud.log, session, storage: globalThis.localStorage ?? null, storageKey: `${GroupPanel.CLOUD_LOG}.${name}`, onChange: () => this.showCloud() });
+      const storageKey = `${GroupPanel.CLOUD_LOG}.${name}`;
+      await this.moveCloudLogToIndexedDb(storageKey);
+      this.cloud.sync = new CloudLogSync({ log: this.cloud.log, session, objects: this.cloudRecords, storageKey, onChange: () => this.showCloud() });
       await this.cloud.sync.start();
       await this.postCloudEvent('joined', {});
       clearInterval(this.cloudTimers?.status);
@@ -170,6 +239,8 @@ export class GroupPanel {
       this.setCloudStatus(`Joined ${name}${serverUrl ? `, with ${info.name ?? 'its server'}` : ''}.`);
     } catch (error) {
       this.setCloudStatus(`Could not join: ${error.message}`);
+    } finally {
+      this.cloudJoining = false;
     }
   }
 
