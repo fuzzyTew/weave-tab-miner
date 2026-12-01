@@ -256,8 +256,32 @@ Built and tested, as library pieces (`src/group`, `src/threshold`, `src/blocks`)
   attacker, at the raised threshold, and each signs only a move of the balance to it.
   Tested with key making stood in for, since the real one takes minutes.
 
+- The public cloud, in the page (step 1 and step 2 of making it pool; 2026-12-01):
+  - **Shares recorded.** Tabs mining for the pool log each share as a small signed claim
+    (`CloudShare`: about 600 characters, no chunk proofs). A member holding the same chunks
+    and knowing the step recomputes it exactly; others count it unverified. Each member
+    picks its own odds from its hashes a step, so the log is not flooded. The peers table
+    shows each member's shares and their expected value.
+  - **The pool key formed with nobody in charge** (`PoolFormation`, `PoolMember`): members
+    who have made their primes (about 4 minutes of one core in WebAssembly, in a worker,
+    once) say "ready"; the lowest id proposes a committee (most shares first, up to 5, a
+    majority signing); those named make the key over the cloud's channels and report its
+    address; it is the pool's once all agree. It is re-made only when too few holders
+    remain to sign. Tested with key making stood in for; the engine loads in a browser on
+    demand (`ThresholdEngineLoader`, published under `engine/`).
+  - **Mining moves to the pool key** once formed: tabs repack for its address.
+  - **Blocks signed by the holders** (`RemoteBlockKey`, `PoolSigningService`): a member that
+    finds a block asks a holder; the holders check the solution and sign together. Tested
+    with the fixture key: a non-holder's localnet block is signed in 148 ms and verifies.
+  - Members are trusted to follow the protocol: a stalled key making only delays, and
+    spending needs a majority of the committee.
+
 Not yet built:
 
+- **Paying members from the pool key by their shares**: the payout transactions
+  (`WithdrawalPolicy`, `ShareLedger`) wired to the recorded shares.
+- **A full run with the real engine between browsers**: forming a key takes each member
+  minutes of primes and proofs, so it has been tested with a stand-in and in Rust.
 - **Agreement on shares.** Each member's ledger is the same if all of them see the same
   shares, so a sharechain (as P2Pool's) is the next piece. Until then, members could
   disagree about who is owed what.
