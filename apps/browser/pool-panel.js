@@ -1,7 +1,12 @@
 // apps/browser/pool-panel.js — this tab's part in its cloud's pool key: offering to hold a
 // share, following the key's forming, and mining for the key's address once it exists. Its
 // methods are mixed into BrowserNodeApp (see app.js), so `this` is the app.
+import { DoubleSigningGuard, MemoryStorage } from '../../src/blocks/signing-guard.js';
+import { BlockSolutionCheck } from '../../src/blocks/solution-check.js';
+import { Bytes } from '../../src/core/bytes.js';
 import { PoolMember } from '../../src/group/pool-member.js';
+import { PoolSigningService, RemoteBlockKey } from '../../src/group/pool-signing.js';
+import { ThresholdBlockParty } from '../../src/network/threshold-block-party.js';
 import { CloudShare } from '../../src/group/cloud-share.js';
 import { MiningIdentity } from '../../src/mining/identity.js';
 import { BrowserObjectStore } from '../../src/storage/browser-object-store.js';
@@ -17,6 +22,7 @@ export class PoolPanel {
    */
   static STEP_MS = 30_000;
   static KEY_MAKING_TIMEOUT_MS = 15 * 60_000; // aux info's proofs take minutes in WebAssembly
+  static SIGNING_TIMEOUT_MS = 120_000; // signing without a presignature: every round, seconds each
   static OFFERING = 'weave-tab-miner.offer-pool-share';
   static SECRETS_DATABASE = 'weave-tab-miner-pool';
 
@@ -68,7 +74,54 @@ export class PoolPanel {
     if (!this.poolMember) return;
     await this.poolMember.step();
     this.showPool();
+    await this.preparePoolSigning().catch((error) => this.showPoolStatus(`pool: signing could not be set up: ${error.message}`));
+    for (const member of this.cloud.log.view().members) this.poolSigningService?.listen(member.id);
     await this.followPoolKey();
+  }
+
+  /**
+   * Gets ready to sign blocks with the current pool key: as a holder, a ThresholdBlockParty
+   * among the holders and the service finders ask; for any member, the key it publishes
+   * with (RemoteBlockKey), which asks the holders.
+   */
+  async preparePoolSigning() {
+    const key = this.poolMember?.poolKey;
+    if (!key || this.poolSigningFor === key.formationId) return;
+    this.poolSigningFor = key.formationId;
+    const selfId = this.peerSession.selfId;
+    const channels = this.peerSession.channels;
+    const isOnline = (member) => member === selfId || this.peerSession.linkedMembers().includes(member);
+    this.poolSigningService = null;
+    const share = await this.poolMember.poolKeyShare();
+    if (share) {
+      this.thresholdEngine ??= await this.engineLoader.engine();
+      const party = new ThresholdBlockParty({
+        engine: this.thresholdEngine, keyShare: share, partyIndex: key.members.indexOf(selfId),
+        requests: channels.transport(`pool/requests/${key.formationId}`, key.members), transportFor: channels.transportFor(key.members),
+        guard: new DoubleSigningGuard({ storage: MemoryStorage.browserOrMemory() }), problemWith: (block) => this.poolBlockProblem(block),
+        timeoutMs: PoolPanel.SIGNING_TIMEOUT_MS,
+      });
+      this.poolSigningService = new PoolSigningService({ party, selfId, members: key.members, threshold: key.threshold, channels, isOnline, onStatus: (text) => this.showPoolStatus(text) });
+    }
+    const publicKey = Bytes.fromHex(key.publicKey);
+    this.poolBlockKey = new RemoteBlockKey({
+      publicKey, addressBytes: Bytes.fromBase64Url(key.address), selfId, channels, localService: this.poolSigningService,
+      holderOrder: () => [...key.members].sort((a, b) => Number(isOnline(b)) - Number(isOnline(a))),
+    });
+  }
+
+  /**
+   * Why this holder will not sign a block found for the pool: its solution fails a check
+   * this tab can make (BlockSolutionCheck, with the seed of the block it is on). Parts it
+   * cannot check (a parent it has not seen, say) do not stop it: the cloud trusts its
+   * members to follow the protocol for now, and every holder's guard still refuses a
+   * second block at one height.
+   */
+  async poolBlockProblem(block) {
+    if (!this.session || block.previous_block !== this.block?.indep_hash) return null;
+    this.poolSolutionCheck ??= new BlockSolutionCheck({ h0Hasher: this.h0Hasher, entropySource: this.entropySource, rules: this.network.rules });
+    const { problem } = await this.poolSolutionCheck.check(block, { seed: this.session.seed });
+    return problem ? `its solution fails: ${problem}` : null;
   }
 
   /** The pool key's address once formed (the cloud's own), else null. */

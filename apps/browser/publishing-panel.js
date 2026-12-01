@@ -8,6 +8,12 @@ import { PeerAccess } from '../../src/network/peers.js';
 import { BundledResources } from './resources.js';
 
 export class PublishingPanel {
+  /** The key blocks are signed with: this tab's wallet, or the cloud's pool key, signed by its holders (PoolPanel.poolBlockKey). */
+  get blockKey() {
+    if (this.identity?.wallet) return this.identity.wallet;
+    return this.identity && this.identity.address === this.poolKeyAddress ? this.poolBlockKey ?? null : null;
+  }
+
   /** The publishing half of this node, made once the gateway and stores exist. */
   get publishing() {
     this.publishingNode ??= new PublishingNode({
@@ -26,7 +32,7 @@ export class PublishingPanel {
     // so a solution on them would come after newer blocks and could not be built on the tip.
     const keepsPace = this.view.elements.vdfModeServer.checked || (this.network.stepsComputedHere && this.view.elements.vdfModeLocal.checked);
     if (!keepsPace) return 'Only VDF steps from a server keep pace with the network; choose "Live: steps from every VDF server that answers" in Settings, under Mining (on an https copy, servers need insecure content allowed).';
-    if (!this.identity?.wallet) return 'Mining for an address without its key, so a block could not be signed; use the shared key or a keyfile.';
+    if (!this.blockKey) return 'Mining for an address without its key, so a block could not be signed; use the shared key or a keyfile.';
     const blocked = PeerAccess.blockedReason();
     if (blocked) return `Publishing needs Arweave nodes directly, and ${blocked}. Allow insecure content for this site in the browser's settings and reload, or use the downloaded copy.`;
     return null;
@@ -84,7 +90,7 @@ export class PublishingPanel {
     const parentStep = Number(this.publishing.parentBlock.nonce_limiter_info.global_step_number);
     await this.vdfPool?.fillSince(parentStep, report.stepNumber);
     const published = await this.publishing.publish(report, {
-      key: this.identity.wallet, address: this.identity.address,
+      key: this.blockKey, address: this.identity.address,
       stepSource: new RecordedVdfSteps(this.vdfSteps.outputsByStep, new ComputedVdfSteps(), this.vdfSteps.checkpointsByStep),
       h0Hasher: this.h0Hasher, entropySource: this.entropySource,
     });
