@@ -35,8 +35,8 @@ export class HoldingPanel {
     this.storage.addSavedIndex(await this.store.savedIndex(this.identity.address));
     const restored = this.storage.chunkCount;
     if (restored) {
-      this.view.log(`restored ${restored} packed chunk${restored === 1 ? '' : 's'} from browser storage`, 'good');
-      this.view.setText('holdStatus', `Holding ${restored} packed chunk${restored === 1 ? '' : 's'} saved in this browser earlier.`);
+      this.view.log(`restored ${restored} packed chunk${restored === 1 ? '' : 's'} from ${this.bucketInUse ? `the bucket ${this.bucketInUse.bucket}` : 'browser storage'}`, 'good');
+      this.view.setText('holdStatus', `Holding ${restored} packed chunk${restored === 1 ? '' : 's'} saved ${this.bucketInUse ? 'in the bucket' : 'in this browser'} earlier.`);
       this.choosePartitionWithMostHeld();
     }
     await this.refreshStorageNote();
@@ -398,6 +398,16 @@ export class HoldingPanel {
   }
 
   async refreshStorageNote() {
+    if (this.bucketInUse) {
+      // A bucket (BucketPanel): no browser quota, and nothing for the browser to keep.
+      this.view.elements.keepStorageButton.hidden = true;
+      this.storageAllowance.estimate = this.bucketEstimate();
+      this.refreshStorageSlider();
+      this.view.setText('storageNote', `Chunks are kept in the bucket ${this.bucketInUse.bucket} (${new URL(this.bucketInUse.endpoint).host}), not in this browser: ${PageView.formatBytes(this.storage?.byteCount ?? 0)} for this address. The bucket sets no limit here; the setting above decides.`);
+      await this.refreshSavedAddresses();
+      this.refreshSummary();
+      return;
+    }
     if (this.storageKept === undefined) this.storageKept = await PackedChunkStore.persisted();
     this.view.elements.keepStorageButton.hidden = this.storageKept !== false;
     const estimate = await PackedChunkStore.estimate();

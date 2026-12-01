@@ -544,6 +544,17 @@
               <input id="partitionInput" type="number" min="0" step="1">
             </label>
           <p class="stage-note">How much to hold is in <a href="#storage">Storage</a>.</p>
+        <h3>Where packed chunks are kept</h3>
+        <p class="stage-note">In this browser, or in an S3-compatible bucket (Backblaze B2, Cloudflare R2, MinIO): the same store the command-line miner's <code>--store s3://</code> uses, so a bucket filled here can be mined from a server, or from another browser, and the reverse. The bucket needs a CORS rule allowing this page (docs/HOSTING.md). On a public machine, use a key limited to one bucket, leave "remember" off, and delete the key afterwards.</p>
+        <label for="bucketEndpointInput">Endpoint <input id="bucketEndpointInput" type="url" placeholder="https://s3.us-west-004.backblazeb2.com" autocomplete="off"></label>
+        <label for="bucketRegionInput">Region <input id="bucketRegionInput" type="text" placeholder="us-west-004 (R2: auto)" autocomplete="off"></label>
+        <label for="bucketNameInput">Bucket <input id="bucketNameInput" type="text" autocomplete="off"></label>
+        <label for="bucketPrefixInput">Folder in the bucket <input id="bucketPrefixInput" type="text" value="weave/" autocomplete="off"></label>
+        <label for="bucketKeyIdInput">Key ID <input id="bucketKeyIdInput" type="text" autocomplete="off"></label>
+        <label for="bucketSecretInput">Key <input id="bucketSecretInput" type="password" autocomplete="off"></label>
+        <label class="choice"><input id="bucketRememberInput" type="checkbox"> Remember the key on this device</label>
+        <div class="row"><button id="useBucketButton" type="button">Keep chunks in this bucket</button> <button id="useBrowserStorageButton" type="button">Keep chunks in this browser</button></div>
+        <p class="stage-note" id="bucketStatus">Chunks are kept in this browser.</p>
         </fieldset>
         <fieldset class="stage">
           <legend>Sources</legend>
