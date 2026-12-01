@@ -61,10 +61,12 @@ export class S3Client {
     return { ...all, authorization: `AWS4-HMAC-SHA256 Credential=${this.accessKeyId}/${scope},SignedHeaders=${names.join(';')},Signature=${signature}` };
   }
 
-  async request(method, key, { body = null, headers = {} } = {}) {
+  async request(method, key, { body = null, headers = {}, query = {} } = {}) {
     const url = new URL(`${this.endpoint}/${this.bucket}/${S3Client.uriEncode(key, true)}`);
+    // URLSearchParams writes spaces as +; S3 signs %20, so the query is written as signed.
+    url.search = Object.keys(query).sort().map((name) => `${S3Client.uriEncode(name, false)}=${S3Client.uriEncode(String(query[name]), false)}`).join('&');
     const payload = body ?? new Uint8Array(0);
-    const signed = this.signedHeaders({ method, host: url.host, path: `/${this.bucket}/${key}`, headers, payloadHash: Bytes.toHex(Sha256.hash(payload)) });
+    const signed = this.signedHeaders({ method, host: url.host, path: `/${this.bucket}/${key}`, query, headers, payloadHash: Bytes.toHex(Sha256.hash(payload)) });
     delete signed.host; // fetch sets it
     const response = await this.fetchImpl(url, { method, headers: signed, body: body ?? undefined });
     if (response.status === 404) return null;
@@ -80,5 +82,49 @@ export class S3Client {
 
   async put(key, bytes) {
     await this.request('PUT', key, { body: bytes });
+  }
+
+  async delete(key) {
+    await this.request('DELETE', key);
+  }
+
+  /**
+   * One page of a listing (ListObjectsV2): { keys, prefixes, nextToken } for keys under
+   * `prefix`; with `delimiter`, keys past it are grouped into `prefixes` (as folders).
+   * nextToken is null on the last page. Read with a regular expression, not an XML
+   * parser, so it runs in Node too: S3's listing is simple, regular XML.
+   */
+  async listPage({ prefix = '', delimiter = null, token = null } = {}) {
+    const query = { 'list-type': '2', prefix };
+    if (delimiter) query.delimiter = delimiter;
+    if (token) query['continuation-token'] = token;
+    const response = await this.request('GET', '', { query });
+    const xml = response ? await response.text() : '';
+    const all = (pattern) => [...xml.matchAll(pattern)].map((match) => S3Client.xmlText(match[1]));
+    const truncated = /<IsTruncated>true<\/IsTruncated>/.test(xml);
+    return {
+      keys: all(/<Contents>[\s\S]*?<Key>([\s\S]*?)<\/Key>/g),
+      prefixes: all(/<CommonPrefixes>[\s\S]*?<Prefix>([\s\S]*?)<\/Prefix>/g),
+      nextToken: truncated ? all(/<NextContinuationToken>([\s\S]*?)<\/NextContinuationToken>/g)[0] ?? null : null,
+    };
+  }
+
+  /** Every key and folder under `prefix`, all pages: { keys, prefixes }. */
+  async list({ prefix = '', delimiter = null } = {}) {
+    const keys = [];
+    const prefixes = [];
+    let token = null;
+    do {
+      const page = await this.listPage({ prefix, delimiter, token });
+      keys.push(...page.keys);
+      prefixes.push(...page.prefixes);
+      token = page.nextToken;
+    } while (token);
+    return { keys, prefixes };
+  }
+
+  /** XML text with its five escapes undone. */
+  static xmlText(text) {
+    return text.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&amp;/g, '&');
   }
 }

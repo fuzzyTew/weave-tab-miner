@@ -63,4 +63,24 @@ export class S3ChunkStore extends BucketedChunkStore {
   readChunk(address, end) {
     return this.client.get(this.key(address, `chunks/${HeldStorage.bucketNumber(end)}`));
   }
+
+  async listAddresses() {
+    const { prefixes } = await this.client.list({ prefix: this.prefix, delimiter: '/' });
+    return prefixes.map((folder) => folder.slice(this.prefix.length, -1)).filter((address) => /^[A-Za-z0-9_-]{43}$/.test(address));
+  }
+
+  /** The chunks first, then the index, so an interrupted delete leaves no index naming deleted chunks. */
+  async deleteEverything(address) {
+    const { keys } = await this.client.list({ prefix: this.key(address, '') });
+    await this.deleteKeys(keys.filter((key) => !key.includes('/index/')));
+    await this.deleteKeys(keys.filter((key) => key.includes('/index/')));
+  }
+
+  async deleteKeys(keys) {
+    const queue = [...keys];
+    const worker = async () => {
+      for (let key = queue.shift(); key; key = queue.shift()) await this.client.delete(key);
+    };
+    await Promise.all(Array.from({ length: Math.max(1, Math.min(this.concurrency, queue.length)) }, worker));
+  }
 }

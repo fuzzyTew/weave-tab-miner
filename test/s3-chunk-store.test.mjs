@@ -8,6 +8,7 @@ import { Bytes } from '../src/core/bytes.js';
 import { HeldStorage } from '../src/mining/held-storage.js';
 import { S3ChunkStore } from '../src/storage/s3-chunk-store.js';
 import { S3Client } from '../src/storage/s3-client.js';
+import { FakeS3Server } from './fake-s3-server.mjs';
 import { TestCase } from './test-case.mjs';
 
 class FakeS3 {
@@ -56,7 +57,38 @@ class S3ChunkStoreTest extends TestCase {
     const storage = new HeldStorage({ loadChunk: (end) => restarted.loadOne(address, end) });
     storage.addSavedIndex(await restarted.savedIndex(address));
     this.report('a HeldStorage restored from the bucket\'s index holds the chunks', storage.chunkCount === 3);
+    await this.overHttp({ ends, chunkFor });
     this.finish();
+  }
+
+  /**
+   * The rest of the page's store interface (loadSome, addresses, deleteAddress), over real
+   * HTTP to a local bucket, as the page and the Node miner reach B2 or R2: listing in
+   * pages, and deleting chunks before the index.
+   */
+  async overHttp({ ends, chunkFor }) {
+    const server = new FakeS3Server();
+    const endpoint = await server.listen();
+    try {
+      const client = new S3Client({ endpoint, bucket: 'weave', region: 'auto', accessKeyId: 'id', secretAccessKey: 'secret' });
+      const store = new S3ChunkStore({ client, prefix: 'miner/' });
+      const [first, second] = ['A'.repeat(43), 'B'.repeat(43)];
+      await store.save(first, ends.map((end) => [end, chunkFor(end)]));
+      await store.save(second, [[ends[0], chunkFor(ends[0])]]);
+      const listed = await new S3ChunkStore({ client, prefix: 'miner/' }).addresses();
+      this.report('addresses lists each address with its chunk count, over HTTP', JSON.stringify(listed) === JSON.stringify([{ address: first, chunkCount: 3 }, { address: second, chunkCount: 1 }]), JSON.stringify(listed));
+      const some = await store.loadSome(first, [ends[2], ends[0], 12345n]);
+      this.report('loadSome reads several in parallel, in order, skipping unsaved ones', some.length === 2 && some[0][0] === ends[0] && Bytes.equal(some[1][1], chunkFor(ends[2])));
+      const paged = await client.list({ prefix: 'miner/' });
+      const manyKeys = new S3Client({ endpoint, bucket: 'weave', region: 'auto', accessKeyId: 'id', secretAccessKey: 'secret' });
+      const firstPage = await manyKeys.listPage({ prefix: 'miner/', token: null });
+      this.report('a listing reads every page', paged.keys.length === firstPage.keys.length && paged.keys.length >= 4);
+      await store.deleteAddress(first);
+      const left = [...server.objects.keys()];
+      this.report('deleteAddress removes the address\'s chunks and index, and nothing else', left.every((key) => key.startsWith(`miner/${second}/`)) && left.length > 0 && (await store.addresses()).length === 1, left.join(', '));
+    } finally {
+      server.close();
+    }
   }
 }
 

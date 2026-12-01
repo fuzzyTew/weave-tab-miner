@@ -2,7 +2,7 @@
 // file per partition with each chunk at its own place, so a drive holds them in weave order
 // (what RecallScheduler's position model assumes), plus a saved-chunk index beside them.
 // Node only (it uses the file system), so it lives with the node program, not the library.
-import { mkdir, open, readFile, rename, writeFile, readdir } from 'node:fs/promises';
+import { mkdir, open, readFile, rename, writeFile, readdir, rm } from 'node:fs/promises';
 import path from 'node:path';
 import { ConsensusConstants } from '../../src/core/constants.js';
 import { BucketedChunkStore } from '../../src/storage/bucketed-chunk-store.js';
@@ -94,5 +94,16 @@ export class FileChunkStore extends BucketedChunkStore {
     } finally {
       await file.close();
     }
+  }
+
+  async listAddresses() {
+    const entries = await readdir(this.directory, { withFileTypes: true }).catch(() => []);
+    return entries.filter((entry) => entry.isDirectory() && /^[A-Za-z0-9_-]{43}$/.test(entry.name)).map((entry) => entry.name);
+  }
+
+  /** The index first here: one folder holds both, and a removed index names nothing. */
+  async deleteEverything(address) {
+    await rm(path.join(this.addressDirectory(address), 'index'), { recursive: true, force: true });
+    await rm(this.addressDirectory(address), { recursive: true, force: true });
   }
 }

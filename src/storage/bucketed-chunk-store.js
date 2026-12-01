@@ -13,6 +13,8 @@ export class BucketedChunkStore {
    *   writeIndexPages(address, [[pageNumber, bytes]])
    *   writeChunks(address, [[endOffset (BigInt), packedChunk]])
    *   readChunk(address, endOffset) → packedChunk or null
+   *   listAddresses() → [address] with anything saved
+   *   deleteEverything(address)
    * Only chunks above the strict data split threshold (on the bucket grid) are kept; below
    * it chunks have their own sizes and ends, which a bucket does not place.
    */
@@ -49,6 +51,37 @@ export class BucketedChunkStore {
     const bucketNumber = HeldStorage.bucketNumber(BigInt(end));
     if (bucketNumber === null || !buckets.has(bucketNumber)) return null;
     return this.readChunk(address, BigInt(end));
+  }
+
+  /** Some of an address's chunks: [[endOffset, packedChunk]] for those saved, read `concurrency` at a time. */
+  async loadSome(address, offsets) {
+    const found = [];
+    const queue = [...offsets];
+    const worker = async () => {
+      for (let offset = queue.shift(); offset !== undefined; offset = queue.shift()) {
+        const chunk = await this.loadOne(address, offset);
+        if (chunk) found.push([BigInt(offset), chunk]);
+      }
+    };
+    await Promise.all(Array.from({ length: Math.max(1, Math.min(this.concurrency ?? 8, queue.length)) }, worker));
+    return found.sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0));
+  }
+
+  /** Every address with saved chunks, and how many: [{ address, chunkCount }], by address. */
+  async addresses() {
+    const counted = [];
+    for (const address of await this.listAddresses()) {
+      const { buckets } = await this.savedIndex(address);
+      if (buckets.size > 0) counted.push({ address, chunkCount: buckets.size });
+    }
+    return counted.sort((left, right) => (left.address < right.address ? -1 : 1));
+  }
+
+  /** Removes every chunk saved for an address, and its index. Resolves true. */
+  async deleteAddress(address) {
+    await this.deleteEverything(address);
+    this.indexes.delete(address);
+    return true;
   }
 
   /** The end offsets saved for an address: [BigInt], ascending. */
