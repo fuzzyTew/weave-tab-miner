@@ -58,6 +58,7 @@ class S3ChunkStoreTest extends TestCase {
     storage.addSavedIndex(await restarted.savedIndex(address));
     this.report('a HeldStorage restored from the bucket\'s index holds the chunks', storage.chunkCount === 3);
     await this.overHttp({ ends, chunkFor });
+    this.report('"weave", "weave/" and "/weave" name one folder, as the page and the Node miner write them', ['weave', 'weave/', '/weave', ' weave/ '].every((prefix) => S3ChunkStore.folder(prefix) === 'weave/') && S3ChunkStore.folder('') === '');
     this.finish();
   }
 

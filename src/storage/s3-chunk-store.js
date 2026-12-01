@@ -18,7 +18,13 @@ export class S3ChunkStore extends BucketedChunkStore {
    */
   constructor({ client, prefix = '', concurrency = 8, log = () => {} }) {
     super({ log });
-    Object.assign(this, { client, prefix, concurrency });
+    Object.assign(this, { client, prefix: S3ChunkStore.folder(prefix), concurrency });
+  }
+
+  /** A prefix as a folder: "weave" and "weave/" are one folder (so the page and the Node miner find each other's chunks); "" is the bucket's top. */
+  static folder(prefix) {
+    const trimmed = prefix.trim().replace(/^\/+/, '');
+    return trimmed && !trimmed.endsWith('/') ? `${trimmed}/` : trimmed;
   }
 
   key(address, rest) {

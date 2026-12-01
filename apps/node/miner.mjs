@@ -88,8 +88,7 @@ class ServerMiner {
       endpoint: process.env.WEAVE_S3_ENDPOINT, region: process.env.WEAVE_S3_REGION, bucket: s3[1],
       accessKeyId: process.env.AWS_ACCESS_KEY_ID, secretAccessKey: process.env.AWS_SECRET_ACCESS_KEY,
     });
-    const prefix = s3[2] && !s3[2].endsWith('/') ? `${s3[2]}/` : s3[2];
-    return new S3ChunkStore({ client, prefix, log });
+    return new S3ChunkStore({ client, prefix: s3[2] ?? '', log });
   }
 
   /** The command's entry point: parses `argv`, runs, and reports an error as the exit code. */
