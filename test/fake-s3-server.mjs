@@ -42,6 +42,7 @@ export class FakeS3Server {
     const [, bucket, ...rest] = decodeURIComponent(url.pathname).split('/');
     if (bucket !== this.bucket) return response.writeHead(404).end('no such bucket');
     const key = rest.join('/');
+    if (request.method === 'PUT' && !key && url.searchParams.has('cors')) return this.keepCors(request, response);
     if (request.method === 'GET' && !key && url.searchParams.get('list-type') === '2') return this.list(url.searchParams, response);
     if (request.method === 'GET') {
       const object = this.objects.get(key);
@@ -61,6 +62,19 @@ export class FakeS3Server {
       return undefined;
     }
     return response.writeHead(405).end();
+  }
+
+  /** PutBucketCors: keeps the rules (as text) for a test to read, after checking the body's MD5 as AWS does. */
+  keepCors(request, response) {
+    const parts = [];
+    request.on('data', (part) => parts.push(part));
+    request.on('end', async () => {
+      const body = Buffer.concat(parts);
+      const { createHash } = await import('node:crypto');
+      if (request.headers['content-md5'] !== createHash('md5').update(body).digest('base64')) return response.writeHead(400).end('bad Content-MD5');
+      this.corsRules = body.toString();
+      return response.writeHead(200).end();
+    });
   }
 
   /** ListObjectsV2, in pages of `max-keys` (default 1000), with folders by delimiter. */
