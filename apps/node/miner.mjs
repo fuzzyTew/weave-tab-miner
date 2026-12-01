@@ -13,6 +13,10 @@
 // --state keeps the followed chain state (so a restart catches up rather than reading every
 // account again) and the record of signed blocks (so a restart can never sign a second
 // block at one height).
+// --read-budget caps how fast mining reads the store: "free" (within Backblaze B2's free
+// downloads, three times what is stored each month: the default for an s3:// store),
+// "unlimited" (the default otherwise; Cloudflare R2's downloads are free at any rate), or
+// MiB a second. Plans are read best first, so a budget gives up the least valuable reads.
 // --localnet mines on a localnet node instead of the mainnet (NetworkTarget.localnet, as the
 // page's ?localnet=): its rules, its seeded data, and VDF steps computed here (--vdf local).
 // --sample uses a saved block (and its two chunks) instead of the network.
@@ -36,6 +40,7 @@ import { StubH0Hasher } from '../../src/mining/mining-math.js';
 import { HeldStorage } from '../../src/mining/held-storage.js';
 import { Miner } from '../../src/mining/miner.js';
 import { ScheduledMiner } from '../../src/mining/scheduled-miner.js';
+import { ReadBudget } from '../../src/mining/read-budget.js';
 import { FileChunkStore } from './file-chunk-store.mjs';
 import { FileObjectStore, FileStringStorage } from './file-stores.mjs';
 import { NodeWebWorker } from './node-web-worker.mjs';
@@ -62,7 +67,7 @@ class CommandLineOptions {
   /**
    * `--name value` pairs and bare `--flag`s, with defaults.
    */
-  static DEFAULTS = { partition: null, chunks: '8', vdf: 'server', sample: null, testEase: '1', aimAtHeld: false, stubRandomx: false, address: null, keyfile: null, localnet: null, state: join(homedir(), '.weave-tab-miner'), store: null, medium: null };
+  static DEFAULTS = { partition: null, chunks: '8', vdf: 'server', sample: null, testEase: '1', aimAtHeld: false, stubRandomx: false, address: null, keyfile: null, localnet: null, readBudget: null, state: join(homedir(), '.weave-tab-miner'), store: null, medium: null };
 
   static parse(argv) {
     const options = { ...CommandLineOptions.DEFAULTS };
@@ -194,6 +199,11 @@ class ServerMiner {
     return presets[key];
   }
 
+  /** The --read-budget setting: as given, else "free" for a bucket and "unlimited" for a folder. */
+  get readBudgetSetting() {
+    return this.options.readBudget ?? (this.options.store?.startsWith('s3://') ? 'free' : 'unlimited');
+  }
+
   /** Why this run's solutions cannot become blocks, or null when they can. */
   publishBlocker() {
     if (!this.identity.wallet) return 'mining for an --address without its key, so a block could not be signed (use --keyfile)';
@@ -271,6 +281,7 @@ class ServerMiner {
   async mineStep(stepNumber, output) {
     // The scheduled miner keeps plans waiting between steps when storage falls behind.
     this.scheduledMiner ??= new ScheduledMiner({ miner: this.makeMiner(), medium: this.namedMedium() });
+    this.scheduledMiner.readBudget.bytesPerSecond = ReadBudget.rateFor(this.readBudgetSetting, this.storage.byteCount);
     this.scheduledMiner.miner = this.makeMiner();
     const report = await this.scheduledMiner.mineStep(this.session, stepNumber, output);
     this.lastMinedStep = Math.max(this.lastMinedStep, stepNumber);

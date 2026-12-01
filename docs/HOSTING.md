@@ -88,6 +88,13 @@ free 10.8 TB for 3.6 TB stored. Past that, B2 charges for downloads; Cloudflare 
 nothing for downloads but more for storage and per read. A bucket that is only partly filled
 is read only when a recall range lands on what it holds, so it reads in proportion.
 
+**Reading within the free allowance.** `--read-budget free` (the default for an `s3://`
+store; in the page, the setting under the bucket's fields) keeps mining's reads within B2's
+free downloads, recomputed as the bucket fills. Recall ranges are read best first, so the
+reads given up are the least valuable, and earnings fall only by their share: for a whole
+partition, about a fifth of reads, and no download charges. `--read-budget unlimited` suits
+R2 and local disks; a number caps it at that many MiB a second.
+
 ## 1b. The web page, with chunks in a bucket
 
 The page keeps its chunks in a bucket the same way the Node miner does (the same

@@ -552,6 +552,16 @@
         <label for="bucketPrefixInput">Folder in the bucket <input id="bucketPrefixInput" type="text" value="weave/" autocomplete="off"></label>
         <label for="bucketKeyIdInput">Key ID <input id="bucketKeyIdInput" type="text" autocomplete="off"></label>
         <label for="bucketSecretInput">Key <input id="bucketSecretInput" type="password" autocomplete="off"></label>
+        <label for="bucketReadBudgetInput">Mining reads the bucket at most
+          <select id="bucketReadBudgetInput">
+            <option value="free" selected>within Backblaze B2's free downloads (3 times what is stored, a month)</option>
+            <option value="unlimited">as fast as it can (Cloudflare R2: downloads are free)</option>
+            <option value="1">1 MiB a second</option>
+            <option value="4">4 MiB a second</option>
+            <option value="16">16 MiB a second</option>
+          </select>
+        </label>
+        <p class="stage-note">The most valuable recall ranges are read first, so a cap gives up the least: earnings fall only by the share of reads skipped. Mining a whole partition reads about 5 MiB a second; B2's free downloads for it allow about 4.</p>
         <label class="choice"><input id="bucketRememberInput" type="checkbox"> Remember the key on this device</label>
         <div class="row"><button id="useBucketButton" type="button">Keep chunks in this bucket</button> <button id="useBrowserStorageButton" type="button">Keep chunks in this browser</button></div>
         <p class="stage-note" id="bucketStatus">Chunks are kept in this browser.</p>

@@ -15,7 +15,7 @@ export class BucketPanel {
    */
   static SETTINGS = 'weave-tab-miner.bucket';
   static BUCKET_ALLOWANCE_BYTES = 2 ** 47; // 128 TiB: past what a tab will fill
-  static FIELDS = ['bucketEndpoint', 'bucketRegion', 'bucketName', 'bucketPrefix', 'bucketKeyId', 'bucketSecret'];
+  static FIELDS = ['bucketEndpoint', 'bucketRegion', 'bucketName', 'bucketPrefix', 'bucketReadBudget', 'bucketKeyId', 'bucketSecret'];
 
   /** Puts remembered bucket settings back in the fields; uses the bucket at once when its key was remembered too. */
   restoreBucketSettings() {
@@ -100,6 +100,11 @@ export class BucketPanel {
     await this.refreshStorageNote();
     this.fillStorageInBackground();
     if (wasRunning) await this.start();
+  }
+
+  /** How fast mining may read the bucket (ReadBudget.rateFor): the setting, "free" by default. */
+  get bucketReadBudget() {
+    return this.view.elements.bucketReadBudgetInput.value || 'free';
   }
 
   /** What the storage note shows for a bucket: its usage, and an allowance with no browser limit. */
