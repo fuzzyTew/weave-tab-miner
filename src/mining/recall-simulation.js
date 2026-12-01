@@ -13,10 +13,13 @@ export class SimulatedHoldings {
   /**
    * Stands in for HeldStorage (the parts Miner and RecallScheduler use): whole partitions
    * held, with every chunk the same stand-in bytes. The bytes do not matter to the odds:
-   * hashes are random either way.
+   * hashes are random either way. Chunks are in memory, so nothing is read, unless
+   * `countReads`: then every chunk a step needs counts as read from storage (as from a
+   * bucket), for tests of what reading costs.
    */
-  constructor(partitionNumbers) {
+  constructor(partitionNumbers, { countReads = false } = {}) {
     this.partitionNumbers = new Set(partitionNumbers);
+    this.countReads = countReads;
     this.chunk = new Uint8Array(ConsensusConstants.DATA_CHUNK_SIZE).fill(7);
   }
 
@@ -24,8 +27,8 @@ export class SimulatedHoldings {
     return this.partitionNumbers.has(Number(weaveByte / ConsensusConstants.PARTITION_SIZE)) ? weaveByte.toString() : null;
   }
 
-  async ensureLoaded() {
-    return 0;
+  async ensureLoaded(weaveBytes = []) {
+    return this.countReads ? new Set(weaveBytes.map((byte) => this.keyForByte(byte)).filter((key) => key !== null)).size : 0;
   }
 
   chunkForByte(weaveByte) {

@@ -5,6 +5,8 @@
 import { Miner } from './miner.js';
 import { RecallScheduler } from './recall-scheduler.js';
 import { StorageMedium } from './storage-medium.js';
+import { ReadBudget } from './read-budget.js';
+import { ConsensusConstants } from '../core/constants.js';
 
 export class ScheduledMiner {
   /**
@@ -18,11 +20,13 @@ export class ScheduledMiner {
    * (a moving average, `measureWeight` given to the newest). A `medium` given (a
    * StorageMedium preset, for files kept in weave order) is used as it is, with
    * `learnMedium` false. `stepBudgetSeconds` is how long to read before giving the next
-   * step its turn. `clock()` gives seconds.
+   * step its turn. `readBudget` (a ReadBudget) caps the bytes read over time, for storage
+   * that charges for reads; the most valuable plans are read first, so it gives up the
+   * least. `clock()` gives seconds.
    */
-  constructor({ miner, stepBudgetSeconds = 1, clock = () => performance.now() / 1000, medium = null, measureWeight = 0.2 }) {
+  constructor({ miner, stepBudgetSeconds = 1, clock = () => performance.now() / 1000, medium = null, measureWeight = 0.2, readBudget = new ReadBudget() }) {
     const learnMedium = medium === null;
-    Object.assign(this, { miner, stepBudgetSeconds, clock, learnMedium, measureWeight, medium: medium ?? StorageMedium.measured({ secondsPerRead: 0.005 }) });
+    Object.assign(this, { miner, stepBudgetSeconds, clock, learnMedium, measureWeight, readBudget, medium: medium ?? StorageMedium.measured({ secondsPerRead: 0.005 }) });
     this.scheduler = new RecallScheduler({ storage: miner.storage, medium: this.medium });
   }
 
@@ -41,12 +45,13 @@ export class ScheduledMiner {
     this.scheduler.dropOlderThan(this.scheduler.blockIntervalSeconds * 5, startedAt);
 
     const reports = [];
-    while (this.clock() - startedAt < this.stepBudgetSeconds) {
+    while (this.clock() - startedAt < this.stepBudgetSeconds && this.readBudget.allows()) {
       const taken = this.scheduler.next(this.clock());
       if (!taken) break;
       if (!taken.completedPlan) continue;
       const entry = taken.completedPlan;
       const report = await this.miner.tryPlan(entry.plan, session);
+      this.readBudget.spend(report.timings.chunksRead * ConsensusConstants.DATA_CHUNK_SIZE);
       this.measure(report, entry.needsRange2 ? 2 : 1);
       reports.push(report);
       if (report.solution) break;
