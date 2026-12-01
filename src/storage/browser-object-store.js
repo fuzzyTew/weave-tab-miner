@@ -71,4 +71,12 @@ export class BrowserObjectStore {
       return { value: true };
     })) === true;
   }
+
+  /** Removes `key`; resolves whether that was done. */
+  async delete(key) {
+    return (await this.transaction('readwrite', (store) => {
+      store.delete(key);
+      return { value: true };
+    })) === true;
+  }
 }

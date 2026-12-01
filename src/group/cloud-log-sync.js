@@ -9,18 +9,21 @@ export class CloudLogSync {
    * PeerSession). On meeting a peer it sends the latest `maxShared` events; new events go
    * to every peer; whatever arrives is checked by the log (each event against its
    * author's signature) before it counts, so a peer can withhold events but not invent
-   * them. `storage` (getItem/setItem: localStorage) keeps this device's copy under
-   * `storageKey`, so a member coming back has the record even with nobody online.
-   * `onChange()` hears when the log grows.
+   * them. `objects` (async get/put: a BrowserObjectStore, IndexedDB) keeps this device's
+   * copy under `storageKey`, so a member coming back has the record even with nobody
+   * online; each save resolves once committed. (localStorage lost late writes when the page
+   * was opened from disk and closed soon after; see docs/TODO.md.) `onChange()` hears when
+   * the log grows.
    */
-  constructor({ log, session, storage = null, storageKey, maxShared = 2000, onChange = () => {} }) {
-    Object.assign(this, { log, session, storage, storageKey, maxShared, onChange });
+  constructor({ log, session, objects = null, storageKey, maxShared = 2000, onChange = () => {} }) {
+    Object.assign(this, { log, session, objects, storageKey, maxShared, onChange });
     this.met = new Set(); // peers already sent the log
+    this.saving = Promise.resolve(); // saves in order, each after the last
   }
 
   /** Reads this device's copy back, then starts passing events. */
   async start() {
-    for (const event of this.saved()) await this.log.add(event);
+    for (const event of await this.saved()) await this.log.add(event);
     this.session.onMessage(({ message }) => {
       if (message?.kind === 'cloud-log' && Array.isArray(message.events)) this.take(message.events);
     });
@@ -29,20 +32,17 @@ export class CloudLogSync {
     this.onChange();
   }
 
-  saved() {
-    try {
-      return JSON.parse(this.storage?.getItem(this.storageKey) ?? '[]');
-    } catch {
-      return [];
-    }
+  /** This device's saved events, or none (nothing saved, or storage refused). */
+  async saved() {
+    const events = await this.objects?.get(this.storageKey);
+    return Array.isArray(events) ? events : [];
   }
 
+  /** Saves the latest `maxShared` events; resolves once stored (a refusal is the store's to log: memory still serves this visit). */
   save() {
-    try {
-      this.storage?.setItem(this.storageKey, JSON.stringify(this.log.since(Math.max(0, this.log.events.length - this.maxShared))));
-    } catch {
-      // storage full or refused: the copy in memory still serves this visit
-    }
+    const events = this.log.since(Math.max(0, this.log.events.length - this.maxShared));
+    this.saving = this.saving.then(() => this.objects?.put(this.storageKey, events)).catch(() => {});
+    return this.saving;
   }
 
   meet(peerIds) {
@@ -59,7 +59,7 @@ export class CloudLogSync {
     let added = 0;
     for (const event of events.slice(-this.maxShared)) if ((await this.log.add(event)) === null) added++;
     if (added) {
-      this.save();
+      await this.save();
       this.onChange();
     }
   }
@@ -68,7 +68,7 @@ export class CloudLogSync {
   async publish(event) {
     const problem = await this.log.add(event);
     if (problem) throw new Error(`the event was refused: ${problem}`);
-    this.save();
+    await this.save();
     this.onChange();
     if ((this.session.linkedMembers?.() ?? []).length) await this.session.send(null, { kind: 'cloud-log', events: [event] }).catch(() => {});
   }
