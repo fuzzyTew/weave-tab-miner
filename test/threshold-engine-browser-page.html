@@ -1,0 +1,20 @@
+<!doctype html>
+<!-- test/threshold-engine-browser-page.html — loads the threshold engine through ThresholdEngineLoader, as a pool member's tab does, and reports the fixture key share's public key. -->
+<meta charset="utf-8">
+<title>threshold engine in the browser</title>
+<script type="module">
+  import { ThresholdEngineLoader } from '../apps/browser/threshold-engine-loader.js';
+  import { Bytes } from '../src/core/bytes.js';
+
+  /** Loads the engine from the repository's vendor folder and reads one fixture share's key. */
+  class EnginePage {
+    static async run() {
+      const loader = new ThresholdEngineLoader({ baseUrl: new URL('../vendor/threshold-cggmp24/', location.href).href });
+      const engine = await loader.engine();
+      const fixtures = await (await fetch('fixtures/threshold-shares.json')).json();
+      window.result = { publicKey: Bytes.toHex(engine.publicKeyOf(fixtures.shares[0])), expected: fixtures.publicKey };
+    }
+  }
+
+  EnginePage.run().catch((error) => { window.result = { error: error.message }; });
+</script>

@@ -218,7 +218,7 @@ jobs:
       - name: Join a mining cloud from two devices of the built page, then come back
         env:
           PLAYWRIGHT_CHANNEL: chrome
-        run: node test/cloud-browser.test.mjs dist/weave-tab-miner.html && node test/launch-browser.test.mjs dist/weave-tab-miner.html && node test/shell-browser.test.mjs dist/weave-tab-miner.html
+        run: node test/cloud-browser.test.mjs dist/weave-tab-miner.html && node test/launch-browser.test.mjs dist/weave-tab-miner.html && node test/shell-browser.test.mjs dist/weave-tab-miner.html && node test/threshold-engine-browser.test.mjs
 
       - name: Screenshot the page at desktop and phone widths, for review
         env:
@@ -245,6 +245,9 @@ jobs:
           cp dist/weave-tab-miner.html site/index.html
           # The manifest, service worker and icons that let the page install as an app.
           cp apps/browser/pwa/* site/
+          # The threshold engine, fetched by a tab only when it helps hold a pool key (ThresholdEngineLoader).
+          mkdir -p site/engine
+          cp vendor/threshold-cggmp24/threshold-cggmp24.js vendor/threshold-cggmp24/threshold-cggmp24_bg.wasm site/engine/
 
       - name: Upload the GitHub Pages site
         if: github.ref == 'refs/heads/main'
