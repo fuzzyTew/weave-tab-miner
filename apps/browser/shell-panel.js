@@ -64,7 +64,7 @@ export class ShellPanel {
 
     const height = this.session ? this.session.height.toLocaleString() : '—';
     const held = PageView.formatBytes(this.storage?.byteCount ?? 0);
-    const peers = this.peerSession?.linkedMembers().length ?? 0;
+    const peers = this.peerSessionMade?.linkedMembers().length ?? 0; // read only: reading peerSession would make one
     this.view.setText('topHeight', height);
     this.view.setText('statusState', state);
     this.view.setText('statusHeight', height);
