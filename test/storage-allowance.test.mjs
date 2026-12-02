@@ -26,7 +26,7 @@ class StorageAllowanceTest extends TestCase {
     chrome.setting = 'max';
     this.report('"max" is the usable share in whole steps', chrome.targetBytes % StorageAllowance.STEP_BYTES === 0 && chrome.targetBytes <= 13 * GiB * 0.9);
     this.report('a slider at the usable share picks "max"', chrome.settingForPosition(chrome.usableBytes) === 'max' && chrome.settingForPosition(GiB) === GiB);
-    this.report('saved text parses', StorageAllowance.parseSetting('1073741824') === GiB && StorageAllowance.parseSetting(null) === 'max');
+    this.report('saved text parses', StorageAllowance.parseSetting('1073741824') === GiB && StorageAllowance.parseSetting(null) === 'max' && StorageAllowance.parseSetting('0') === 0 && StorageAllowance.parseSetting('max') === 'max');
     this.report('typed amounts round to steps', StorageAllowance.roundedToStep(1.01 * GiB) === GiB && StorageAllowance.roundedToStep(1) === StorageAllowance.STEP_BYTES);
 
     const small = new StorageAllowance({ estimate: { quota: 10 * GiB, usage: 0 }, setting: 2 ** 20 });

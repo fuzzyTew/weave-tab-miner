@@ -41,9 +41,10 @@ export class StorageAllowance {
     return Math.abs(estimate.quota - (estimate.usage ?? 0) - StorageAllowance.CHROME_REPORTED_HEADROOM) < 2 ** 20;
   }
 
-  /** A saved setting's text ("max" or bytes) back to a setting; anything else is "max". */
+  /** A saved setting's text ("max" or bytes, 0 included: none here) back to a setting; anything else is "max". */
   static parseSetting(text) {
-    return Number(text) > 0 ? Number(text) : 'max';
+    const bytes = text === null || text === undefined || String(text).trim() === '' ? NaN : Number(text);
+    return bytes >= 0 ? bytes : 'max';
   }
 
   /** `bytes` rounded to whole steps, at least one step. */
