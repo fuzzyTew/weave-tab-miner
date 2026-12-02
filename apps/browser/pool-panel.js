@@ -51,10 +51,16 @@ export class PoolPanel {
     this.poolMember?.step();
   }
 
+  /** This browser's pool secrets (primes, key shares, the account backup's key), in IndexedDB. */
+  get poolSecrets() {
+    this.poolSecretsStore ??= new BrowserObjectStore({ databaseName: PoolPanel.SECRETS_DATABASE, storeName: 'secrets', log: (message) => this.view.log(message, 'warn') });
+    return this.poolSecretsStore;
+  }
+
   startPool() {
     if (this.poolMember || !this.cloud) return;
     this.engineLoader ??= new ThresholdEngineLoader();
-    const secrets = new BrowserObjectStore({ databaseName: PoolPanel.SECRETS_DATABASE, storeName: 'secrets', log: (message) => this.view.log(message, 'warn') });
+    const secrets = this.poolSecrets;
     const channels = this.peerSession.channels;
     this.poolMember = new PoolMember({
       log: this.cloud.log, memberId: this.peerSession.selfId, keys: secrets, offering: this.offersPoolShare,
@@ -82,6 +88,7 @@ export class PoolPanel {
     this.showPool();
     await this.preparePoolSigning().catch((error) => this.showPoolStatus(`pool: signing could not be set up: ${error.message}`));
     await this.sweepOlderKeys().catch((error) => this.showPoolStatus(`pool: older keys: ${error.message}`));
+    await this.renewAccountBackup().catch((error) => this.view.log(`the account backup could not be renewed: ${error.message}`, 'warn'));
     if (this.poolKeyAddress && Date.now() - (this.poolBalanceReadAt ?? 0) > PoolPanel.BALANCE_EVERY_MS) {
       this.poolBalanceReadAt = Date.now();
       await this.readPoolBalance().catch((error) => this.view.log(`the pool's balance could not be read: ${error.message}`, 'warn'));

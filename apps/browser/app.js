@@ -32,6 +32,7 @@ import { LaunchPanel } from './launch-panel.js';
 import { ShellPanel } from './shell-panel.js';
 import { PoolPanel } from './pool-panel.js';
 import { StoragePlacesPanel } from './storage-places-panel.js';
+import { AccountPanel } from './account-panel.js';
 import { HelpPanel } from './help-panel.js';
 import { VdfStepRecord } from '../../src/network/vdf-client.js';
 import { InstalledApp } from './installed-app.js';
@@ -42,7 +43,7 @@ class BrowserNodeApp {
    * running with `this` as the app, so panels share its state (view, gateway, storage…).
    * docs/ARCHITECTURE.md says why this is to become panels with their own state.
    */
-  static PANELS = [SourcesPanel, HoldingPanel, MiningPanel, RecordsPanel, QuickStartPanel, PublishingPanel, GuidePanel, GroupPanel, LaunchPanel, ShellPanel, PoolPanel, StoragePlacesPanel, HelpPanel];
+  static PANELS = [SourcesPanel, HoldingPanel, MiningPanel, RecordsPanel, QuickStartPanel, PublishingPanel, GuidePanel, GroupPanel, LaunchPanel, ShellPanel, PoolPanel, StoragePlacesPanel, AccountPanel, HelpPanel];
 
   static includePanels() {
     for (const panel of BrowserNodeApp.PANELS) {
@@ -225,6 +226,11 @@ class BrowserNodeApp {
     this.view.elements.browserPlaceInput.addEventListener('change', (event) => this.setBrowserPlaceUsed(event.target.checked));
     onClick('registerWalletButton', this.registerPayoutWallet);
     onClick('withdrawButton', this.withdrawEarnings);
+    onClick('makePassphraseButton', this.makePassphrase);
+    onClick('backUpAccountButton', this.backUpAccount);
+    onClick('saveAccountFileButton', this.saveAccountFile);
+    onClick('restoreAccountButton', this.restoreAccount);
+    this.setUpAccountPanel();
     this.view.elements.offerPoolShareInput.checked = this.offersPoolShare;
     this.view.elements.offerPoolShareInput.addEventListener('change', (event) => { this.offersPoolShare = event.target.checked; });
     onClick('launchStartButton', this.startFromWelcome);
