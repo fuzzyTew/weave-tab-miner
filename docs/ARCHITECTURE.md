@@ -225,3 +225,16 @@ users' own devices (a peer-to-peer CDN), with this page as one demonstration.
   mainnet and localnet fixtures. Each language's implementation runs the same vectors
   (JavaScript here; Python by way of `pyarweave`; others later), so ports stay in step
   without sharing code.
+
+## Following the Arweave node's source
+
+Code that reproduces the node's protocol (hashing, packing, difficulty, block fields,
+the VDF) cites the Erlang function it follows, as `module:function` in its comment
+(`ar_nonce_limiter:maybe_add_entropy`, `arweave_lib_replica_2_9:get_entropy_key/3`).
+`scripts/check-arweave-citations.mjs <arweave checkout>` checks every citation still
+resolves, and names where a moved function went; a weekly workflow runs it against the
+node's newest source. When the protocol changes upstream, start from what it reports.
+Last checked by hand against ArweaveTeam/arweave 933a8a99 (2026-11-25): three functions
+had moved, from ar_block and ar_replica_2_9 into arweave_lib_constants and
+arweave_lib_replica_2_9, unchanged.
+

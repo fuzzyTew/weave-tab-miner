@@ -1,0 +1,28 @@
+# Each week, checks that every Arweave function this code cites (module:function, as
+# ar_nonce_limiter:maybe_add_entropy) still exists in the node's newest source, and says
+# where any that moved went: a failing run is an early sign the protocol's code changed
+# upstream (scripts/check-arweave-citations.mjs).
+name: Arweave source citations
+
+on:
+  schedule:
+    - cron: "17 9 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  citations:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Fetch the Arweave node's newest source
+        run: |
+          git clone --depth 1 https://github.com/ArweaveTeam/arweave.git "$RUNNER_TEMP/arweave"
+          git -C "$RUNNER_TEMP/arweave" log -1 --format='Arweave source at %H (%cd)'
+      - name: Check every citation resolves
+        run: node scripts/check-arweave-citations.mjs "$RUNNER_TEMP/arweave"
