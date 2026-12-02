@@ -98,10 +98,16 @@ export class ChunkStoreSet {
       }
       if (!taken.length) continue;
       const before = place.heldBytes;
-      if (!(await place.store.save(address, taken))) {
+      let saved = false;
+      try {
+        saved = await place.store.save(address, taken);
+      } catch (error) {
+        this.log(`${place.name} could not save ${taken.length} chunk(s): ${error.message}`);
+      }
+      if (!saved) {
         allSaved = false;
         this.log(`${place.name} did not save ${taken.length} chunk(s)`);
-        await place.countHeld();
+        await place.countHeld().catch((error) => this.log(`${place.name} could not be recounted: ${error.message}`));
       } else {
         place.heldBytes = before + taken.length * chunk;
       }
