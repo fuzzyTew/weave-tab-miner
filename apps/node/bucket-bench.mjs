@@ -27,7 +27,8 @@ class BucketBench {
     const queue = [...this.keys];
     const startedAt = performance.now();
     await Promise.all(Array.from({ length: Math.min(concurrency, queue.length) }, async () => {
-      for (let key = queue.shift(); key; key = queue.shift()) await task(key);
+      // A request that still fails after the client's retries is counted (TransferStats), not fatal: the run goes on, as mining would.
+      for (let key = queue.shift(); key; key = queue.shift()) await task(key).catch((error) => { this.lastError = error.message.split('\n')[0].slice(0, 160); });
     }));
     return (performance.now() - startedAt) / 1000;
   }
@@ -37,6 +38,8 @@ class BucketBench {
     const summary = stats.summary(direction);
     const mebibytes = (this.objectCount * this.objectBytes) / 2 ** 20;
     const others = Object.entries(this.statusCounts).filter(([status]) => status !== '200').map(([status, count]) => `${status}×${count}`).join(' ') || 'none';
+    if (this.lastError) console.log(`  last failure: ${this.lastError}`);
+    this.lastError = null;
     console.log(`${label.padEnd(22)} ${(this.objectCount / seconds).toFixed(1).padStart(7)} req/s ${(mebibytes / seconds).toFixed(1).padStart(7)} MiB/s  median ${String(Math.round(summary.msPerRequest)).padStart(5)} ms  failures ${summary.failures}  other statuses: ${others}`);
     for (const status of Object.keys(this.statusCounts)) delete this.statusCounts[status];
   }
