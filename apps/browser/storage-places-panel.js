@@ -13,6 +13,7 @@ import { PageView } from './page-view.js';
 import { StoragePlaceRow } from './storage-place-row.js';
 import { StorageAllowance } from '../../src/storage/storage-allowance.js';
 import { StorageScale } from '../../src/storage/storage-scale.js';
+import { ConsensusConstants } from '../../src/core/constants.js';
 
 export class StoragePlacesPanel {
   /**
@@ -67,6 +68,7 @@ export class StoragePlacesPanel {
     }
     await this.store.countHeld();
     this.renderStoragePlaces();
+    setInterval(() => this.renderStoragePlaces(), StoragePlacesPanel.RATES_EVERY_MS); // buckets' rates move as they work
     // Buckets with a remembered key connect in the background: a slow or unreachable one must
     // not hold up the page. Until one answers, chunks go to this browser.
     if (connecting.length) this.connectRememberedBuckets(connecting, keepsBrowser);
@@ -318,7 +320,7 @@ export class StoragePlacesPanel {
     const rows = [browser];
     for (const place of this.store.places.filter((candidate) => candidate.kind === 's3')) {
       const row = this.bucketRow(place.name);
-      row.update({ name: `${position(place)}. ${place.name}`, used: true, heldBytes: place.heldBytes, targetBytes: place.targetBytes, amount: place.targetBytes });
+      row.update({ name: `${position(place)}. ${place.name}`, used: true, heldBytes: place.heldBytes, targetBytes: place.targetBytes, amount: place.targetBytes, detail: StoragePlacesPanel.transferText(place) });
       row.budget.value = place.readBudget;
       row.forget.hidden = true;
       rows.push(row);
@@ -336,6 +338,33 @@ export class StoragePlacesPanel {
     // Rows move only when the order changed, so one being typed in keeps its focus.
     const wanted = rows.map((row) => row.element);
     if (wanted.length !== list.children.length || wanted.some((element, index) => list.children[index] !== element)) list.replaceChildren(...wanted);
+  }
+
+  // Mining a whole partition reads both recall ranges each step: about 20 chunks, once a second.
+  static FULL_PARTITION_CHUNKS_PER_SECOND = 20;
+  static RATES_EVERY_MS = 5000;
+
+  /**
+   * A bucket's rates over the last two minutes (TransferStats, from its S3Client): up and
+   * down while busy, how long a read takes, and how many chunks a second mining could read
+   * at that pace, `concurrency` at a time, against what a whole partition needs.
+   */
+  static transferText(place) {
+    const transfers = place.store.client?.transfers;
+    if (!transfers) return '';
+    const up = transfers.summary('up');
+    const down = transfers.summary('down');
+    const rate = (summary) => (summary.bytesPerSecond === null ? 'none yet' : `${PageView.formatBytes(summary.bytesPerSecond)}/s`);
+    const failures = up.failures + down.failures ? `; ${up.failures + down.failures} failed (see the Activity log)` : '';
+    const parts = [`In the last two minutes: uploads ${rate(up)}, downloads ${rate(down)} while busy${failures}.`];
+    if (down.msPerRequest !== null) {
+      const concurrency = place.store.concurrency ?? 1;
+      const byLatency = concurrency / (down.msPerRequest / 1000);
+      const byBandwidth = down.bytesPerSecond ? down.bytesPerSecond / ConsensusConstants.DATA_CHUNK_SIZE : byLatency;
+      const chunksPerSecond = Math.min(byLatency, byBandwidth);
+      parts.push(`A read takes about ${Math.round(down.msPerRequest)} ms, so mining could read about ${chunksPerSecond.toFixed(1)} chunks a second from it, ${concurrency} at a time (a whole partition needs about ${StoragePlacesPanel.FULL_PARTITION_CHUNKS_PER_SECOND}).`);
+    }
+    return parts.join(' ');
   }
 
   /** Where the held chunks were saved, for messages: "in this browser", "in weave at s3…", or "in 2 places". */

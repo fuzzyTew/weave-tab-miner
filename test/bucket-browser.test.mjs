@@ -71,6 +71,7 @@ class BucketBrowserTest extends TestCase {
       const listed = await places();
       this.report('this browser and two buckets are in use at once, in order, each with its own amount',
         (await page.isChecked('#browserPlaceInput')) && listed.length === 3 && /^1\. This browser/.test(listed[0]) && /^2\. weave\/weave at.*of 100(\.0)? GiB/.test(listed[1]) && /^3\. weave\/other at.*of 2(\.0)? GiB/.test(listed[2]), listed.join(' | '));
+      this.report('a bucket\'s row shows its rates, and how many chunks a second mining could read from it', /downloads [\d.]+ (B|KiB|MiB)\/s while busy/.test(listed[1]) && /could read about [\d.]+ chunks a second/.test(listed[1]), listed[1].slice(listed[1].indexOf('In the last')));
       const parts = await page.$$eval('#storagePlaces > li', (items) => items.map((item) => ['input[type=checkbox]', 'meter', 'input[type=range]', 'input[type=number]'].every((part) => item.querySelector(part))));
       this.report('every place\'s row has the same parts: in use, meter, slider, typed amount', parts.every(Boolean), parts.join());
       const remembered = await page.evaluate(() => localStorage.getItem('weave-tab-miner.storage-places'));
