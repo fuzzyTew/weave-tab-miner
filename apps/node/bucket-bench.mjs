@@ -2,7 +2,7 @@
 // chunk-sized test objects, reads them back at rising concurrency, and reports each step's read
 // time, MiB/s, reads a second, and how often the service said to slow down. Then deletes them.
 //
-//   node apps/node/bucket-bench.mjs s3://bucket/prefix [--objects 256] [--concurrency 8,32,128]
+//   node apps/node/bucket-bench.mjs s3://bucket/prefix [--objects 256] [--writes 32,128] [--concurrency 8,32,128]
 //
 // The key, endpoint and region come from the environment, as the Node miner's:
 // AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, WEAVE_S3_ENDPOINT, WEAVE_S3_REGION.
@@ -14,10 +14,11 @@ class BucketBench {
    * `client` is an S3Client whose fetch is counted (statusCounts: HTTP status -> count, so
    * 503 "slow down" answers show even though the client retries them). `objectCount`
    * objects of `objectBytes` (a packed chunk's size) are written under `prefix`, each read
-   * once per entry of `concurrencies`.
+   * once per entry of `concurrencies`, after being written once per entry of
+   * `writeConcurrencies` (the last write is what is read).
    */
-  constructor({ client, prefix, statusCounts, objectCount = 256, objectBytes = 256 * 1024, concurrencies = [8, 32, 128] }) {
-    Object.assign(this, { client, prefix, statusCounts, objectCount, objectBytes, concurrencies });
+  constructor({ client, prefix, statusCounts, objectCount = 256, objectBytes = 256 * 1024, concurrencies = [8, 32, 128], writeConcurrencies = [32] }) {
+    Object.assign(this, { client, prefix, statusCounts, objectCount, objectBytes, concurrencies, writeConcurrencies });
     this.keys = Array.from({ length: objectCount }, (_, index) => `${prefix}bench-${Date.now()}/${index}`);
   }
 
@@ -46,8 +47,10 @@ class BucketBench {
     for (let offset = 0; offset < object.length; offset += body.length) object.set(body.subarray(0, Math.min(body.length, object.length - offset)), offset);
     console.log(`${this.objectCount} objects of ${this.objectBytes / 1024} KiB under ${this.prefix || '(top)'} at ${this.client.endpoint}`);
     try {
-      this.client.transfers = new TransferStats({ windowMs: 3_600_000 });
-      this.report('write, 32 at a time', await this.forEachKey(32, (key) => this.client.put(key, object)), this.client.transfers, 'up');
+      for (const concurrency of this.writeConcurrencies) {
+        this.client.transfers = new TransferStats({ windowMs: 3_600_000 });
+        this.report(`write, ${concurrency} at a time`, await this.forEachKey(concurrency, (key) => this.client.put(key, object)), this.client.transfers, 'up');
+      }
       for (const concurrency of this.concurrencies) {
         this.client.transfers = new TransferStats({ windowMs: 3_600_000 });
         this.report(`read, ${concurrency} at a time`, await this.forEachKey(concurrency, (key) => this.client.get(key)), this.client.transfers, 'down');
@@ -75,7 +78,7 @@ class BucketBench {
       };
       const client = new S3Client({ endpoint: process.env.WEAVE_S3_ENDPOINT, region: process.env.WEAVE_S3_REGION, bucket: target[1], accessKeyId: process.env.AWS_ACCESS_KEY_ID, secretAccessKey: process.env.AWS_SECRET_ACCESS_KEY, fetchImpl });
       const prefix = target[2] && !target[2].endsWith('/') ? `${target[2]}/` : target[2];
-      await new BucketBench({ client, prefix, statusCounts, objectCount: Number(option('objects', 256)), concurrencies: option('concurrency', '8,32,128').split(',').map(Number) }).run();
+      await new BucketBench({ client, prefix, statusCounts, objectCount: Number(option('objects', 256)), writeConcurrencies: option('writes', '32').split(',').map(Number), concurrencies: option('concurrency', '8,32,128').split(',').map(Number) }).run();
     } catch (error) {
       console.error(`error: ${error.message}`);
       process.exitCode = 1;

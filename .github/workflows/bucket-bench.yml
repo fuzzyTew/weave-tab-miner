@@ -14,6 +14,9 @@ on:
       objects:
         description: "How many 256 KiB test objects"
         default: "256"
+      writes:
+        description: "Writes at a time, comma-separated"
+        default: "32,128"
       concurrency:
         description: "Reads at a time, comma-separated"
         default: "8,32,128,256"
@@ -37,10 +40,11 @@ jobs:
           B2_APPLICATION_KEY_ID: ${{ secrets.B2_KEY_ID }}
           B2_APPLICATION_KEY: ${{ secrets.B2_APPLICATION_KEY }}
       - name: Measure
-        run: node apps/node/bucket-bench.mjs "s3://$BUCKET/bench" --objects "$OBJECTS" --concurrency "$CONCURRENCY"
+        run: node apps/node/bucket-bench.mjs "s3://$BUCKET/bench" --objects "$OBJECTS" --writes "$WRITES" --concurrency "$CONCURRENCY"
         env:
           BUCKET: ${{ inputs.bucket }}
           OBJECTS: ${{ inputs.objects }}
+          WRITES: ${{ inputs.writes }}
           CONCURRENCY: ${{ inputs.concurrency }}
           AWS_ACCESS_KEY_ID: ${{ secrets.B2_KEY_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.B2_APPLICATION_KEY }}
