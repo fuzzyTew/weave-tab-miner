@@ -8,6 +8,7 @@ import { DataItem, TurboUploader } from '../../src/wallet/bundle.js';
 import { ArweaveWallet } from '../../src/wallet/wallet.js';
 import { BundledResources } from './resources.js';
 import { GroupPanel } from './group-panel.js';
+import { StoragePlacesPanel } from './storage-places-panel.js';
 
 export class AccountPanel {
   /**
@@ -56,12 +57,16 @@ export class AccountPanel {
     this.setAccountStatus('Keep this passphrase somewhere safe (written down, or in a password manager): it is the only way to open the backup. Then back up, or save the account file.');
   }
 
-  /** What the account holds: { memberKey (hex), keyShares: { formation id: share } }. */
+  /**
+   * What the account holds: { memberKey (hex), keyShares: { formation id: share }, buckets:
+   * [storage place settings, with their keys where known] }, so a restore brings back the
+   * cloud membership, the pool key shares and where the chunks are kept.
+   */
   async accountContents() {
     await this.loadMemberKey();
     const keyShares = {};
     for (const name of await this.poolSecrets.keys('share/')) keyShares[name.slice('share/'.length)] = await this.poolSecrets.get(name);
-    return { memberKey: Bytes.toHex(this.memberKey.secretKey), keyShares };
+    return { memberKey: Bytes.toHex(this.memberKey.secretKey), keyShares, buckets: this.bucketSettingsWithKeys };
   }
 
   /** The passphrase typed, derived; null (and says why) when there is none. */
@@ -135,7 +140,7 @@ export class AccountPanel {
     setTimeout(() => URL.revokeObjectURL(link.href), 10_000);
     this.setAccountStatus(contents.sealed
       ? 'Saved, sealed under your passphrase: the file and the passphrase together bring the account back.'
-      : 'Saved without a passphrase: anyone with this file can act as you in the cloud, so keep it private (or type a passphrase and save again to seal it).');
+      : 'Saved without a passphrase: anyone with this file can act as you in the cloud and use your buckets\' keys, so keep it private (or type a passphrase and save again to seal it).');
   }
 
   /** "Restore from passphrase": the newest sealed backup under the passphrase's ID, from Arweave. */
@@ -175,11 +180,15 @@ export class AccountPanel {
   }
 
   /** Puts a restored account in this browser (its shares beside any held here) and reloads, so this tab speaks as it. */
-  async installAccount({ memberKey, keyShares = {} }) {
+  async installAccount({ memberKey, keyShares = {}, buckets = [] }) {
     if (!/^[0-9a-f]{64}$/.test(memberKey ?? '')) throw new Error('the account holds no member key');
     for (const [formationId, share] of Object.entries(keyShares)) await this.poolSecrets.put(`share/${formationId}`, share);
     if (!(await this.cloudRecords.put(GroupPanel.MEMBER_KEY, memberKey))) throw new Error('this browser would not keep the member key');
-    this.setAccountStatus(`Restored: ${Object.keys(keyShares).length} share(s) of pool keys. Reloading to continue as this member…`);
+    // Buckets join those here; their keys stay for this tab's session unless they were remembered before.
+    const known = new Set(this.bucketSettingsWithKeys.map((settings) => StoragePlacesPanel.bucketPlaceName(settings)));
+    this.rememberedBuckets.push(...buckets.filter((settings) => settings.endpoint && !known.has(StoragePlacesPanel.bucketPlaceName(settings))));
+    this.rememberStoragePlaces();
+    this.setAccountStatus(`Restored: ${Object.keys(keyShares).length} share(s) of pool keys and ${buckets.length} bucket(s). Reloading to continue as this member…`);
     setTimeout(() => location.reload(), 1500);
   }
 }

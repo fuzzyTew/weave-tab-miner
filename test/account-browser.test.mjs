@@ -1,13 +1,15 @@
 // test/account-browser.test.mjs — the built page's account: kept in the browser with nothing
 // asked; a generated passphrase is strong; backed up sealed through Turbo (a stand-in here,
 // answering as Turbo and a gateway do) and restored from the passphrase alone in another
-// browser, which then speaks as the same member; and a plain account file restores too.
+// browser, which then speaks as the same member and keeps its chunks in the same bucket (key
+// included, sealed); and a plain account file restores too.
 // Run: node test/account-browser.test.mjs [path to the built page]   (PLAYWRIGHT_* as in scripts/browser-harness.mjs)
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { readFileSync } from 'node:fs';
 import { BrowserHarness } from '../scripts/browser-harness.mjs';
 import { DataItem } from '../src/wallet/bundle.js';
+import { FakeS3Server } from './fake-s3-server.mjs';
 import { TestCase } from './test-case.mjs';
 
 class AccountBrowserTest extends TestCase {
@@ -55,6 +57,8 @@ class AccountBrowserTest extends TestCase {
     const pageUrl = `http://127.0.0.1:${server.address().port}/#peers`;
     const browser = await BrowserHarness.launch();
     const items = [];
+    const bucket = new FakeS3Server();
+    const endpoint = await bucket.listen();
     try {
       const first = await BrowserHarness.returningVisitor(browser);
       await AccountBrowserTest.standInArweave(first, items);
@@ -68,6 +72,13 @@ class AccountBrowserTest extends TestCase {
         request.onsuccess = () => { const get = request.result.transaction('records').objectStore('records').get('weave-tab-miner.member-key'); get.onsuccess = () => resolve(get.result ?? null); get.onerror = () => resolve(null); };
         request.onerror = () => resolve(null);
       }));
+      // A bucket, so the backup carries where chunks are kept, with its key.
+      await page.click('[data-nav="storage"]');
+      await page.click('#addBucketDetails summary');
+      for (const [field, value] of [['#bucketEndpointInput', endpoint], ['#bucketRegionInput', 'auto'], ['#bucketNameInput', 'weave'], ['#bucketKeyIdInput', 'id'], ['#bucketSecretInput', 'secret']]) await page.fill(field, value);
+      await page.click('#addBucketButton');
+      await page.waitForFunction(() => /^Added/.test(document.getElementById('bucketStatus').textContent), null, { timeout: 15_000 }).catch(() => {});
+      await page.click('[data-nav="peers"]');
       await page.click('#makePassphraseButton');
       const passphrase = await page.inputValue('#accountPassphraseInput');
       this.report('a generated passphrase is shown, with its strength', /^(\w{6} ){5}\w{6}$/.test(passphrase) && /bits\. Long enough/.test(await page.textContent('#accountPassphraseStrength')), passphrase);
@@ -95,6 +106,8 @@ class AccountBrowserTest extends TestCase {
         request.onsuccess = () => { const get = request.result.transaction('records').objectStore('records').get('weave-tab-miner.member-key'); get.onsuccess = () => resolve(get.result ?? null); };
       }));
       this.report('in another browser, the passphrase alone restores the same member', restored === original, `${restored?.slice(0, 8)} vs ${original?.slice(0, 8)}`);
+      await other.waitForFunction(() => /weave\/weave at .*held of/.test(document.getElementById('storagePlaces')?.textContent ?? ''), null, { timeout: 30_000 }).catch(() => {});
+      this.report('and keeps its chunks in the same bucket, connected with the key the backup carried', /weave\/weave at .*held of/.test(await other.textContent('#storagePlaces')), (await other.textContent('#storagePlaces')).slice(0, 120));
 
       const third = await (await BrowserHarness.returningVisitor(browser)).newPage();
       await third.goto(pageUrl);
@@ -108,6 +121,7 @@ class AccountBrowserTest extends TestCase {
     } finally {
       await browser.close();
       server.close();
+      bucket.close();
     }
     this.finish();
   }
