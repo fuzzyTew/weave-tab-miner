@@ -23,6 +23,11 @@ export class BucketedChunkStore {
     this.indexes = new Map(); // address -> BucketSet, once read
   }
 
+  /** Chunks below the strict data split threshold are not kept (ChunkStoreSet sends them elsewhere). */
+  get keepsUnalignedChunks() {
+    return false;
+  }
+
   /** The address's saved-chunk index: { buckets: BucketSet, unalignedEnds: (none here) }. */
   async savedIndex(address) {
     if (!this.indexes.has(address)) this.indexes.set(address, BucketSet.fromPages(await this.readIndexPages(address)));
