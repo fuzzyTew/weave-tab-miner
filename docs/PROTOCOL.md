@@ -1,0 +1,168 @@
+# The mining cloud's protocol
+
+How browser tabs and servers mine Arweave together as one pool, with nobody in charge:
+what they say to each other, what they agree on, and who can do what with the pool's
+money. Each part names the code that carries it out. Design reasons and measurements are
+in [GROUP-MINING.md](GROUP-MINING.md); hosting is in [HOSTING.md](HOSTING.md).
+
+## 1. Members and how they reach each other
+
+- **A member** is a browser tab or a server with a **member key**: a secp256k1 key kept in
+  that browser (IndexedDB) or on that machine. Its id is the key's public key, in hex.
+  The member key signs what the member says; it holds no money.
+- **Meeting.** Members of a cloud named `name` find each other through Nostr relays
+  (`TrysteroMesh`; the room is the cloud's name, which is also its password), then link
+  directly over WebRTC. Members that cannot link directly reach each other through members
+  that can, or through an optional cloud server (`RelayMesh`, `CloudServer`).
+- **Every message is signed** by its sender's member key and carries a sequence number,
+  so it cannot be forged or replayed (`AuthenticatedMesh`). A message for one member is
+  also **sealed**: encrypted (AES-GCM) under a key only the two members can derive (ECDH of
+  their member keys). Relays carry sealed messages without reading them.
+- **Channels.** Over those links, members open named channels among a list of members
+  (`ChannelMux`): the key-making and signing protocols each run on one.
+
+## 2. The cloud's log
+
+Members keep one shared record: the **log**, a set of signed events (`CloudLog`).
+
+```
+event  = { signed: JSON text, signature: base64url (secp256k1, recoverable) }
+signed = { author: member id, seq: number, at: milliseconds, kind, data }
+```
+
+- An event is genuine when its signature recovers its author's key. A member's events are
+  told apart by `seq`; a repeated `(author, seq)` is the same event. Events over 8 KiB are
+  refused, so a log stays small enough for every member to keep.
+- Members pass the log on to each other (`CloudLogSync`): a member joining gets everything
+  its peers hold, and each new event spreads to all. Each member keeps its copy in
+  IndexedDB, so a cloud survives every tab closing; a cloud server, if any, keeps one more.
+- The log is **not a consensus ledger**: two members can briefly hold different events.
+  Every rule below is computed from the events a member holds, and is written so that
+  members converge once they hold the same events.
+
+Kinds of event:
+
+| kind | data | meaning |
+|---|---|---|
+| `joined` | `{ name }` | a member arrived |
+| `status` | `{ chunksHeld, mining }` | what a member says of itself (shown as self-reported) |
+| `share` | a share claim (section 3) | a piece of mining work |
+| `ready` | `{}` | offers to hold a share of the pool key (section 4) |
+| `propose` | `{ formationId, members, threshold }` | a committee to make a pool key |
+| `keymade` | `{ formationId, address, publicKey }` | a member's share is made; the key it found |
+
+## 3. Shares: recording the work
+
+Mining is a lottery: each hash has a tiny chance of winning a block. A **share** is a
+hash that was merely lucky enough to count as evidence of work: it falls in the top
+1-in-`odds` of all hashes (`Miner.isShare`). A member mining for the pool's address
+records each share in the log (`CloudShare`):
+
+```
+claim = { address, height, step, partition, nonce, kind: "H1" | "H2",
+          recallByte1, recallByte2, hash, odds, vdfOutput, seed,
+          partitionUpperBound, networkDiff, rewardWinston }
+```
+
+- **Odds** are each member's own, a power of two, at least 64, chosen from how many hashes
+  it makes a step so that it records about one share in 20 steps. A member holding much
+  data does not flood the log.
+- **Value.** A share stands for `odds` hashes, so on average it is worth
+  `rewardWinston × P(a hash of this kind wins a block at networkDiff) × odds`, where H1 (one
+  chunk) and H2 (two chunks) hashes have different chances.
+- **Checking.** Every member refuses a claim for another address, from a VDF step more than
+  120 steps from its own, with odds that are not a power of two, or whose hash is not a
+  share at its odds. A member that saw the step checks its VDF output; one on the same block
+  checks its seed, bound and difficulty; one holding the same chunks recomputes the hash
+  itself (`Miner.hashesAt`, the same code that mines). A claim that passes everything a
+  member could check is **verified** there; one it could only partly check is counted as
+  **unverified**. Each member shows both counts.
+
+## 4. The pool key: who holds the money
+
+The pool mines to one address, the **pool key**'s. No one holds that key. It exists only
+as **shares** held by a committee of members, any majority of whom can sign together
+(section 7), and it is formed from the log (`PoolFormation`, `PoolMember`):
+
+1. A member willing to hold a share first makes its **primes** (minutes of work, once, in
+   a worker), then says `ready`, and says it again every few minutes while it stays.
+2. When no pool key exists, or too few of its holders are still ready to sign with it,
+   the ready member with the **lowest id** proposes a committee: up to 5 ready members,
+   those with the most shares first (ties by id), signing threshold a **majority**
+   (`floor(n/2) + 1`), at least 2 members.
+3. The members named run **key making** together on the channel `pool/<formationId>`, each
+   ending with its own share of the key, and say `keymade` with the key's address.
+4. The key is the pool's once **every** member named has said `keymade` with **one**
+   address: each computed it from its own share, so their agreement is the check.
+
+Rules that keep this from going wrong:
+
+- Members follow the fresh proposal by the lowest id; two proposals at once settle on one.
+- A proposal made before the latest key finished is stale: it is not followed, and its key
+  does not count. The first key to finish stands, so members do not move twice.
+- A key is **not re-made merely because more members are ready**: a new key is a new
+  address, and every member repacks its data for it. It is re-made only when it could no
+  longer sign.
+- A member named by a proposal that went stale without its `keymade` is left out until it
+  says `ready` again, so a member that went away is not chosen again and again.
+
+Until the first pool key forms, members mine for the **shared key** that comes with the
+page, whose keyfile is public: shares are recorded, but anyone can spend what it earns.
+
+## 5. Mining and signing blocks
+
+- Once a pool key exists, a member mining for the cloud mines for its address: its data
+  is repacked for that address (Arweave's packing is per address).
+- A member that finds a block builds it (`PublishingNode`) and asks a holder of the pool
+  key to sign it (`RemoteBlockKey`). That holder runs the signing protocol with enough other
+  holders to reach the threshold (`PoolSigningService` over `ThresholdBlockParty`).
+- **Each signing holder checks the block before signing**: its solution against the block
+  it follows (`BlockSolutionCheck`), and never a second block at one height (the
+  double-signing guard). It signs the block itself, not a bare hash, so it knows what it
+  signs.
+- The finder posts the signed block to Arweave nodes. Its reward goes to the pool key.
+
+## 6. Paying members
+
+Being built: payouts from the pool key by each member's recorded shares, under
+`ShareLedger`'s rules (pay part of each share's value at once, never spend seed money
+dry, take no cut while seed money or donations cover the work, let members withdraw).
+This section will say exactly how once it works.
+
+## 7. The threshold library: how a key can exist without anyone holding it
+
+The pool key is an ordinary Arweave key on the network: blocks it signs are ordinary
+signatures. What is unusual is how it is held. The library is **CGGMP** threshold ECDSA
+(the `cggmp24` Rust crate by Dfns, built to WebAssembly in `threshold/cggmp24-wasm`,
+vendored in `vendor/threshold-cggmp24`, wrapped by `Cggmp24Engine`).
+
+- **Key shares.** In key making, each of `n` members picks secret numbers and the members
+  exchange commitments and proofs. Each ends with a **share** of a secret key that no one,
+  at any point, ever holds whole. The public key, and so the address, comes out the same
+  for all.
+- **Threshold signing.** Any `t` of the `n` holders can sign together: each computes a
+  partial signature from its share, and the partials combine into one ordinary signature.
+  Fewer than `t` learn nothing usable and can sign nothing.
+- **Primes and aux info.** The protocol's proofs need each member to have a Paillier key,
+  built from two large safe primes. Finding those primes is the slow part (about 4 minutes
+  of one core in WebAssembly), so a member makes them once, ahead of time, and keeps them.
+- **Presignatures.** Most of signing's work does not depend on what is signed, so holders
+  can do it ahead (a **presignature**), and a signature then takes one round. Presigning
+  for `t` signers takes each about 1.2 s per other signer natively, about 8.5 times that
+  in WebAssembly, which is what limits how large `t` can usefully be.
+- **Identifiable abort.** If a holder sends a bad partial signature, the others can name
+  it, with evidence anyone can check (`MisconductEvidence`). A holder that cheats in
+  signing is caught, not merely stopped.
+- **What it does not stop.** `t` holders acting together can sign anything, and nothing in
+  the math can tell which `t` did it. That is why the threshold is a majority, why each
+  holder checks what it signs, and why committees are re-formed (GROUP-MINING.md discusses
+  recovering from a theft by a threshold).
+
+## 8. Trust, and what is not yet built
+
+- Members are trusted to follow the protocol. A member who stalls key making only delays
+  it; spending needs a majority of the committee; every holder checks blocks before
+  signing; shares are checked by every member that can check them.
+- Not yet built: payouts (section 6), agreement on shares beyond the gossiped log (a
+  sharechain), committees chosen by more than share counts (history, rotation), and keeping
+  the log on Arweave itself so it outlasts every member.
