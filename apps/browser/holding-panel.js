@@ -587,13 +587,17 @@ export class HoldingPanel {
   /** A ChunkFiller for this identity and storage, reporting to the page and saving to this browser. */
   chunkFiller() {
     return new ChunkFiller({
+      // Packing entropies kept between batches (EntropyCache: 256 MiB); a device reporting under 4 GB goes without.
+      entropyCacheEntries: (navigator.deviceMemory ?? 8) >= 4 ? 32 : 0,
       gateway: this.gateway, network: this.network, identity: this.identity, entropySource: this.entropySource, storage: this.storage,
       save: (entries) => this.saveChunks(entries),
       onProgress: (progress, heldSoFar) => this.showFetchProgress(progress, heldSoFar),
       onSkip: (weaveByte, error) => this.view.log(`skipping the chunk at byte ${weaveByte}: no source had it (${error.message.split('\n')[1] ?? error.message})`, 'warn'),
       onPackProgress: (done, total) => this.packingProgress(done, total),
       onBatchHeld: ({ count, seconds }) => {
-        this.view.setText('packStatus', `Packed ${count} chunk${count === 1 ? '' : 's'} in ${seconds.toFixed(0)} s${this.usingRealRandomx ? '' : ' with stand-in packing, which is not saved'}.`);
+        // Packing sets the pace of filling: fetching runs one batch ahead of it, no further.
+        const rate = PageView.formatBytes(count * ConsensusConstants.DATA_CHUNK_SIZE / Math.max(seconds, 0.001));
+        this.view.setText('packStatus', `Packed ${count} chunk${count === 1 ? '' : 's'} in ${seconds.toFixed(0)} s, ${rate}/s${this.usingRealRandomx ? '' : ' with stand-in packing, which is not saved'}. Packing sets the pace: fetching waits for it.`);
         this.view.log(`packed ${count} chunks for ${this.identity.address.slice(0, 8)}…`, 'good');
       },
     });
