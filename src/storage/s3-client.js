@@ -12,14 +12,19 @@ export class S3Client {
    * application key's id and key). Buckets are addressed by path (endpoint/bucket/key),
    * which every S3-compatible service accepts. `fetchImpl` and `now` are for tests.
    *
+   * A request that has no answer within `timeoutMs` fails, naming the wait, rather than
+   * hanging whatever waits on it. One the service says to try again (5xx, 429: B2 answers
+   * 503 when busy) or that timed out or lost its connection is tried up to `attempts`
+   * times, `retryDelayMs` doubling between tries, as AWS's own clients do.
+   *
    * Signing follows AWS Signature Version 4 for a payload sent in one piece: a canonical
    * request (method, path, query, the signed headers, the payload's SHA-256), hashed into
    * a string to sign, signed with a key derived by HMAC-SHA256 from the secret, the date,
    * the region and the service. test/s3-chunk-store.test.mjs checks it against AWS's
    * published "GET Object" example.
    */
-  constructor({ endpoint, bucket, region, accessKeyId, secretAccessKey, fetchImpl = globalThis.fetch.bind(globalThis), now = () => new Date() }) {
-    Object.assign(this, { endpoint: endpoint.replace(/\/+$/, ''), bucket, region, accessKeyId, secretAccessKey, fetchImpl, now });
+  constructor({ endpoint, bucket, region, accessKeyId, secretAccessKey, fetchImpl = globalThis.fetch.bind(globalThis), now = () => new Date(), timeoutMs = 60_000, attempts = 3, retryDelayMs = 1000 }) {
+    Object.assign(this, { endpoint: endpoint.replace(/\/+$/, ''), bucket, region, accessKeyId, secretAccessKey, fetchImpl, now, timeoutMs, attempts, retryDelayMs });
   }
 
   /** HMAC-SHA256 (RFC 2104): SHA-256 keyed by inner and outer pads, for SigV4's key derivation. */
@@ -61,16 +66,47 @@ export class S3Client {
     return { ...all, authorization: `AWS4-HMAC-SHA256 Credential=${this.accessKeyId}/${scope},SignedHeaders=${names.join(';')},Signature=${signature}` };
   }
 
-  async request(method, key, { body = null, headers = {}, query = {} } = {}) {
+  /**
+   * The response (null for 404), after up to `attempts` tries; throws with every try's
+   * reason, as the last try's kind of error (a TypeError when the browser refused or lost
+   * the connection, which is how a missing CORS rule shows).
+   */
+  async request(method, key, options = {}) {
+    const reasons = [];
+    let last = null;
+    for (let attempt = 1; attempt <= this.attempts; attempt++) {
+      try {
+        return await this.requestOnce(method, key, options);
+      } catch (error) {
+        reasons.push(error.message);
+        last = error;
+        if (!error.retryable || attempt === this.attempts) break;
+        await new Promise((resolve) => setTimeout(resolve, this.retryDelayMs * 2 ** (attempt - 1)));
+      }
+    }
+    if (reasons.length === 1) throw last;
+    throw new last.constructor(`${reasons.at(-1)} (after ${reasons.length} tries: ${reasons.slice(0, -1).join('; ')})`, { cause: last });
+  }
+
+  /** One try: the response, null for 404, or an error marked `retryable` when trying again may help. */
+  async requestOnce(method, key, { body = null, headers = {}, query = {} } = {}) {
     const url = new URL(`${this.endpoint}/${this.bucket}/${S3Client.uriEncode(key, true)}`);
     // URLSearchParams writes spaces as +; S3 signs %20, so the query is written as signed.
     url.search = Object.keys(query).sort().map((name) => `${S3Client.uriEncode(name, false)}=${S3Client.uriEncode(String(query[name]), false)}`).join('&');
     const payload = body ?? new Uint8Array(0);
     const signed = this.signedHeaders({ method, host: url.host, path: `/${this.bucket}/${key}`, query, headers, payloadHash: Bytes.toHex(Sha256.hash(payload)) });
     delete signed.host; // fetch sets it
-    const response = await this.fetchImpl(url, { method, headers: signed, body: body ?? undefined });
+    let response;
+    try {
+      // The signal covers reading the body too, which get() does after this returns.
+      response = await this.fetchImpl(url, { method, headers: signed, body: body ?? undefined, signal: AbortSignal.timeout(this.timeoutMs) });
+    } catch (error) {
+      const timedOut = error.name === 'TimeoutError' || error.name === 'AbortError';
+      if (timedOut) throw Object.assign(new Error(`S3 ${method} ${key}: no answer within ${this.timeoutMs / 1000} s`), { retryable: true, cause: error });
+      throw Object.assign(new TypeError(`${error.message} (${method} ${key})`), { retryable: true, cause: error });
+    }
     if (response.status === 404) return null;
-    if (!response.ok) throw new Error(`S3 ${method} ${key}: ${response.status} ${(await response.text()).slice(0, 300)}`);
+    if (!response.ok) throw Object.assign(new Error(`S3 ${method} ${key}: ${response.status} ${(await response.text()).slice(0, 300)}`), { retryable: response.status >= 500 || response.status === 429 });
     return response;
   }
 

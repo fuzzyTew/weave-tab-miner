@@ -1,0 +1,43 @@
+// test/s3-client-retry.test.mjs — S3Client never hangs and rides out a busy service: a request
+// with no answer fails within its timeout, naming the wait; a 503 is tried again and then
+// succeeds; a 403 is not tried again; a refused connection stays a TypeError (how a missing
+// CORS rule shows in a browser). Time is scaled down: 50 ms timeouts, 1 ms between tries.
+// Run: node test/s3-client-retry.test.mjs
+import { S3Client } from '../src/storage/s3-client.js';
+import { TestCase } from './test-case.mjs';
+
+class S3ClientRetryTest extends TestCase {
+  static client(fetchImpl) {
+    return new S3Client({ endpoint: 'https://s3.example.com', bucket: 'b', region: 'r', accessKeyId: 'id', secretAccessKey: 'secret', fetchImpl, timeoutMs: 50, retryDelayMs: 1 });
+  }
+
+  async run() {
+    let calls = 0;
+    // Node does not wait on AbortSignal.timeout's timer, so the stand-in keeps a timer of its own until aborted, as a real socket would.
+    const hanging = S3ClientRetryTest.client((url, { signal }) => {
+      calls++;
+      const held = setTimeout(() => {}, 10_000);
+      return new Promise((resolve, reject) => signal.addEventListener('abort', () => { clearTimeout(held); reject(signal.reason); }));
+    });
+    const started = performance.now();
+    const silent = await hanging.get('k').then(() => 'answered', (error) => error.message);
+    this.report('a request with no answer fails within its timeouts, naming the wait', /no answer within 0.05 s/.test(silent) && calls === 3 && performance.now() - started < 1000, `${silent} (${calls} tries)`);
+
+    calls = 0;
+    const busy = S3ClientRetryTest.client(async () => (++calls < 3 ? new Response('SlowDown', { status: 503 }) : new Response(new Uint8Array([7]), { status: 200 })));
+    const bytes = await busy.get('k');
+    this.report('a busy service (503) is tried again until it answers', bytes?.[0] === 7 && calls === 3);
+
+    calls = 0;
+    const refused = S3ClientRetryTest.client(async () => { calls++; return new Response('InvalidAccessKeyId', { status: 403 }); });
+    const denied = await refused.get('k').then(() => 'answered', (error) => error.message);
+    this.report('a refusal (403) is not tried again', calls === 1 && /403 InvalidAccessKeyId/.test(denied), denied);
+
+    const blocked = S3ClientRetryTest.client(async () => { throw new TypeError('Failed to fetch'); });
+    const error = await blocked.get('k').catch((caught) => caught);
+    this.report('a connection the browser refused stays a TypeError, with every try named', error instanceof TypeError && /after 3 tries/.test(error.message), error.message);
+    this.finish();
+  }
+}
+
+await new S3ClientRetryTest().run();
