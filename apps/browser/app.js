@@ -239,6 +239,8 @@ class BrowserNodeApp {
     this.startHelp();
     this.startShell();
     onClick('quickStartButton', this.quickStart);
+    onClick('lookForVdfAgainButton', this.quickStart);
+    onClick('mineWithLocalStepsButton', this.mineWithLocalSteps);
     onClick('sharedKeyButton', this.useSharedKey);
     onClick('verifySampleButton', this.verifyAgainstSample);
     onClick('bringChunksButton', this.bringChunksFromWebsite);

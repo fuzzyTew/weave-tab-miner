@@ -224,6 +224,15 @@
       <strong id="solutionTitle">Solution found!</strong>
       <span id="solutionDetail"></span>
     </div>
+    <section class="reminder local-steps-warning" id="localStepsWarning" hidden>
+      <h3>No VDF server answered, so mining has not started</h3>
+      <p class="stage-note">Without a server, this tab would compute the network's clock (VDF steps) itself. That takes a whole CPU core and runs about 20 times slower than the network, so solutions would come rarely and arrive too late to publish.</p>
+      <ul class="alternatives" id="localStepsFixes"></ul>
+      <div class="row">
+        <button id="lookForVdfAgainButton" class="primary" type="button">Look for a server again</button>
+        <button id="mineWithLocalStepsButton" type="button">Mine with steps computed here anyway</button>
+      </div>
+    </section>
     <section class="reminder share-request" id="shareRequest" hidden>
       <h3>A copy of this page asked for your saved chunks</h3>
       <p class="stage-note" id="shareRequestNote">—</p>

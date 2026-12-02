@@ -31,18 +31,46 @@ export class QuickStartPanel {
     list.append(item);
   }
 
-  /** Picks the first VDF server that answers, or computing steps here when none does. */
+  /**
+   * Picks the first VDF server that answers. Returns false when none does: steps computed here
+   * fall far behind the network, so the caller asks the person before mining on them.
+   */
   async chooseVdfServer() {
     this.quickStartStage('Looking for a VDF server…');
     const client = new VdfServerClient({ baseUrls: this.vdfServerCandidates(), log: () => {} });
     if (await client.findServer()) {
       this.view.elements.vdfModeServer.checked = true;
+      this.view.elements.localStepsWarning.hidden = true;
       this.quickStartStage(`VDF steps from ${client.serverUrl}`, 'done');
-      return;
+      return true;
     }
+    this.quickStartStage('No VDF server answered; mining waits for your choice (see the warning above)', 'failed');
+    this.showLocalStepsWarning();
+    return false;
+  }
+
+  /** The warning shown instead of mining on steps computed here, listing what would fix it on this page. */
+  showLocalStepsWarning() {
+    const fixes = [];
+    if (PeerAccess.blockedReason()) {
+      fixes.push('Allow "insecure content" for this site in the browser\'s site settings, then reload: the public VDF servers speak plain http, which an https page cannot reach otherwise.');
+      fixes.push('Or save this page and open the saved file: a downloaded copy can reach them directly.');
+    }
+    fixes.push('Move to a network that reaches the VDF servers; some networks block them.');
+    fixes.push('Not built yet: a peer in the cloud with a VDF server or an open Arweave node could pass its steps on to everyone else.');
+    const list = this.view.elements.localStepsFixes;
+    list.replaceChildren(...fixes.map((text) => Object.assign(document.createElement('li'), { textContent: text })));
+    this.view.elements.localStepsWarning.hidden = false;
+    this.view.log('quick start: no VDF server answered; not mining on steps computed here until asked', 'warn');
+  }
+
+  /** The person chose to mine on steps computed in this tab, knowing they fall behind. */
+  async mineWithLocalSteps() {
+    this.view.elements.localStepsWarning.hidden = true;
     this.view.elements.vdfModeLocal.checked = true;
-    const hint = PeerAccess.blockedReason() ? ' (on this https copy, tick "insecure content allowed" in Settings, under Sources, or use a downloaded copy, to reach the public servers)' : '';
-    this.quickStartStage(`No VDF server answered${hint}; computing steps in this tab, which uses a whole CPU core`, 'done');
+    if (this.running) this.stop();
+    await this.start();
+    this.quickStartStage('Mining on VDF steps computed in this tab, which uses a whole CPU core and falls behind the network', 'note');
   }
 
   /**
@@ -93,8 +121,8 @@ export class QuickStartPanel {
       if (this.network.stepsComputedHere) {
         this.view.elements.vdfModeLocal.checked = true;
         this.quickStartStage(`VDF steps computed in this tab, which keep up on a ${this.network.name}`, 'done');
-      } else {
-        await this.chooseVdfServer();
+      } else if (!(await this.chooseVdfServer())) {
+        return;
       }
       await this.start();
       this.quickStartStage('Mining. The wait and what limits it are under "Why the wait is this long".', 'done');

@@ -63,6 +63,16 @@ class ShellBrowserTest extends TestCase {
       this.report('its tables and code render as such', (await page.locator('#helpDocument table').count()) > 0 && (await page.locator('#helpDocument pre code').count()) > 0);
       await page.click('#helpDocument a:text("HOSTING.md")');
       this.report('a link to another document opens it in Help', /Hosting: helping a cloud get started/.test(await page.textContent('#helpDocument')));
+
+      // The quick start shows this warning instead of mining when no VDF server answers
+      // (reaching that point needs the live network, so here it is shown directly).
+      await page.click('[data-nav="overview"]');
+      await page.evaluate(() => { document.getElementById('localStepsWarning').hidden = false; });
+      await page.click('#mineWithLocalStepsButton');
+      await page.waitForFunction(() => document.getElementById('appState').textContent !== 'Stopped', null, { timeout: 5000 }).catch(() => {});
+      this.report('"Mine with steps computed here anyway" closes the warning and mines on local steps',
+        (await page.isHidden('#localStepsWarning')) && (await page.isChecked('#vdfModeLocal')) && (await page.textContent('#appState')) !== 'Stopped', await page.textContent('#appState'));
+      await page.click('#topStartButton');
       this.report('no page errors', errors.length === 0, errors.join('; '));
     } finally {
       await browser.close();
