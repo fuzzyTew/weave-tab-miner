@@ -72,6 +72,17 @@ export class BrowserObjectStore {
     })) === true;
   }
 
+  /** Every key starting with `prefix`, or [] (also when storage failed). */
+  async keys(prefix = '') {
+    const all = await this.transaction('readonly', (store) => {
+      const result = { value: [] };
+      const request = store.getAllKeys();
+      request.onsuccess = () => { result.value = request.result.map(String); };
+      return result;
+    });
+    return (all ?? []).filter((key) => key.startsWith(prefix));
+  }
+
   /** Removes `key`; resolves whether that was done. */
   async delete(key) {
     return (await this.transaction('readwrite', (store) => {

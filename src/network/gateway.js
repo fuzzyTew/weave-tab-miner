@@ -150,6 +150,25 @@ export class ArweaveGateway {
     return { sent: nodes(reply.data.sent), received: nodes(reply.data.received) };
   }
 
+  /**
+   * Ids of transactions and bundled items carrying tag `name` = `value`, newest first, at
+   * most `count` (GraphQL; items a bundler has not yet bundled may not show for a while).
+   */
+  async taggedIds(name, value, count = 20) {
+    const query = `query ($tags: [TagFilter!]) { transactions(tags: $tags, first: ${count}, sort: HEIGHT_DESC) { edges { node { id } } } }`;
+    const reply = await this.request('/graphql', {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ query, variables: { tags: [{ name, values: [value] }] } }),
+    });
+    if (reply.errors) throw new Error(`GraphQL: ${JSON.stringify(reply.errors).slice(0, 300)}`);
+    return reply.data.transactions.edges.map((edge) => edge.node.id);
+  }
+
+  /** A transaction's or bundled item's data, as bytes (GET /<id>). */
+  async dataBytes(id) {
+    return this.request(`/${id}`, { readAs: 'bytes' });
+  }
+
   // ---- transactions ----
 
   /** A recent block or transaction id that new transactions must reference. */
