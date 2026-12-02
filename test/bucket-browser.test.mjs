@@ -79,10 +79,16 @@ class BucketBrowserTest extends TestCase {
       await page.waitForFunction(() => /No longer using this browser/.test(document.getElementById('bucketStatus').textContent), null, { timeout: 15_000 }).catch(() => {});
       this.report('the browser can be left out, the bucket then keeping everything', !(await page.isChecked('#browserPlaceInput')) && /weave\/weave at/.test((await places())[0]), await page.textContent('#bucketStatus'));
       await page.reload();
-      await page.waitForFunction(() => /ready:/.test(document.getElementById('activityLog').textContent), null, { timeout: 30_000 }).catch(() => {});
+      await page.waitForFunction(() => /ready:/.test(document.getElementById('activityLog')?.textContent ?? '') && /held of/.test(document.getElementById('storagePlaces').textContent), null, { timeout: 30_000 }).catch(() => {});
       const afterReload = await places();
-      this.report('after a reload, buckets without a remembered key are listed to connect, and chunks go to the browser meanwhile',
-        (await page.isChecked('#browserPlaceInput')) && /weave\/weave at .*not connected/.test(afterReload[0]) && /weave\/other at .*not connected/.test(afterReload[1]), afterReload.join(' | '));
+      this.report('a reload keeps this tab\'s buckets (their keys last the tab\'s session), and one stopped stays stopped',
+        !(await page.isChecked('#browserPlaceInput')) && /weave\/weave at .*held of/.test(afterReload[0]) && /weave\/other at .*not connected/.test(afterReload[1]), afterReload.join(' | '));
+      const newTab = await page.context().newPage();
+      await newTab.goto(`http://127.0.0.1:${server.address().port}/#storage`);
+      await newTab.waitForFunction(() => /ready:/.test(document.getElementById('activityLog')?.textContent ?? ''), null, { timeout: 30_000 }).catch(() => {});
+      const inNewTab = await newTab.$$eval('#storagePlaces > li', (items) => items.map((item) => item.textContent));
+      this.report('a new tab has no key it was not given: buckets are listed to connect, and chunks go to the browser meanwhile',
+        (await newTab.isChecked('#browserPlaceInput')) && inNewTab.length === 2 && inNewTab.every((text) => /not connected/.test(text)), inNewTab.join(' | '));
       this.report('no page errors', errors.length === 0, errors.join('; '));
     } finally {
       await browser.close();

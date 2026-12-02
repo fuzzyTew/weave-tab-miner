@@ -15,12 +15,16 @@ export class StoragePlacesPanel {
   /**
    * The places are remembered in this browser as a list of settings, without bucket keys
    * unless the person ticks "remember the key" (off by default: on a public machine, a
-   * remembered key stays for the next person). A bucket remembered without its key is
-   * listed with "Connect", which puts its settings back in the form for the key.
+   * remembered key stays for the next person). Keys are always kept for this tab's
+   * session (sessionStorage), so a reload keeps the bucket and closing the tab forgets it.
+   * A bucket remembered without its key, in a new tab, is listed with "Connect", which
+   * puts its settings back in the form for the key. The account backup carries the
+   * places with their keys, sealed (AccountPanel).
    * Chunks fill the places in the order listed, each up to its own amount: this browser
    * first (up to its Amount), then the buckets in the order added.
    */
   static SETTINGS = 'weave-tab-miner.storage-places';
+  static SESSION_KEYS = 'weave-tab-miner.bucket-keys'; // in sessionStorage: place name -> { keyId, secret }
   static OLD_BUCKET_SETTINGS = 'weave-tab-miner.bucket'; // one bucket, before places
   static BUCKET_INPUTS = { endpoint: 'bucketEndpointInput', region: 'bucketRegionInput', bucket: 'bucketNameInput', prefix: 'bucketPrefixInput', keyId: 'bucketKeyIdInput', secret: 'bucketSecretInput', readBudget: 'bucketReadBudgetInput', target: 'bucketTargetInput' };
   static BROWSER_PLACE = 'this browser';
@@ -50,8 +54,10 @@ export class StoragePlacesPanel {
     }
     const keepsBrowser = saved?.browser !== false;
     const connecting = [];
-    for (const settings of saved?.buckets ?? []) {
-      if (settings.secret) connecting.push(settings);
+    const sessionKeys = StoragePlacesPanel.sessionKeys();
+    for (const remembered of saved?.buckets ?? []) {
+      const settings = remembered.secret ? remembered : { ...remembered, ...sessionKeys[StoragePlacesPanel.bucketPlaceName(remembered)] };
+      if (settings.secret && !settings.stopped) connecting.push(settings); // one the person stopped using stays stopped
       else this.rememberedBuckets.push(settings);
     }
     await this.store.countHeld();
@@ -85,12 +91,30 @@ export class StoragePlacesPanel {
     return { endpoint: old.bucketEndpoint, region: old.bucketRegion, bucket: old.bucketName, prefix: old.bucketPrefix, keyId: old.bucketKeyId, secret: old.bucketSecret, readBudget: old.bucketReadBudget || 'free', target: String(StoragePlacesPanel.DEFAULT_BUCKET_GIB) };
   }
 
-  /** Every place's settings as remembered: keys only for buckets whose "remember" was ticked. */
+  /** This tab's bucket keys: { place name: { keyId, secret } }. */
+  static sessionKeys() {
+    try {
+      return JSON.parse(sessionStorage.getItem(StoragePlacesPanel.SESSION_KEYS) ?? '{}');
+    } catch {
+      return {};
+    }
+  }
+
+  /** Every bucket's settings with their keys where known (connected now, or remembered with one), for the account backup. */
+  get bucketSettingsWithKeys() {
+    return [...this.store.places.filter((place) => place.kind === 's3').map((place) => place.settings), ...this.rememberedBuckets];
+  }
+
+  /** Every place's settings as remembered: keys only for buckets whose "remember" was ticked; all known keys for this tab's session. */
   rememberStoragePlaces() {
-    const buckets = [
-      ...this.store.places.filter((place) => place.kind === 's3').map((place) => place.settings),
-      ...this.rememberedBuckets,
-    ].map((settings) => (settings.rememberKey ? settings : { ...settings, keyId: '', secret: '' }));
+    const all = this.bucketSettingsWithKeys;
+    const buckets = all.map((settings) => (settings.rememberKey ? settings : { ...settings, keyId: '', secret: '' }));
+    try {
+      const sessionKeys = Object.fromEntries(all.filter((settings) => settings.secret).map((settings) => [StoragePlacesPanel.bucketPlaceName(settings), { keyId: settings.keyId, secret: settings.secret }]));
+      sessionStorage.setItem(StoragePlacesPanel.SESSION_KEYS, JSON.stringify(sessionKeys));
+    } catch {
+      // the key is for this page load only
+    }
     try {
       localStorage.setItem(StoragePlacesPanel.SETTINGS, JSON.stringify({ browser: this.store.places.includes(this.browserPlace), buckets }));
       localStorage.removeItem(StoragePlacesPanel.OLD_BUCKET_SETTINGS);
@@ -145,7 +169,7 @@ export class StoragePlacesPanel {
       say(`Not added: ${error.message}`);
       return false;
     }
-    place.settings = { ...settings, endpoint };
+    place.settings = { ...settings, endpoint, stopped: false };
     say(`Checking ${settings.bucket}… (if it does not answer, this says why within about a minute)`);
     try {
       await place.countHeld();
@@ -173,7 +197,7 @@ export class StoragePlacesPanel {
       return;
     }
     const removed = this.store.place(name);
-    if (removed?.kind === 's3') this.rememberedBuckets.push(removed.settings);
+    if (removed?.kind === 's3') this.rememberedBuckets.push({ ...removed.settings, stopped: true });
     this.store.places = remaining;
     this.rememberStoragePlaces();
     this.view.setText('bucketStatus', `No longer using ${name}; its chunks stay there.`);
