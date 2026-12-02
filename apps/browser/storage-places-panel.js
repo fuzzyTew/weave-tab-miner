@@ -24,6 +24,9 @@ export class StoragePlacesPanel {
   static OLD_BUCKET_SETTINGS = 'weave-tab-miner.bucket'; // one bucket, before places
   static BUCKET_INPUTS = { endpoint: 'bucketEndpointInput', region: 'bucketRegionInput', bucket: 'bucketNameInput', prefix: 'bucketPrefixInput', keyId: 'bucketKeyIdInput', secret: 'bucketSecretInput', readBudget: 'bucketReadBudgetInput', target: 'bucketTargetInput' };
   static BROWSER_PLACE = 'this browser';
+  static DEFAULT_BUCKET_GIB = 100;
+  // A bucket request with no answer in 20 s fails (three tries: about a minute), and says why.
+  static REQUEST_TIMEOUT_MS = 20_000;
 
   /** The browser's own place and a store set holding it; buckets join once they answer. */
   makeStoragePlaces() {
@@ -45,14 +48,17 @@ export class StoragePlacesPanel {
     } catch {
       // nothing remembered
     }
-    if (saved?.browser === false) this.store.places = [];
+    const keepsBrowser = saved?.browser !== false;
+    const connecting = [];
     for (const settings of saved?.buckets ?? []) {
-      if (settings.secret) await this.connectBucket(settings, { quiet: true });
+      if (settings.secret) connecting.push(settings);
       else this.rememberedBuckets.push(settings);
     }
-    if (!this.store.places.length) this.store.places = [this.browserPlace]; // never nowhere
     await this.store.countHeld();
     this.renderStoragePlaces();
+    // Buckets with a remembered key connect in the background: a slow or unreachable one must
+    // not hold up the page. Until one answers, chunks go to this browser.
+    if (connecting.length) this.connectRememberedBuckets(connecting, keepsBrowser);
   }
 
   /** A bucket place's name: "bucket/folder at host", so two folders of one bucket read apart. */
@@ -61,9 +67,22 @@ export class StoragePlacesPanel {
     return `${bucket}${folder ? `/${folder}` : ''} at ${endpoint.replace(/^https?:\/\//, '').replace(/\/.*$/, '')}`;
   }
 
+  /** Connects remembered buckets, then leaves this browser out if it was, once a bucket can take the chunks. */
+  async connectRememberedBuckets(settingsList, keepsBrowser) {
+    let connected = 0;
+    for (const settings of settingsList) {
+      if (await this.connectBucket(settings, { quiet: true })) connected++;
+      else this.rememberedBuckets.push(settings);
+    }
+    if (!keepsBrowser && connected) this.store.places = this.store.places.filter((place) => place !== this.browserPlace);
+    this.rememberStoragePlaces();
+    this.renderStoragePlaces();
+    if (connected) await this.reopenStore();
+  }
+
   /** The one-bucket setting of earlier versions, as a place's settings. */
   static fromOldSettings(old) {
-    return { endpoint: old.bucketEndpoint, region: old.bucketRegion, bucket: old.bucketName, prefix: old.bucketPrefix, keyId: old.bucketKeyId, secret: old.bucketSecret, readBudget: old.bucketReadBudget || 'free', target: '' };
+    return { endpoint: old.bucketEndpoint, region: old.bucketRegion, bucket: old.bucketName, prefix: old.bucketPrefix, keyId: old.bucketKeyId, secret: old.bucketSecret, readBudget: old.bucketReadBudget || 'free', target: String(StoragePlacesPanel.DEFAULT_BUCKET_GIB) };
   }
 
   /** Every place's settings as remembered: keys only for buckets whose "remember" was ticked. */
@@ -116,16 +135,18 @@ export class StoragePlacesPanel {
     const endpoint = /^https?:\/\//.test(settings.endpoint) ? settings.endpoint.replace(/\/+$/, '') : `https://${settings.endpoint}`;
     let place;
     try {
-      const client = new S3Client({ endpoint, bucket: settings.bucket, region: settings.region || 'auto', accessKeyId: settings.keyId, secretAccessKey: settings.secret });
+      const client = new S3Client({ endpoint, bucket: settings.bucket, region: settings.region || 'auto', accessKeyId: settings.keyId, secretAccessKey: settings.secret, timeoutMs: StoragePlacesPanel.REQUEST_TIMEOUT_MS });
       const store = new S3ChunkStore({ client, prefix: settings.prefix, log: (message) => this.view.log(message, 'warn') });
-      const targetBytes = settings.target ? StoragePlace.parseBytes(`${settings.target} GiB`) : Number.POSITIVE_INFINITY;
+      // A bucket's amount is a number of GiB; one remembered without (an earlier version's) holds 100 GiB until changed.
+      if (!(Number(settings.target) >= 0 && settings.target !== '')) settings = { ...settings, target: String(StoragePlacesPanel.DEFAULT_BUCKET_GIB) };
+      const targetBytes = StoragePlace.parseBytes(`${settings.target} GiB`);
       place = new StoragePlace({ name: StoragePlacesPanel.bucketPlaceName({ ...settings, endpoint }), kind: 's3', store, targetBytes, readBudget: settings.readBudget || 'free' });
     } catch (error) {
       say(`Not added: ${error.message}`);
       return false;
     }
     place.settings = { ...settings, endpoint };
-    say(`Checking ${settings.bucket}…`);
+    say(`Checking ${settings.bucket}… (if it does not answer, this says why within about a minute)`);
     try {
       await place.countHeld();
     } catch (error) {
@@ -174,13 +195,13 @@ export class StoragePlacesPanel {
   async changeStoragePlace(name, change) {
     const place = this.store.place(name);
     if (!place) return;
-    try {
-      if ('target' in change) place.targetBytes = change.target ? StoragePlace.parseBytes(`${change.target} GiB`) : Number.POSITIVE_INFINITY;
-      if ('readBudget' in change) place.readBudget = change.readBudget;
-    } catch (error) {
-      this.view.setText('bucketStatus', error.message);
+    if ('target' in change && !(Number(change.target) >= 0 && change.target !== '')) {
+      this.view.setText('bucketStatus', `An amount is a number of GiB (such as 10), not "${change.target}"; ${name} keeps ${PageView.formatBytes(place.targetBytes)}.`);
+      this.renderStoragePlaces();
       return;
     }
+    if ('target' in change) place.targetBytes = StoragePlace.parseBytes(`${change.target} GiB`);
+    if ('readBudget' in change) place.readBudget = change.readBudget;
     Object.assign(place.settings, change);
     this.rememberStoragePlaces();
     this.renderStoragePlaces();
@@ -196,10 +217,11 @@ export class StoragePlacesPanel {
     // This browser's own place is the block above the list, with its slider; the list is the buckets, in fill order.
     const rows = this.store.places.filter((place) => place.kind === 's3').map((place) => {
       const item = document.createElement('li');
-      const amount = place.targetBytes === Number.POSITIVE_INFINITY ? 'no limit set' : PageView.formatBytes(place.targetBytes);
+      // The same parts as this browser's block: what it holds of its amount, as text and a meter.
+      const meter = Object.assign(document.createElement('meter'), { min: 0, max: 1, value: StoragePlacesPanel.filled(place), title: 'How much of its amount is filled' });
       item.append(Object.assign(document.createElement('strong'), { textContent: place.name }),
-        Object.assign(document.createElement('span'), { textContent: `${PageView.formatBytes(place.heldBytes)} held of ${amount}` }));
-      const target = Object.assign(document.createElement('input'), { type: 'number', min: '0', step: '1', placeholder: 'no limit', value: place.settings.target ?? '', title: 'How much this bucket may hold, in GiB' });
+        Object.assign(document.createElement('span'), { textContent: StoragePlacesPanel.heldText(place) }), meter);
+      const target = Object.assign(document.createElement('input'), { type: 'number', min: '0', step: '1', placeholder: 'GiB', value: place.settings.target ?? '', title: 'How much this bucket may hold, in GiB' });
       target.style.width = '6em';
       target.addEventListener('change', () => this.changeStoragePlace(place.name, { target: target.value.trim() }));
       const budget = elements.bucketReadBudgetInput.cloneNode(true);
@@ -232,6 +254,19 @@ export class StoragePlacesPanel {
     elements.storagePlaces.replaceChildren(...rows, ...waiting);
   }
 
+  /** A place's share of its amount filled, 0 to 1 (full when it holds anything and its amount is 0). */
+  static filled(place) {
+    if (!place.targetBytes) return place.heldBytes ? 1 : 0;
+    return Math.min(1, place.heldBytes / place.targetBytes);
+  }
+
+  /** "421.0 MiB held of 10.0 GiB (4%)", and when past its amount, that nothing more goes there. */
+  static heldText(place) {
+    const percent = place.targetBytes ? ` (${Math.round(place.heldBytes / place.targetBytes * 100)}%)` : '';
+    const over = place.heldBytes >= place.targetBytes ? '; at or past its amount, so nothing more is saved there' : '';
+    return `${PageView.formatBytes(place.heldBytes)} held of ${PageView.formatBytes(place.targetBytes)}${percent}${over}`;
+  }
+
   /** Where the held chunks were saved, for messages: "in this browser", "in weave at s3…", or "in 2 places". */
   get storagePlacesText() {
     const places = this.store.places;
@@ -254,7 +289,7 @@ export class StoragePlacesPanel {
     if (/InvalidAccessKeyId|403/.test(error.message)) hints.push(b2 ? 'B2\'s master key does not work with the S3 API: make an application key for this bucket' : 'check the key ID');
     if (/SignatureDoesNotMatch/.test(error.message)) hints.push('check the key, and that the region matches the endpoint');
     if (/NoSuchBucket|404/.test(error.message)) hints.push('check the bucket name and that the endpoint is the bucket\'s region');
-    return `The bucket refused: ${error.message}.${hints.length ? ` ${hints.join('; ')}.` : ''} The details are in Activity.`;
+    return `The bucket refused: ${error.message}.${hints.length ? ` ${hints.join('; ')}.` : ''} The details are in the Activity log.`;
   }
 
   /** After the places change: the held storage is read again from their index, and filling goes on into them. */

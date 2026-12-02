@@ -263,11 +263,16 @@ export class HoldingPanel {
   /** Saves packed chunks for this address; resolves whether they were saved (stand-in packing never is). */
   async saveChunks(entries) {
     if (!this.usingRealRandomx) return false;
+    const count = `${entries.length} packed chunk${entries.length === 1 ? '' : 's'}`;
+    this.view.setText('packStatus', `Packed; saving ${count} ${this.storagePlacesText}…`);
+    const heldBefore = new Map(this.store.places.map((place) => [place, place.heldBytes]));
     this.lastSaveFailed = !(await this.store.save(this.identity.address, entries));
+    const where = this.store.places.filter((place) => place.heldBytes > heldBefore.get(place)).map((place) => place.name).join(' and ') || 'nowhere';
+    this.view.setText('packStatus', this.lastSaveFailed ? `Packed ${count}, but not all were saved (${where} took some): the reason is in the Activity log.` : `Packed and saved ${count} in ${where}.`);
     if (!this.lastSaveFailed) {
       this.storage.markReloadable(entries.map(([offset]) => offset));
       this.fillMeter.note(entries.length * ConsensusConstants.DATA_CHUNK_SIZE);
-      this.view.log(`saved ${entries.length} packed chunk${entries.length === 1 ? '' : 's'} to browser storage${this.storageKept === false ? ' (the browser may clear it if disk runs low)' : ''}`);
+      this.view.log(`saved ${count} in ${where}${this.storageKept === false && where.includes('this browser') ? ' (the browser may clear it if disk runs low)' : ''}`);
       const sources = this.gateway.chunkSources.summary();
       if (sources) this.view.log(`chunks served so far, by source (served of asked): ${sources}`);
     }
@@ -367,7 +372,7 @@ export class HoldingPanel {
     const amount = this.view.elements.storageAmountInput;
     if (document.activeElement !== amount) amount.value = (target / 2 ** 30).toFixed(1);
     const held = this.browserPlace.heldBytes; // over every address: the browser's allowance is shared
-    meter.value = target ? Math.min(1, held / target) : 0;
+    meter.value = target ? Math.min(1, held / target) : Number(held > 0); // full when it holds anything past an amount of 0, as a bucket's meter
     const allowed = !allowance.quotaBytes ? ''
       : allowance.quotaFloats ? `; Chrome now reports ${PageView.formatBytes(allowance.quotaBytes)}, a figure that grows as chunks are saved`
         : ` of about ${PageView.formatBytes(allowance.quotaBytes)} this browser allows (the last tenth is left free)`;
@@ -551,10 +556,10 @@ export class HoldingPanel {
   showFetchProgress(progress, heldSoFar) {
     const { elements } = this.view;
     elements.holdProgress.hidden = false;
-    elements.holdProgress.value = progress.fetched / progress.wanted;
+    elements.holdProgress.value = isFinite(progress.wanted) ? progress.fetched / progress.wanted : 0;
     const left = isFinite(progress.secondsLeft) ? `, about ${PageView.formatDuration(progress.secondsLeft)} left` : '';
     const skipped = progress.skipped ? `; skipped ${progress.skipped} that no source had` : '';
-    this.view.setText('holdStatus', `Fetched ${progress.fetched} of ${progress.wanted} chunks (${PageView.formatBytes(progress.bytes)}) at ${PageView.formatBytes(progress.bytesPerSecond)}/s${left}${skipped}. Packed and saved: ${heldSoFar}.`);
+    this.view.setText('holdStatus', `Fetched ${progress.fetched} of ${isFinite(progress.wanted) ? progress.wanted : 'as many as the places take'} chunks (${PageView.formatBytes(progress.bytes)}) at ${PageView.formatBytes(progress.bytesPerSecond)}/s${left}${skipped}. Packed and saved: ${heldSoFar}.`);
   }
 
   /** Fetches, packs, holds and saves up to `wanted` chunks of this partition (ChunkFiller), showing progress. */

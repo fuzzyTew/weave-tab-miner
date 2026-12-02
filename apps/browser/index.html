@@ -216,7 +216,7 @@
       <a href="#mining" data-nav="mining">Mining <span class="badge" id="navMining"></span></a>
       <a href="#peers" data-nav="peers">Peers <span class="badge" id="navPeers"></span></a>
       <a href="#wallet" data-nav="wallet">Wallet</a>
-      <a href="#activity" data-nav="activity">Activity</a>
+      <a href="#activity" data-nav="activity">Activity log</a>
       <a href="#settings" data-nav="settings">Settings</a>
       <a href="#help" data-nav="help">Help</a>
     </nav>
@@ -305,7 +305,7 @@
           <label for="bucketPrefixInput">Folder in the bucket <input id="bucketPrefixInput" type="text" value="weave/" autocomplete="off"></label>
           <label for="bucketKeyIdInput">Key ID <input id="bucketKeyIdInput" type="text" autocomplete="off"></label>
           <label for="bucketSecretInput">Key <input id="bucketSecretInput" type="password" autocomplete="off"></label>
-          <label for="bucketTargetInput">Amount to hold there <input id="bucketTargetInput" type="number" min="0" step="1" value="100" style="width:6em"> GiB (blank: no limit)</label>
+          <label for="bucketTargetInput">Amount to hold there <input id="bucketTargetInput" type="number" min="0" step="1" value="100" style="width:6em"> GiB</label>
           <label for="bucketReadBudgetInput">Mining reads it at most
             <select id="bucketReadBudgetInput">
               <option value="free" selected>within Backblaze B2's free downloads (3 times what is stored, a month)</option>
@@ -534,9 +534,9 @@
       </section>
     </div>
     </div>
-    <div class="view" data-view="activity" aria-label="Activity" hidden>
+    <div class="view" data-view="activity" aria-label="Activity log" hidden>
     <section aria-labelledby="logHeading">
-      <h2 id="logHeading">Activity</h2>
+      <h2 id="logHeading">Activity log</h2>
       <ul class="log" id="activityLog"></ul>
     </section>
     <section aria-labelledby="ledgerHeading">

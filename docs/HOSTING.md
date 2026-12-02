@@ -141,7 +141,7 @@ repository's GitHub Actions can, with nothing installed:
 
 It runs the `b2` tool with rules allowing `s3_get`, `s3_head`, `s3_put` and `s3_delete`.
 When the page still says the browser blocked it, the browser's console (F12) names the
-missing header, and Activity holds the page's own details.
+missing header, and the Activity log holds the page's own details.
 
 **2. In the page**, open Storage, "Where chunks are kept", then "Add a bucket". Fill in the
 endpoint, region (`auto` for R2), bucket, folder (`weave/`, as `--store s3://<bucket>/weave`),
