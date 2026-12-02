@@ -43,14 +43,15 @@ export class ShellPanel {
 
   /** The top bar's one button: the one-button start when stopped, Stop when starting or mining. */
   toggleMiningFromTopBar() {
-    if (this.running || this.quickStarting) this.stopMining();
-    else this.quickStart();
+    if (this.running || (this.quickStarting && !this.quickStartStopped)) this.stopMining();
+    else if (!this.quickStarting) this.quickStart();
   }
 
   /** "stopped", "starting" (the one-button start at work) or "mining". */
   get shellState() {
     if (this.running) return 'mining';
-    return this.quickStarting ? 'starting' : 'stopped';
+    // A quick start told to stop finishes its current stage quietly, then ends without mining.
+    return this.quickStarting && !this.quickStartStopped ? 'starting' : 'stopped';
   }
 
   refreshShell() {
@@ -60,7 +61,7 @@ export class ShellPanel {
     pill.textContent = state[0].toUpperCase() + state.slice(1);
     const button = this.view.elements.topStartButton;
     button.textContent = state === 'stopped' ? 'Start' : 'Stop';
-    button.disabled = state === 'starting' && this.quickStartStopped;
+    button.disabled = Boolean(this.quickStarting && this.quickStartStopped); // until the stopped start has ended
 
     const height = this.session ? this.session.height.toLocaleString() : '—';
     const held = PageView.formatBytes(this.storage?.byteCount ?? 0);
