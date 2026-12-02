@@ -20,7 +20,7 @@ export class CloudLog {
    * `seq` only grows per author, so a replayed event is a duplicate. Events over
    * `maxEventChars` are refused, so a log stays small enough to keep everywhere.
    */
-  static KINDS = ['joined', 'status', 'share', 'ready', 'propose', 'keymade']; // the last three: PoolFormation
+  static KINDS = ['joined', 'status', 'share', 'ready', 'propose', 'keymade', 'wallet', 'paid']; // ready…keymade: PoolFormation; wallet, paid: PoolLedger
 
   constructor({ checkShare = null, maxEventChars = 8192 } = {}) {
     Object.assign(this, { checkShare, maxEventChars });
