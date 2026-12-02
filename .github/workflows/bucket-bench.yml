@@ -1,0 +1,46 @@
+# Measures a Backblaze B2 bucket as mining would read it, from a GitHub runner: writes
+# chunk-sized test objects, reads them at rising concurrency, reports read time, MiB/s,
+# reads a second and any "slow down" answers, then deletes them (apps/node/bucket-bench.mjs).
+# Uses the repository secrets B2_KEY_ID and B2_APPLICATION_KEY, as "Allow the page to use a
+# B2 bucket" does. A GitHub runner is not a Vultr machine: its distance to B2 differs and its
+# downloads count against B2's free allowance, but B2's own behaviour under load is the same.
+name: Measure a B2 bucket
+on:
+  workflow_dispatch:
+    inputs:
+      bucket:
+        description: "The bucket's name"
+        required: true
+      objects:
+        description: "How many 256 KiB test objects"
+        default: "256"
+      concurrency:
+        description: "Reads at a time, comma-separated"
+        default: "8,32,128,256"
+jobs:
+  measure:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Find the account's S3 endpoint
+        run: |
+          pip install --upgrade b2
+          # The key's own account says which region's S3 endpoint serves it.
+          endpoint=$(b2 account authorize "$B2_APPLICATION_KEY_ID" "$B2_APPLICATION_KEY" | python3 -c 'import json,sys; print(json.load(sys.stdin)["s3endpoint"])')
+          echo "WEAVE_S3_ENDPOINT=$endpoint" >> "$GITHUB_ENV"
+          echo "WEAVE_S3_REGION=$(echo "$endpoint" | sed -E 's#https://s3\.([^.]+)\..*#\1#')" >> "$GITHUB_ENV"
+          echo "endpoint: $endpoint"
+        env:
+          B2_APPLICATION_KEY_ID: ${{ secrets.B2_KEY_ID }}
+          B2_APPLICATION_KEY: ${{ secrets.B2_APPLICATION_KEY }}
+      - name: Measure
+        run: node apps/node/bucket-bench.mjs "s3://$BUCKET/bench" --objects "$OBJECTS" --concurrency "$CONCURRENCY"
+        env:
+          BUCKET: ${{ inputs.bucket }}
+          OBJECTS: ${{ inputs.objects }}
+          CONCURRENCY: ${{ inputs.concurrency }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.B2_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.B2_APPLICATION_KEY }}

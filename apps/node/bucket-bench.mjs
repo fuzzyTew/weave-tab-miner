@@ -1,0 +1,86 @@
+// apps/node/bucket-bench.mjs — measures an S3-compatible bucket as mining would use it: writes
+// chunk-sized test objects, reads them back at rising concurrency, and reports each step's read
+// time, MiB/s, reads a second, and how often the service said to slow down. Then deletes them.
+//
+//   node apps/node/bucket-bench.mjs s3://bucket/prefix [--objects 256] [--concurrency 8,32,128]
+//
+// The key, endpoint and region come from the environment, as the Node miner's:
+// AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, WEAVE_S3_ENDPOINT, WEAVE_S3_REGION.
+import { S3Client } from '../../src/storage/s3-client.js';
+import { TransferStats } from '../../src/storage/transfer-stats.js';
+
+class BucketBench {
+  /**
+   * `client` is an S3Client whose fetch is counted (statusCounts: HTTP status -> count, so
+   * 503 "slow down" answers show even though the client retries them). `objectCount`
+   * objects of `objectBytes` (a packed chunk's size) are written under `prefix`, each read
+   * once per entry of `concurrencies`.
+   */
+  constructor({ client, prefix, statusCounts, objectCount = 256, objectBytes = 256 * 1024, concurrencies = [8, 32, 128] }) {
+    Object.assign(this, { client, prefix, statusCounts, objectCount, objectBytes, concurrencies });
+    this.keys = Array.from({ length: objectCount }, (_, index) => `${prefix}bench-${Date.now()}/${index}`);
+  }
+
+  /** Runs `task(key)` for every key, `concurrency` at a time; resolves the seconds taken. */
+  async forEachKey(concurrency, task) {
+    const queue = [...this.keys];
+    const startedAt = performance.now();
+    await Promise.all(Array.from({ length: Math.min(concurrency, queue.length) }, async () => {
+      for (let key = queue.shift(); key; key = queue.shift()) await task(key);
+    }));
+    return (performance.now() - startedAt) / 1000;
+  }
+
+  /** One line per phase: requests a second, MiB/s, the median request time, and statuses other than 200. */
+  report(label, seconds, stats, direction) {
+    const summary = stats.summary(direction);
+    const mebibytes = (this.objectCount * this.objectBytes) / 2 ** 20;
+    const others = Object.entries(this.statusCounts).filter(([status]) => status !== '200').map(([status, count]) => `${status}×${count}`).join(' ') || 'none';
+    console.log(`${label.padEnd(22)} ${(this.objectCount / seconds).toFixed(1).padStart(7)} req/s ${(mebibytes / seconds).toFixed(1).padStart(7)} MiB/s  median ${String(Math.round(summary.msPerRequest)).padStart(5)} ms  failures ${summary.failures}  other statuses: ${others}`);
+    for (const status of Object.keys(this.statusCounts)) delete this.statusCounts[status];
+  }
+
+  async run() {
+    const body = crypto.getRandomValues(new Uint8Array(this.objectBytes > 65536 ? 65536 : this.objectBytes));
+    const object = new Uint8Array(this.objectBytes);
+    for (let offset = 0; offset < object.length; offset += body.length) object.set(body.subarray(0, Math.min(body.length, object.length - offset)), offset);
+    console.log(`${this.objectCount} objects of ${this.objectBytes / 1024} KiB under ${this.prefix || '(top)'} at ${this.client.endpoint}`);
+    try {
+      this.client.transfers = new TransferStats({ windowMs: 3_600_000 });
+      this.report('write, 32 at a time', await this.forEachKey(32, (key) => this.client.put(key, object)), this.client.transfers, 'up');
+      for (const concurrency of this.concurrencies) {
+        this.client.transfers = new TransferStats({ windowMs: 3_600_000 });
+        this.report(`read, ${concurrency} at a time`, await this.forEachKey(concurrency, (key) => this.client.get(key)), this.client.transfers, 'down');
+      }
+    } finally {
+      await this.forEachKey(32, (key) => this.client.delete(key).catch((error) => console.error(`could not delete ${key}: ${error.message}`)));
+      console.log('test objects deleted');
+    }
+    // Mining a whole partition reads about 20 chunks a second (SolutionOdds; storage-places-panel.js).
+    console.log('For scale: mining one whole partition reads about 20 chunks a second; N partitions, about 20×N.');
+  }
+
+  static async main(argv) {
+    try {
+      const target = /^s3:\/\/([^/]+)\/?(.*)$/.exec(argv[0] ?? '');
+      if (!target) throw new Error('usage: bucket-bench.mjs s3://bucket/prefix [--objects N] [--concurrency 8,32,128]');
+      const option = (name, fallback) => { const index = argv.indexOf(`--${name}`); return index >= 0 ? argv[index + 1] : fallback; };
+      const missing = ['AWS_ACCESS_KEY_ID', 'AWS_SECRET_ACCESS_KEY', 'WEAVE_S3_ENDPOINT', 'WEAVE_S3_REGION'].filter((name) => !process.env[name]);
+      if (missing.length) throw new Error(`needs ${missing.join(', ')} in the environment`);
+      const statusCounts = {};
+      const fetchImpl = async (url, init) => {
+        const response = await fetch(url, init);
+        statusCounts[response.status] = (statusCounts[response.status] ?? 0) + 1;
+        return response;
+      };
+      const client = new S3Client({ endpoint: process.env.WEAVE_S3_ENDPOINT, region: process.env.WEAVE_S3_REGION, bucket: target[1], accessKeyId: process.env.AWS_ACCESS_KEY_ID, secretAccessKey: process.env.AWS_SECRET_ACCESS_KEY, fetchImpl });
+      const prefix = target[2] && !target[2].endsWith('/') ? `${target[2]}/` : target[2];
+      await new BucketBench({ client, prefix, statusCounts, objectCount: Number(option('objects', 256)), concurrencies: option('concurrency', '8,32,128').split(',').map(Number) }).run();
+    } catch (error) {
+      console.error(`error: ${error.message}`);
+      process.exitCode = 1;
+    }
+  }
+}
+
+await BucketBench.main(process.argv.slice(2));
