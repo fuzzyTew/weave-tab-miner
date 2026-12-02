@@ -38,6 +38,7 @@ export * from './core/sha256.js';
 export * from './core/sha384.js';
 export * from './core/throughput-meter.js';
 export * from './group/cloud-log-sync.js';
+export * from './group/account-backup.js';
 export * from './group/cloud-log.js';
 export * from './group/cloud-share.js';
 export * from './group/pool-formation.js';

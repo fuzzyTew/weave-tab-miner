@@ -1,0 +1,110 @@
+// src/group/account-backup.js — a member's account (its member key and its shares of pool
+// keys) sealed under a passphrase, so it can be kept anywhere public, on Arweave included, and
+// opened again from the passphrase alone.
+import { Bytes } from '../core/bytes.js';
+import { Sha256 } from '../core/sha256.js';
+
+export class AccountBackup {
+  /**
+   * The passphrase gives both the backup's public ID and its key, so nothing else need be
+   * remembered: PBKDF2-SHA256 over the passphrase (`iterations` rounds, so each guess
+   * costs real time) gives 64 bytes; the ID is the SHA-256 of the first half (so the
+   * published ID says nothing of the key), the AES-GCM key the second half.
+   *
+   * The salt is fixed, not per person, because the ID must be found from the passphrase
+   * alone; so one guess can be tried against every backup at once. That is why a person's
+   * own passphrase is checked for strength (strength), and a generated one is offered
+   * (generatePassphrase). A memory-hard function (Argon2) would make guesses dearer still;
+   * PBKDF2 is what every browser has built in.
+   *
+   * Backups are public, so anyone may post junk or an old copy under someone's ID:
+   * newest() opens every candidate and keeps the one sealed latest that opens.
+   */
+  constructor({ iterations = AccountBackup.ITERATIONS } = {}) {
+    this.iterations = iterations;
+  }
+
+  static ITERATIONS = 600_000; // OWASP's figure for PBKDF2-SHA256: about half a second in a browser
+  static SALT = 'weave-tab-miner account backup v1';
+  static TAG = 'Weave-Account';
+  static VERSION = 1;
+
+  /** The passphrase as it is used: Unicode-normalised, with runs of spaces as one, trimmed. */
+  static normalized(passphrase) {
+    return String(passphrase).normalize('NFKC').replace(/\s+/g, ' ').trim();
+  }
+
+  /** { id (base64url, published as the Weave-Account tag), key (AES-GCM CryptoKey) } for `passphrase`. */
+  async derive(passphrase) {
+    const material = await crypto.subtle.importKey('raw', new TextEncoder().encode(AccountBackup.normalized(passphrase)), 'PBKDF2', false, ['deriveBits']);
+    const bits = new Uint8Array(await crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt: new TextEncoder().encode(AccountBackup.SALT), iterations: this.iterations }, material, 512));
+    const key = await crypto.subtle.importKey('raw', bits.slice(32), 'AES-GCM', false, ['encrypt', 'decrypt']);
+    return { id: Bytes.toBase64Url(Sha256.hash(bits.slice(0, 32))), key };
+  }
+
+  /**
+   * The account (any JSON: { memberKey, keyShares }) sealed with the derived key:
+   * resolves { id, sealed } where sealed is 12 bytes of IV, then AES-GCM ciphertext. The
+   * time sealed goes inside, so newest() can tell an old copy from a new one.
+   */
+  async seal(derived, account, { now = Date.now() } = {}) {
+    const iv = crypto.getRandomValues(new Uint8Array(12));
+    const plain = new TextEncoder().encode(JSON.stringify({ version: AccountBackup.VERSION, sealedAt: now, account }));
+    const ciphertext = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv, additionalData: new TextEncoder().encode(derived.id) }, derived.key, plain));
+    return { id: derived.id, sealed: Bytes.concat(iv, ciphertext) };
+  }
+
+  /** The { sealedAt, account } a sealed backup holds, or null when it does not open with this key (wrong passphrase, or junk). */
+  async open(derived, sealed) {
+    try {
+      const plain = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: sealed.subarray(0, 12), additionalData: new TextEncoder().encode(derived.id) }, derived.key, sealed.subarray(12));
+      const { version, sealedAt, account } = JSON.parse(new TextDecoder().decode(plain));
+      return version === AccountBackup.VERSION ? { sealedAt, account } : null;
+    } catch {
+      return null;
+    }
+  }
+
+  /** Of several sealed backups found under one ID, the one sealed latest that opens, or null. */
+  async newest(derived, candidates) {
+    let best = null;
+    for (const sealed of candidates) {
+      const opened = await this.open(derived, sealed);
+      if (opened && (!best || opened.sealedAt > best.sealedAt)) best = opened;
+    }
+    return best;
+  }
+
+  /**
+   * A rough guess at a passphrase's strength: { bits, weak, advice }. Bits are estimated
+   * from its length and the kinds of character in it, less for repeats; under
+   * `weakBelowBits` it is called weak. A guess, not a proof: a phrase from a song is weaker
+   * than its length says.
+   */
+  static strength(passphrase, { weakBelowBits = 60 } = {}) {
+    const text = AccountBackup.normalized(passphrase);
+    const alphabet = AccountBackup.CHARACTER_KINDS.filter(([kind]) => kind.test(text)).reduce((total, [, size]) => total + size, 0);
+    // Repeats add little: count at most two characters per distinct one. People's phrases are
+    // far from random, so the total is cut by 0.7; a dictionary-based estimate (zxcvbn) would be truer.
+    const counted = Math.min(text.length, new Set(text).size * 2);
+    const bits = Math.round(counted * Math.log2(Math.max(alphabet, 2)) * 0.7);
+    const weak = bits < weakBelowBits;
+    return { bits, weak, advice: weak ? 'Someone could guess this by trying many. Make it longer (several unrelated words), or let the page make one for you.' : 'Long enough to resist guessing.' };
+  }
+
+  static CHARACTER_KINDS = [[/[a-z]/, 26], [/[A-Z]/, 26], [/[0-9]/, 10], [/[^a-zA-Z0-9\s]/, 32], [/ /, 1]];
+
+  static CONSONANTS = 'bdfghjklmnprstvz';
+  static VOWELS = 'aeiou';
+
+  /**
+   * A passphrase made from random syllables: `words` words of three consonant-vowel
+   * pairs, about 19 bits each (6 words: about 114 bits), easy to say and to copy by hand.
+   */
+  static generatePassphrase(words = 6) {
+    // A byte modulo 16 is exact; modulo 5 favours "a" by 1 in 256, a negligible loss of entropy.
+    const random = crypto.getRandomValues(new Uint8Array(words * 6));
+    const syllable = (index) => AccountBackup.CONSONANTS[random[index * 2] % 16] + AccountBackup.VOWELS[random[index * 2 + 1] % 5];
+    return Array.from({ length: words }, (_, word) => [0, 1, 2].map((part) => syllable(word * 3 + part)).join('')).join(' ');
+  }
+}
