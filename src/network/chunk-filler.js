@@ -21,7 +21,7 @@ export class ChunkFiller {
    * for entropies; `onBatchHeld({ count, seconds })` after each batch is packed and saved.
    * `entropyCacheEntries`: packing entropies kept between batches (EntropyCache): 32 (256
    * MiB) packs a position set's 1024 chunks with 32 entropies instead of 256; 0 for devices
-   * short of memory. Packing, not fetching, sets the pace: a batch is fetched while the last
+   * short of memory. The slower of fetching and packing sets the pace: a batch is fetched while the last
    * packs, and no further ahead.
    */
   constructor({

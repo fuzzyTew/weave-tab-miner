@@ -533,6 +533,7 @@ export class HoldingPanel {
     const { elements } = this.view;
     elements.holdProgress.hidden = false;
     elements.holdProgress.value = isFinite(progress.wanted) ? progress.fetched / progress.wanted : 0;
+    this.lastFetchBytesPerSecond = progress.bytesPerSecond; // for saying whether fetching or packing sets the pace
     const left = isFinite(progress.secondsLeft) ? `, about ${PageView.formatDuration(progress.secondsLeft)} left` : '';
     const skipped = progress.skipped ? `; skipped ${progress.skipped} that no source had` : '';
     this.view.setText('holdStatus', `Fetched ${progress.fetched} of ${isFinite(progress.wanted) ? progress.wanted : 'as many as the places take'} chunks (${PageView.formatBytes(progress.bytes)}) at ${PageView.formatBytes(progress.bytesPerSecond)}/s${left}${skipped}. Packed and saved: ${heldSoFar}.`);
@@ -577,9 +578,13 @@ export class HoldingPanel {
       onSkip: (weaveByte, error) => this.view.log(`skipping the chunk at byte ${weaveByte}: no source had it (${error.message.split('\n')[1] ?? error.message})`, 'warn'),
       onPackProgress: (done, total) => this.packingProgress(done, total),
       onBatchHeld: ({ count, seconds }) => {
-        // Packing sets the pace of filling: fetching runs one batch ahead of it, no further.
-        const rate = PageView.formatBytes(count * ConsensusConstants.DATA_CHUNK_SIZE / Math.max(seconds, 0.001));
-        this.view.setText('packStatus', `Packed ${count} chunk${count === 1 ? '' : 's'} in ${seconds.toFixed(0)} s, ${rate}/s${this.usingRealRandomx ? '' : ' with stand-in packing, which is not saved'}. Packing sets the pace: fetching waits for it.`);
+        // Fetching runs one batch ahead of packing, so the slower of the two sets the pace of filling.
+        const packBytesPerSecond = count * ConsensusConstants.DATA_CHUNK_SIZE / Math.max(seconds, 0.001);
+        const fetchBytesPerSecond = this.lastFetchBytesPerSecond ?? Infinity;
+        const pace = fetchBytesPerSecond < packBytesPerSecond
+          ? `Fetching sets the pace (${PageView.formatBytes(fetchBytesPerSecond)}/s): packing waits for chunks.`
+          : 'Packing sets the pace: fetching waits for it.';
+        this.view.setText('packStatus', `Packed ${count} chunk${count === 1 ? '' : 's'} in ${seconds.toFixed(0)} s, ${PageView.formatBytes(packBytesPerSecond)}/s${this.usingRealRandomx ? '' : ' with stand-in packing, which is not saved'}. ${pace}`);
         this.view.log(`packed ${count} chunks for ${this.identity.address.slice(0, 8)}…`, 'good');
       },
     });
