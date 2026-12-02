@@ -111,6 +111,7 @@ export * from './storage/s3-client.js';
 export * from './storage/saved-chunk-index.js';
 export * from './storage/storage-allowance.js';
 export * from './storage/storage-place.js';
+export * from './storage/storage-scale.js';
 export * from './threshold/cggmp24-engine.js';
 export * from './threshold/presignature-store.js';
 export * from './threshold/protocol-driver.js';

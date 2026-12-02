@@ -4,6 +4,7 @@
 import { EarningsEstimate } from '../../src/mining/earnings-estimate.js';
 import { SolutionOdds } from '../../src/mining/odds.js';
 import { PageView } from './page-view.js';
+import { StorageScale } from '../../src/storage/storage-scale.js';
 
 export class LaunchPanel {
   /**
@@ -24,10 +25,11 @@ export class LaunchPanel {
   static PRICE_EVERY_MS = 600_000;
   static PRICE_SAMPLE_BYTES = 2 ** 20;
   /**
-   * Storage choices on the welcome's slider: bytes, small first as the default (a newcomer
-   * agrees to little), doubling up to 4 TiB, then "max", all the browser allows (StorageAllowance).
+   * Storage choices on the welcome's slider (StorageScale, as every storage place's): bytes,
+   * small first as the default (a newcomer agrees to little), doubling up to 4 TiB, then
+   * "max", all the browser allows (StorageAllowance).
    */
-  static STORAGE_CHOICES = [...Array.from({ length: 15 }, (_, doubling) => 2 ** (28 + doubling)), 'max'];
+  static STORAGE_SCALE = new StorageScale({ withNone: false, withMax: true });
 
   startLaunchPanel() {
     let saved = 0;
@@ -37,7 +39,7 @@ export class LaunchPanel {
       // nothing saved
     }
     this.earnings = new EarningsEstimate({ earnedWinston: saved });
-    this.view.elements.launchStorageInput.max = String(LaunchPanel.STORAGE_CHOICES.length - 1);
+    this.view.elements.launchStorageInput.max = String(LaunchPanel.STORAGE_SCALE.lastPosition);
     this.showLaunchStorage();
     setInterval(() => this.tickEarnings(), LaunchPanel.TICK_MS);
     setInterval(() => this.refreshEarningRates(), LaunchPanel.RATES_EVERY_MS);
@@ -59,7 +61,7 @@ export class LaunchPanel {
 
   /** The welcome's choice, as a storage setting: bytes, or "max". */
   get launchStorageSetting() {
-    return LaunchPanel.STORAGE_CHOICES[Number(this.view.elements.launchStorageInput.value)];
+    return LaunchPanel.STORAGE_SCALE.amountAt(Number(this.view.elements.launchStorageInput.value));
   }
 
   showLaunchStorage() {
