@@ -21,7 +21,7 @@ export class ChainState {
     Object.assign(this, { block, rewardHistory, blockTimeHistory, accountTree, rules, recentBlocks });
   }
 
-  /** ar_block:get_max_tx_anchor_depth: transactions anchor to one of the last 50 blocks. */
+  /** arweave_lib_constants:get_max_tx_anchor_depth (formerly ar_block), the consensus window: transactions anchor to one of the last 50 blocks. */
   static RECENT_BLOCKS = 50;
 
   /** The last RECENT_BLOCKS blocks up to `tip`, through `fetchBlock(height)`, as recentBlocks. */

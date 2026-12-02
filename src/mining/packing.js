@@ -45,7 +45,7 @@ export class Replica29Layout {
       % BigInt(ConsensusConstants.subChunksPerEntropy));
   }
 
-  /** ar_replica_2_9:get_entropy_key/3 — the seed of one 8 MiB entropy. */
+  /** arweave_lib_replica_2_9:get_entropy_key/3 (formerly ar_replica_2_9) — the seed of one 8 MiB entropy. */
   static entropyKey(addressBytes, absoluteEndOffset, subChunkStartOffset) {
     return Sha256.hash(
       Bytes.fromBigInt(Replica29Layout.entropyPartition(absoluteEndOffset), 32),

@@ -13,7 +13,7 @@ export class DifficultyRetarget {
    * timestamp. A localnet keeps the difficulty but still moves last_retarget.
    */
   static RETARGET_BLOCKS = 10;
-  /** ar_block:get_max_timestamp_deviation: JOIN_CLOCK_TOLERANCE · 2 + CLOCK_DRIFT_MAX, seconds. */
+  /** arweave_lib_constants:get_max_timestamp_deviation (formerly ar_block): JOIN_CLOCK_TOLERANCE · 2 + CLOCK_DRIFT_MAX, seconds. */
   static MAX_TIMESTAMP_DEVIATION = 35n;
   /** ar_difficulty:min_difficulty from fork 2.6: switch_to_linear_diff(2). */
   static MIN_DIFF = ConsensusConstants.MAX_DIFF - (1n << 254n);
