@@ -258,7 +258,7 @@ class BrowserNodeApp {
     onClick('exportChunksButton', this.exportChunks);
     this.view.elements.importChunksInput.addEventListener('change', () => this.importChunks());
     onClick('startButton', this.start);
-    onClick('stopButton', this.stop);
+    onClick('stopButton', this.stopMining);
     onClick('walletButton', this.lookUpWallet);
     onClick('quoteButton', this.quoteRecord);
     onClick('sendButton', this.sendRecord);
@@ -292,6 +292,7 @@ class BrowserNodeApp {
       this.view.log(`on a ${this.network.name} at ${this.network.nodeUrls.join(', ')}, not the mainnet: its rules take any held chunk and any hash, and VDF steps are computed here`, 'warn');
     }
     this.view.log('ready: the shared key and the sample block. "Verify against the sample" replays a real solution; load the live block to mine.');
+    this.resumeMining();
   }
 }
 

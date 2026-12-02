@@ -41,10 +41,10 @@ export class ShellPanel {
     if (this.view.elements.appState) this.refreshShell();
   }
 
-  /** The top bar's one button: the one-button start when stopped, Stop when mining. */
+  /** The top bar's one button: the one-button start when stopped, Stop when starting or mining. */
   toggleMiningFromTopBar() {
-    if (this.running) this.stop();
-    else if (!this.quickStarting) this.quickStart();
+    if (this.running || this.quickStarting) this.stopMining();
+    else this.quickStart();
   }
 
   /** "stopped", "starting" (the one-button start at work) or "mining". */
@@ -59,8 +59,8 @@ export class ShellPanel {
     pill.dataset.state = state;
     pill.textContent = state[0].toUpperCase() + state.slice(1);
     const button = this.view.elements.topStartButton;
-    button.textContent = state === 'mining' ? 'Stop' : 'Start';
-    button.disabled = state === 'starting';
+    button.textContent = state === 'stopped' ? 'Start' : 'Stop';
+    button.disabled = state === 'starting' && this.quickStartStopped;
 
     const height = this.session ? this.session.height.toLocaleString() : '—';
     const held = PageView.formatBytes(this.storage?.byteCount ?? 0);

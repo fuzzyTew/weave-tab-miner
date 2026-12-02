@@ -14,6 +14,11 @@ export class LaunchPanel {
    */
   static WELCOMED = 'weave-tab-miner.welcomed';
   static EARNED = 'weave-tab-miner.expected-earnings';
+  /**
+   * Whether the person left this page mining, so a reload resumes it: "yes", or "local-steps"
+   * when they chose to mine on steps computed here; cleared when they press Stop.
+   */
+  static MINING = 'weave-tab-miner.mining';
   static TICK_MS = 1000;
   static RATES_EVERY_MS = 30_000;
   static PRICE_EVERY_MS = 600_000;
@@ -74,6 +79,39 @@ export class LaunchPanel {
     this.setStorageTarget(this.launchStorageSetting);
     this.joinsCloudOnStart = this.view.elements.launchCloudInput.checked;
     await this.quickStart(); // joins the cloud too, when chosen (GroupPanel.joinsCloudOnStart)
+  }
+
+  /** What the person last chose about mining: "yes", "local-steps", or null (stopped, or never started). */
+  get rememberedMining() {
+    try {
+      return localStorage.getItem(LaunchPanel.MINING);
+    } catch {
+      return null;
+    }
+  }
+
+  set rememberedMining(choice) {
+    try {
+      if (choice) localStorage.setItem(LaunchPanel.MINING, choice);
+      else localStorage.removeItem(LaunchPanel.MINING);
+    } catch {
+      // a reload will not resume
+    }
+  }
+
+  /** On load: mining again if the page was left mining, as the person would expect of a reload. */
+  resumeMining() {
+    if (!this.rememberedMining) return;
+    this.view.log('this page was left mining; starting again (Stop ends that)');
+    this.quickStart();
+  }
+
+  /** Stop pressed by the person: stopped now (a quick start under way ends before mining) and after a reload. */
+  stopMining() {
+    this.rememberedMining = null;
+    if (this.quickStarting) this.quickStartStopped = true;
+    this.stop();
+    this.refreshShell?.();
   }
 
   notNowFromWelcome() {

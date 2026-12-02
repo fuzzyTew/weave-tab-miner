@@ -72,7 +72,21 @@ class ShellBrowserTest extends TestCase {
       await page.waitForFunction(() => document.getElementById('appState').textContent !== 'Stopped', null, { timeout: 5000 }).catch(() => {});
       this.report('"Mine with steps computed here anyway" closes the warning and mines on local steps',
         (await page.isHidden('#localStepsWarning')) && (await page.isChecked('#vdfModeLocal')) && (await page.textContent('#appState')) !== 'Stopped', await page.textContent('#appState'));
+
+      // Left mining, a reload starts again; Stop ends that, and a reload then stays stopped.
+      const remembered = () => page.evaluate(() => localStorage.getItem('weave-tab-miner.mining'));
+      this.report('choosing local steps is remembered', (await remembered()) === 'local-steps', await remembered());
+      await page.reload();
+      await page.waitForFunction(() => /left mining/.test(document.getElementById('activityLog').textContent), null, { timeout: 15_000 }).catch(() => {});
+      const resumedState = await page.textContent('#appState');
+      this.report('a reload of a page left mining starts again', resumedState !== 'Stopped' && (await page.textContent('#topStartButton')) === 'Stop', resumedState);
       await page.click('#topStartButton');
+      await page.waitForFunction(() => document.getElementById('appState').textContent === 'Stopped', null, { timeout: 15_000 }).catch(() => {});
+      this.report('Stop ends it, even while starting, and forgets it', (await page.textContent('#appState')) === 'Stopped' && (await remembered()) === null,
+        `${await page.textContent('#appState')}, ${await remembered()}`);
+      await page.reload();
+      await page.waitForFunction(() => /ready:/.test(document.getElementById('activityLog').textContent), null, { timeout: 15_000 }).catch(() => {});
+      this.report('and a reload after Stop stays stopped', (await page.textContent('#appState')) === 'Stopped' && !/left mining/.test(await page.textContent('#activityLog')));
       this.report('no page errors', errors.length === 0, errors.join('; '));
     } finally {
       await browser.close();

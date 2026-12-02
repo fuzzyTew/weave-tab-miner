@@ -33,7 +33,8 @@ export class QuickStartPanel {
 
   /**
    * Picks the first VDF server that answers. Returns false when none does: steps computed here
-   * fall far behind the network, so the caller asks the person before mining on them.
+   * fall far behind the network, so the caller asks the person before mining on them, unless
+   * they already chose to (rememberedMining "local-steps").
    */
   async chooseVdfServer() {
     this.quickStartStage('Looking for a VDF server…');
@@ -42,6 +43,11 @@ export class QuickStartPanel {
       this.view.elements.vdfModeServer.checked = true;
       this.view.elements.localStepsWarning.hidden = true;
       this.quickStartStage(`VDF steps from ${client.serverUrl}`, 'done');
+      return true;
+    }
+    if (this.rememberedMining === 'local-steps') {
+      this.view.elements.vdfModeLocal.checked = true;
+      this.quickStartStage('No VDF server answered; computing steps in this tab, as chosen before (they fall behind the network)', 'note');
       return true;
     }
     this.quickStartStage('No VDF server answered; mining waits for your choice (see the warning above)', 'failed');
@@ -66,6 +72,7 @@ export class QuickStartPanel {
 
   /** The person chose to mine on steps computed in this tab, knowing they fall behind. */
   async mineWithLocalSteps() {
+    this.rememberedMining = 'local-steps';
     this.view.elements.localStepsWarning.hidden = true;
     this.view.elements.vdfModeLocal.checked = true;
     if (this.running) this.stop();
@@ -82,6 +89,9 @@ export class QuickStartPanel {
     const button = this.view.elements.quickStartButton;
     button.disabled = true;
     this.quickStarting = true;
+    this.quickStartStopped = false; // set by Stop, which ends the quick start before it mines
+    this.refreshShell();
+    this.rememberedMining ??= 'yes'; // a reload resumes until the person presses Stop
     this.joinCloudOnStart();
     this.view.elements.quickStartStages.replaceChildren();
     try {
@@ -124,6 +134,10 @@ export class QuickStartPanel {
       } else if (!(await this.chooseVdfServer())) {
         return;
       }
+      if (this.quickStartStopped) {
+        this.quickStartStage('Stopped, as asked', 'failed');
+        return;
+      }
       await this.start();
       this.quickStartStage('Mining. The wait and what limits it are under "Why the wait is this long".', 'done');
       const blocker = this.publishBlocker();
@@ -134,8 +148,9 @@ export class QuickStartPanel {
     } finally {
       button.disabled = false;
       this.quickStarting = false;
+      this.refreshShell();
     }
     // Its first batch held, keep filling toward "Storage to use" in the background.
-    this.fillStorageInBackground();
+    if (!this.quickStartStopped) this.fillStorageInBackground();
   }
 }
