@@ -99,7 +99,8 @@ export class S3Client {
     if (delimiter) query.delimiter = delimiter;
     if (token) query['continuation-token'] = token;
     const response = await this.request('GET', '', { query });
-    const xml = response ? await response.text() : '';
+    if (!response) throw new Error(`S3 list: 404 NoSuchBucket: no bucket ${this.bucket} at ${this.endpoint}`);
+    const xml = await response.text();
     const all = (pattern) => [...xml.matchAll(pattern)].map((match) => S3Client.xmlText(match[1]));
     const truncated = /<IsTruncated>true<\/IsTruncated>/.test(xml);
     return {
