@@ -15,7 +15,6 @@ import { NetworkTarget } from '../../src/network/network-target.js';
 import { ArweaveWallet } from '../../src/wallet/wallet.js';
 import { ChunkShareBridge } from '../../src/storage/chunk-share.js';
 import { RandomxWorkerHost, RandomxH0Hasher, RandomxSquaredEntropySource } from '../../src/mining/randomx.js';
-import { PackedChunkStore } from '../../src/storage/chunk-store.js';
 import { ChainStateStore } from '../../src/storage/chain-state-store.js';
 import { BundledResources, RunYourself } from './resources.js';
 import { PageView } from './page-view.js';
@@ -32,7 +31,7 @@ import { GroupPanel } from './group-panel.js';
 import { LaunchPanel } from './launch-panel.js';
 import { ShellPanel } from './shell-panel.js';
 import { PoolPanel } from './pool-panel.js';
-import { BucketPanel } from './bucket-panel.js';
+import { StoragePlacesPanel } from './storage-places-panel.js';
 import { HelpPanel } from './help-panel.js';
 import { VdfStepRecord } from '../../src/network/vdf-client.js';
 import { InstalledApp } from './installed-app.js';
@@ -43,7 +42,7 @@ class BrowserNodeApp {
    * running with `this` as the app, so panels share its state (view, gateway, storage…).
    * docs/ARCHITECTURE.md says why this is to become panels with their own state.
    */
-  static PANELS = [SourcesPanel, HoldingPanel, MiningPanel, RecordsPanel, QuickStartPanel, PublishingPanel, GuidePanel, GroupPanel, LaunchPanel, ShellPanel, PoolPanel, BucketPanel, HelpPanel];
+  static PANELS = [SourcesPanel, HoldingPanel, MiningPanel, RecordsPanel, QuickStartPanel, PublishingPanel, GuidePanel, GroupPanel, LaunchPanel, ShellPanel, PoolPanel, StoragePlacesPanel, HelpPanel];
 
   static includePanels() {
     for (const panel of BrowserNodeApp.PANELS) {
@@ -70,7 +69,7 @@ class BrowserNodeApp {
     // The mainnet, unless the page address names a localnet node (?localnet=<URL>).
     this.network = NetworkTarget.fromPageAddress(location.href);
     this.gateway = new ArweaveGateway({ gatewayUrls: this.network.nodeUrls ?? undefined, log: (message) => this.view.log(message, 'warn') });
-    this.store = new PackedChunkStore({ log: (message) => this.view.log(message, 'warn') });
+    this.makeStoragePlaces(); // this.store: this browser, and buckets once added (ChunkStoreSet)
     this.chainStateStore = new ChainStateStore({ network: this.network, log: (message) => this.view.log(message, 'warn') });
     this.pace = new StepPace();
     this.identity = null;
@@ -222,11 +221,10 @@ class BrowserNodeApp {
     this.loadMemberKey(); // before any link is made, so links and the cloud use the saved key
     this.view.elements.cloudOnStartInput.checked = this.joinsCloudOnStart;
     this.view.elements.cloudOnStartInput.addEventListener('change', (event) => { this.joinsCloudOnStart = event.target.checked; });
-    onClick('useBucketButton', this.useBucket);
+    onClick('addBucketButton', this.addBucketFromForm);
+    this.view.elements.browserPlaceInput.addEventListener('change', (event) => this.setBrowserPlaceUsed(event.target.checked));
     onClick('registerWalletButton', this.registerPayoutWallet);
     onClick('withdrawButton', this.withdrawEarnings);
-    onClick('useBrowserStorageButton', this.useBrowserStorage);
-    this.restoreBucketSettings();
     this.view.elements.offerPoolShareInput.checked = this.offersPoolShare;
     this.view.elements.offerPoolShareInput.addEventListener('change', (event) => { this.offersPoolShare = event.target.checked; });
     onClick('launchStartButton', this.startFromWelcome);
@@ -281,6 +279,7 @@ class BrowserNodeApp {
     this.view.setText('peerStatus', this.describeGatheredSources());
     this.view.elements.bringChunksButton.hidden = location.protocol !== 'file:';
     if (ChunkShareBridge.isShareRequest()) this.offerShare();
+    await this.restoreStoragePlaces(); // before an identity restores its chunks from them
     // Open on the sample block, mining for the shared key. "Verify against the sample"
     // switches to the sample's own miner to replay its solution.
     this.loadSampleBlock();

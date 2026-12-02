@@ -131,6 +131,7 @@
   .lesson-arrows path { stroke: var(--muted); stroke-width: 2; fill: none; }
   .lesson-steps { display: grid; gap: 4px; }
   .saved-addresses { margin: 0; padding-left: 0; list-style: none; display: grid; gap: 4px; font-size: 0.85rem; }
+  .storage-place { display: grid; gap: 6px; border-left: 3px solid var(--accent); padding-left: 10px; }
   .saved-addresses li { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; overflow-wrap: anywhere; }
   input, textarea, select { box-sizing: border-box; max-width: 100%; }
   meter#storageFillMeter { width: 100%; height: 14px; }
@@ -282,13 +283,46 @@
     </div>
     <div class="view" data-view="storage" aria-label="Storage" hidden>
     <div class="stages">
-      <section class="stage" aria-labelledby="holdHeading">
-        <h2 id="holdHeading">Hold data</h2>
-        <label for="storageTargetInput">Storage to use: <span id="storageTargetText">—</span>
+      <section class="stage" aria-labelledby="placesHeading">
+        <h2 id="placesHeading">Where chunks are kept</h2>
+        <p class="stage-note">Chunks fill these in order, each up to its own amount, and mining reads each chunk where it is. A bucket is S3-compatible storage (Backblaze B2, Cloudflare R2, MinIO) with the same layout as the command-line miner's <code>--store s3://</code>, so a bucket filled here can be mined from a server or another browser, and the reverse.</p>
+        <div class="storage-place">
+        <label class="choice"><input id="browserPlaceInput" type="checkbox" checked> <strong>1. This browser</strong> <span>(filled first)</span></label>
+        <label for="storageTargetInput">Amount: <span id="storageTargetText">—</span>
           <input id="storageTargetInput" type="range" min="0" max="2147483648" step="67108864" value="2147483648">
         </label>
         <label for="storageAmountInput">or type an amount: <input id="storageAmountInput" type="number" min="0.1" step="0.5" inputmode="decimal" style="width:6em"> GiB</label>
         <meter id="storageFillMeter" min="0" max="1" value="0" title="How much of the storage set aside is filled"></meter>
+        <p class="stage-note" id="storageNote"></p>
+        <div class="row"><button id="keepStorageButton" type="button" hidden>Ask the browser to keep this site's data</button></div>
+        </div>
+        <ol class="saved-addresses storage-places" id="storagePlaces" start="2"></ol>
+        <details class="more" id="addBucketDetails"><summary>Add a bucket</summary>
+          <p class="stage-note">The bucket needs a CORS rule allowing this page (docs/HOSTING.md). On a public machine, use a key limited to one bucket, leave "remember" off, and delete the key afterwards.</p>
+          <label for="bucketEndpointInput">Endpoint <input id="bucketEndpointInput" type="url" placeholder="https://s3.us-west-004.backblazeb2.com" autocomplete="off"></label>
+          <label for="bucketRegionInput">Region <input id="bucketRegionInput" type="text" placeholder="us-west-004 (R2: auto)" autocomplete="off"></label>
+          <label for="bucketNameInput">Bucket <input id="bucketNameInput" type="text" autocomplete="off"></label>
+          <label for="bucketPrefixInput">Folder in the bucket <input id="bucketPrefixInput" type="text" value="weave/" autocomplete="off"></label>
+          <label for="bucketKeyIdInput">Key ID <input id="bucketKeyIdInput" type="text" autocomplete="off"></label>
+          <label for="bucketSecretInput">Key <input id="bucketSecretInput" type="password" autocomplete="off"></label>
+          <label for="bucketTargetInput">Amount to hold there <input id="bucketTargetInput" type="number" min="0" step="1" value="100" style="width:6em"> GiB (blank: no limit)</label>
+          <label for="bucketReadBudgetInput">Mining reads it at most
+            <select id="bucketReadBudgetInput">
+              <option value="free" selected>within Backblaze B2's free downloads (3 times what is stored, a month)</option>
+              <option value="unlimited">as fast as it can (Cloudflare R2: downloads are free)</option>
+              <option value="1">1 MiB a second</option>
+              <option value="4">4 MiB a second</option>
+              <option value="16">16 MiB a second</option>
+            </select>
+          </label>
+          <p class="stage-note">The most valuable recall ranges are read first, so a cap gives up the least: earnings fall only by the share of reads skipped. Mining a whole partition reads about 5 MiB a second; B2's free downloads for it allow about 4.</p>
+          <label class="choice"><input id="bucketRememberInput" type="checkbox"> Remember the key on this device</label>
+          <div class="row"><button id="addBucketButton" type="button">Add this bucket</button></div>
+        </details>
+        <p class="stage-note" id="bucketStatus"></p>
+      </section>
+      <section class="stage" aria-labelledby="holdHeading">
+        <h2 id="holdHeading">Hold data</h2>
         <div class="row"><button id="holdButton" type="button">Fetch and pack</button><button id="stopHoldButton" type="button" hidden>Stop early</button></div>
         <progress id="holdProgress" max="1" value="0" hidden></progress>
         <p class="stage-note" id="holdStatus">—</p>
@@ -296,8 +330,6 @@
         <details class="more"><summary>How the data is picked</summary>
           <p class="stage-note">With a live block, each browser gets its own randomly picked partition (kept between visits), and each fetch starts at a random position in it, so tabs sharing a key rarely hold the same data. A live block fetches chunks at one position in successive 3.5 GB sectors of your partition: they share their 32 packing entropies, so 1 or 1,024 of them cost the same packing time. Packed chunks are kept in this browser for this address.</p>
         </details>
-        <p class="stage-note" id="storageNote"></p>
-        <div class="row"><button id="keepStorageButton" type="button" hidden>Ask the browser to keep this site's data</button></div>
         <div class="row">
           <button id="exportChunksButton" type="button">Export packed chunks</button>
           <label class="button-link" for="importChunksInput">Import packed chunks<input id="importChunksInput" type="file" accept=".bin,application/octet-stream" hidden></label>
@@ -562,28 +594,7 @@
             <label for="partitionInput">Partition (3.6 TB each)
               <input id="partitionInput" type="number" min="0" step="1">
             </label>
-          <p class="stage-note">How much to hold is in <a href="#storage">Storage</a>.</p>
-        <h3>Where packed chunks are kept</h3>
-        <p class="stage-note">In this browser, or in an S3-compatible bucket (Backblaze B2, Cloudflare R2, MinIO): the same store the command-line miner's <code>--store s3://</code> uses, so a bucket filled here can be mined from a server, or from another browser, and the reverse. The bucket needs a CORS rule allowing this page (docs/HOSTING.md). On a public machine, use a key limited to one bucket, leave "remember" off, and delete the key afterwards.</p>
-        <label for="bucketEndpointInput">Endpoint <input id="bucketEndpointInput" type="url" placeholder="https://s3.us-west-004.backblazeb2.com" autocomplete="off"></label>
-        <label for="bucketRegionInput">Region <input id="bucketRegionInput" type="text" placeholder="us-west-004 (R2: auto)" autocomplete="off"></label>
-        <label for="bucketNameInput">Bucket <input id="bucketNameInput" type="text" autocomplete="off"></label>
-        <label for="bucketPrefixInput">Folder in the bucket <input id="bucketPrefixInput" type="text" value="weave/" autocomplete="off"></label>
-        <label for="bucketKeyIdInput">Key ID <input id="bucketKeyIdInput" type="text" autocomplete="off"></label>
-        <label for="bucketSecretInput">Key <input id="bucketSecretInput" type="password" autocomplete="off"></label>
-        <label for="bucketReadBudgetInput">Mining reads the bucket at most
-          <select id="bucketReadBudgetInput">
-            <option value="free" selected>within Backblaze B2's free downloads (3 times what is stored, a month)</option>
-            <option value="unlimited">as fast as it can (Cloudflare R2: downloads are free)</option>
-            <option value="1">1 MiB a second</option>
-            <option value="4">4 MiB a second</option>
-            <option value="16">16 MiB a second</option>
-          </select>
-        </label>
-        <p class="stage-note">The most valuable recall ranges are read first, so a cap gives up the least: earnings fall only by the share of reads skipped. Mining a whole partition reads about 5 MiB a second; B2's free downloads for it allow about 4.</p>
-        <label class="choice"><input id="bucketRememberInput" type="checkbox"> Remember the key on this device</label>
-        <div class="row"><button id="useBucketButton" type="button">Keep chunks in this bucket</button> <button id="useBrowserStorageButton" type="button">Keep chunks in this browser</button></div>
-        <p class="stage-note" id="bucketStatus">Chunks are kept in this browser.</p>
+          <p class="stage-note">How much to hold, and where (this browser, buckets), is in <a href="#storage">Storage</a>.</p>
         </fieldset>
         <fieldset class="stage">
           <legend>Sources</legend>

@@ -1,7 +1,9 @@
-// test/bucket-browser.test.mjs — the built page keeps its chunks in an S3-compatible bucket (a
-// local one: fake-s3-server.mjs, with CORS, as B2 or R2 with a CORS rule): chunks saved there
-// by another miner (the Node miner's S3ChunkStore) are held by the page; the key is not
-// remembered unless asked; and switching back to the browser's own storage works.
+// test/bucket-browser.test.mjs — the built page keeps its chunks in S3-compatible buckets (local
+// ones: fake-s3-server.mjs, with CORS, as B2 or R2 with a CORS rule) beside this browser:
+// chunks saved there by another miner (the Node miner's S3ChunkStore) are held by the page;
+// two buckets and the browser are in use at once, each with its own amount; the key is not
+// remembered unless asked, so a reload lists the bucket to connect; and stopping a bucket's
+// use, or the browser's, works.
 // Run: node test/bucket-browser.test.mjs [path to the built page]   (PLAYWRIGHT_* as in scripts/browser-harness.mjs)
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
@@ -33,22 +35,23 @@ class BucketBrowserTest extends TestCase {
       const page = await (await BrowserHarness.returningVisitor(browser)).newPage();
       const errors = [];
       page.on('pageerror', (error) => errors.push(error.message));
-      await page.goto(`http://127.0.0.1:${server.address().port}/#settings`);
+      await page.goto(`http://127.0.0.1:${server.address().port}/#storage`);
+      await page.click('#addBucketDetails summary');
       await page.waitForFunction(() => document.getElementById('identityAddress')?.textContent.length === 43, null, { timeout: 30_000 });
       await page.fill('#bucketEndpointInput', endpoint);
       await page.fill('#bucketRegionInput', 'auto');
       await page.fill('#bucketNameInput', 'weave');
       await page.fill('#bucketKeyIdInput', 'id');
       await page.fill('#bucketSecretInput', 'secret');
-      await page.click('#useBucketButton');
-      await page.waitForFunction(() => /kept in weave/.test(document.getElementById('bucketStatus').textContent), null, { timeout: 15_000 }).catch(() => {});
-      this.report('the page reaches the bucket and says what is saved there', /3 saved there, for 1 address/.test(await page.textContent('#bucketStatus')), await page.textContent('#bucketStatus'));
+      await page.click('#addBucketButton');
+      await page.waitForFunction(() => /^Added/.test(document.getElementById('bucketStatus').textContent), null, { timeout: 15_000 }).catch(() => {});
+      this.report('the page reaches the bucket and says what is saved there', /3 chunks saved there, for 1 address/.test(await page.textContent('#bucketStatus')), await page.textContent('#bucketStatus'));
       await page.waitForFunction(() => /3 packed chunks/.test(document.getElementById('holdStatus').textContent), null, { timeout: 15_000 }).catch(() => {});
-      this.report('it holds the chunks another miner saved there, for its address', /Holding 3 packed chunks saved in the bucket/.test(await page.textContent('#holdStatus')), await page.textContent('#holdStatus'));
+      this.report('it holds the chunks another miner saved there, for its address', /Holding 3 packed chunks saved in 2 places/.test(await page.textContent('#holdStatus')), await page.textContent('#holdStatus'));
       const tryBucket = async (endpointUrl, name) => {
         await page.fill('#bucketEndpointInput', endpointUrl);
         await page.fill('#bucketNameInput', name);
-        await page.click('#useBucketButton');
+        await page.click('#addBucketButton');
         await page.waitForFunction(() => !/^Checking/.test(document.getElementById('bucketStatus').textContent), null, { timeout: 15_000 }).catch(() => {});
         return page.textContent('#bucketStatus');
       };
@@ -60,12 +63,26 @@ class BucketBrowserTest extends TestCase {
       const missing = await tryBucket(endpoint, 'no-such-bucket');
       this.report('a wrong bucket name is refused, not taken for an empty bucket', /refused/.test(missing) && /bucket name/.test(missing), missing);
       this.report('each failure is in Activity with its details', /did not answer: TypeError/.test(await page.textContent('#activityLog')) && /NoSuchBucket/.test(await page.textContent('#activityLog')));
+      await page.fill('#bucketPrefixInput', 'other/');
+      await page.fill('#bucketTargetInput', '2');
       await tryBucket(endpoint, 'weave');
-      const remembered = await page.evaluate(() => localStorage.getItem('weave-tab-miner.bucket'));
-      this.report('the key is not remembered unless asked', !/secret/.test(remembered) && /weave/.test(remembered), remembered);
-      await page.click('#useBrowserStorageButton');
-      await page.waitForFunction(() => /browser storage/.test(document.getElementById('storageNote').textContent), null, { timeout: 15_000 }).catch(() => {});
-      this.report('switching back keeps chunks in the browser again', /kept in this browser/.test(await page.textContent('#bucketStatus')) && /browser storage/.test(await page.textContent('#storageNote')), await page.textContent('#storageNote'));
+      const places = () => page.$$eval('#storagePlaces > li', (items) => items.map((item) => item.textContent));
+      const listed = await places();
+      this.report('this browser and two buckets are in use at once, in order, each with its own amount',
+        (await page.isChecked('#browserPlaceInput')) && listed.length === 2 && /weave\/weave at/.test(listed[0]) && /100(\.0)? GiB/.test(listed[0]) && /weave\/other at/.test(listed[1]) && /of 2(\.0)? GiB/.test(listed[1]), listed.join(' | '));
+      const remembered = await page.evaluate(() => localStorage.getItem('weave-tab-miner.storage-places'));
+      this.report('the keys are not remembered unless asked', !/"secret":"secret"/.test(remembered) && /"bucket":"weave"/.test(remembered), remembered);
+      await page.click('#storagePlaces > li:nth-child(2) button');
+      await page.waitForFunction(() => /not connected/.test(document.getElementById('storagePlaces').textContent), null, { timeout: 15_000 }).catch(() => {});
+      this.report('stopping a bucket\'s use leaves its chunks, and lists it to connect again', /No longer using weave\/other/.test(await page.textContent('#bucketStatus')) && /not connected/.test((await places()).join()), (await places()).join(' | '));
+      await page.uncheck('#browserPlaceInput');
+      await page.waitForFunction(() => /No longer using this browser/.test(document.getElementById('bucketStatus').textContent), null, { timeout: 15_000 }).catch(() => {});
+      this.report('the browser can be left out, the bucket then keeping everything', !(await page.isChecked('#browserPlaceInput')) && /weave\/weave at/.test((await places())[0]), await page.textContent('#bucketStatus'));
+      await page.reload();
+      await page.waitForFunction(() => /ready:/.test(document.getElementById('activityLog').textContent), null, { timeout: 30_000 }).catch(() => {});
+      const afterReload = await places();
+      this.report('after a reload, buckets without a remembered key are listed to connect, and chunks go to the browser meanwhile',
+        (await page.isChecked('#browserPlaceInput')) && /weave\/weave at .*not connected/.test(afterReload[0]) && /weave\/other at .*not connected/.test(afterReload[1]), afterReload.join(' | '));
       this.report('no page errors', errors.length === 0, errors.join('; '));
     } finally {
       await browser.close();

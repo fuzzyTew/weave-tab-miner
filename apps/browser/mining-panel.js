@@ -4,7 +4,6 @@ import { Bytes } from '../../src/core/bytes.js';
 import { ConsensusConstants } from '../../src/core/constants.js';
 import { Miner } from '../../src/mining/miner.js';
 import { ScheduledMiner } from '../../src/mining/scheduled-miner.js';
-import { ReadBudget } from '../../src/mining/read-budget.js';
 import { TipFollower } from '../../src/network/tip-follower.js';
 import { VdfSession } from '../../src/mining/vdf.js';
 import { SolutionOdds } from '../../src/mining/odds.js';
@@ -58,8 +57,8 @@ export class MiningPanel {
     // Packing work queued in the RandomX worker as the step begins: its H0 may wait for it.
     const packingBusy = (this.randomxHost?.queuedCount ?? 0) > 0;
     const scheduled = this.scheduledMiner();
-    // A bucket's reads may cost (BucketPanel's read budget); this browser's own storage reads freely.
-    scheduled.readBudget.bytesPerSecond = this.bucketInUse ? ReadBudget.rateFor(this.bucketReadBudget, this.storage.byteCount) : Number.POSITIVE_INFINITY;
+    // A bucket's reads may cost (each place's read budget); this browser's own storage reads freely.
+    scheduled.readBudget.bytesPerSecond = this.store.readBytesPerSecond;
     const report = await scheduled.mineStep(this.session, stepNumber, output);
     this.stepsMined++;
     this.pace.record(report.timings, { packingBusy });

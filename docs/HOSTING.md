@@ -130,10 +130,13 @@ It runs the `b2` tool with rules allowing `s3_get`, `s3_head`, `s3_put` and `s3_
 When the page still says the browser blocked it, the browser's console (F12) names the
 missing header, and Activity holds the page's own details.
 
-**2. In the page**, open Settings, then Storage, "Where packed chunks are kept". Fill in the
+**2. In the page**, open Storage, "Where chunks are kept", then "Add a bucket". Fill in the
 endpoint, region (`auto` for R2), bucket, folder (`weave/`, as `--store s3://<bucket>/weave`),
-key ID and key, and press "Keep chunks in this bucket". It lists what is already there and
-holds the chunks saved for the address it mines for; Start then fills the bucket.
+key ID and key, how much it may hold, and how fast mining may read it, and press "Add this
+bucket". It says what is already there and holds the chunks saved for the address it mines
+for. Places fill in order, each to its own amount: this browser first (untick it to keep
+everything in buckets), then each bucket as added. Several buckets, or folders of one, can
+be in use at once; "Stop using" leaves a bucket's chunks where they are.
 
 **On a public machine:** make a key for this one bucket, leave "Remember the key on this
 device" off (it is off by default), use a private window, and delete the key in B2 when you

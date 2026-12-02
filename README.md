@@ -16,7 +16,7 @@ install or "Add to home screen") and then opens without a connection.
     npm run build
 
 **Start mining for the shared account** does everything: finds sources, loads the live
-block, fetches and packs data toward "Storage to use", takes VDF steps from every server
+block, fetches and packs data toward the amount set for each storage place, takes VDF steps from every server
 that answers, and gets ready to publish. The sample block (bundled, for networks that block
 Arweave) replays its own solution with "Verify against the sample".
 

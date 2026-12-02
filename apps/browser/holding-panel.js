@@ -32,11 +32,12 @@ export class HoldingPanel {
     // Stand-in packing is never saved, so anything stored is real packing.
     // Only which chunks are saved (the saved index): the chunks themselves are read from
     // storage when a step needs them.
+    await this.store.countHeld();
     this.storage.addSavedIndex(await this.store.savedIndex(this.identity.address));
     const restored = this.storage.chunkCount;
     if (restored) {
-      this.view.log(`restored ${restored} packed chunk${restored === 1 ? '' : 's'} from ${this.bucketInUse ? `the bucket ${this.bucketInUse.bucket}` : 'browser storage'}`, 'good');
-      this.view.setText('holdStatus', `Holding ${restored} packed chunk${restored === 1 ? '' : 's'} saved ${this.bucketInUse ? 'in the bucket' : 'in this browser'} earlier.`);
+      this.view.log(`restored ${restored} packed chunk${restored === 1 ? '' : 's'} saved ${this.storagePlacesText}`, 'good');
+      this.view.setText('holdStatus', `Holding ${restored} packed chunk${restored === 1 ? '' : 's'} saved ${this.storagePlacesText} earlier.`);
       this.choosePartitionWithMostHeld();
     }
     await this.refreshStorageNote();
@@ -142,7 +143,7 @@ export class HoldingPanel {
       const received = await ChunkShareBridge.receive({
         sourceUrl: localStorage.getItem('weave-tab-miner.share-source') ?? ChunkShareBridge.DEFAULT_SOURCE_URL,
         saveBatch: async (address, entries) => {
-          if (!(await this.store.save(address, entries))) throw new Error('this browser refused to store them');
+          if (!(await this.store.save(address, entries))) throw new Error('the storage places did not keep them all (full, or one refused; see Activity)');
           if (address === this.identity?.address) for (const [offset] of entries) this.storage.addOnDisk(offset);
         },
         onOffer: (addresses) => this.view.log(`the website copy offers ${addresses.map(({ address, chunkCount }) => `${chunkCount} for ${address.slice(0, 8)}…`).join(', ') || 'nothing'}`),
@@ -238,7 +239,7 @@ export class HoldingPanel {
     try {
       for await (const batch of PackedChunkArchive.batches(file)) {
         address = batch.address;
-        if (!(await this.store.save(address, batch.entries))) throw new Error('this browser refused to store them (storage full, or private browsing)');
+        if (!(await this.store.save(address, batch.entries))) throw new Error('the storage places did not keep them all (full, private browsing, or a bucket refused; see Activity)');
         if (address === this.identity?.address) for (const [offset] of batch.entries) this.storage.addOnDisk(offset);
         imported += batch.entries.length;
         this.view.setText('holdStatus', `Importing: ${imported.toLocaleString()} chunks so far…`);
@@ -343,7 +344,7 @@ export class HoldingPanel {
 
   /**
    * Holding data is the slow part of mining and worth having before mining starts, so
-   * with a live block loaded the tab fetches toward "Storage to use" in the background,
+   * with a live block loaded the tab fetches toward the places' amounts in the background,
    * mining or not (packing shares the CPU with mining, slowing each step a little;
    * storage is by far the larger factor). Quick start fetches its own first batch.
    */
@@ -365,7 +366,7 @@ export class HoldingPanel {
     slider.value = String(Math.min(target, allowance.usableBytes ?? Number(slider.max)));
     const amount = this.view.elements.storageAmountInput;
     if (document.activeElement !== amount) amount.value = (target / 2 ** 30).toFixed(1);
-    const held = this.storage.byteCount;
+    const held = this.browserPlace.heldBytes; // over every address: the browser's allowance is shared
     meter.value = target ? Math.min(1, held / target) : 0;
     const allowed = !allowance.quotaBytes ? ''
       : allowance.quotaFloats ? `; Chrome now reports ${PageView.formatBytes(allowance.quotaBytes)}, a figure that grows as chunks are saved`
@@ -374,14 +375,16 @@ export class HoldingPanel {
     this.view.setText('storageTargetText', `${PageView.formatBytes(target)}${allowed}; ${PageView.formatBytes(held)} held (${target ? Math.round(held / target * 100) : 0}%)${over}`);
   }
 
-  /** Chunks still to fetch to reach the storage setting, or the network's limit (a localnet's) if lower. */
+  /**
+   * Chunks still to fetch: the room left in every place (this browser's up to "Storage to
+   * use in this browser", each bucket's up to its own amount), or the network's limit (a
+   * localnet's) if lower.
+   */
   chunksToReachTarget() {
-    return this.storageAllowance.chunksToReach({
-      heldBytes: this.storage.byteCount,
-      heldChunkCount: this.storage.chunkCount,
-      chunkLimit: this.network.heldChunkLimit,
-      targetBytes: this.storageTargetBytes,
-    });
+    this.browserPlace.targetBytes = this.storageTargetBytes; // follows this browser's Amount slider
+    const room = Math.floor(this.store.roomBytes / ConsensusConstants.DATA_CHUNK_SIZE);
+    const limit = this.network.heldChunkLimit;
+    return Math.max(0, limit === null || limit === undefined ? room : Math.min(room, limit - this.storage.chunkCount));
   }
 
   /**
@@ -398,16 +401,7 @@ export class HoldingPanel {
   }
 
   async refreshStorageNote() {
-    if (this.bucketInUse) {
-      // A bucket (BucketPanel): no browser quota, and nothing for the browser to keep.
-      this.view.elements.keepStorageButton.hidden = true;
-      this.storageAllowance.estimate = this.bucketEstimate();
-      this.refreshStorageSlider();
-      this.view.setText('storageNote', `Chunks are kept in the bucket ${this.bucketInUse.bucket} (${new URL(this.bucketInUse.endpoint).host}), not in this browser: ${PageView.formatBytes(this.storage?.byteCount ?? 0)} for this address. The bucket sets no limit here; the setting above decides.`);
-      await this.refreshSavedAddresses();
-      this.refreshSummary();
-      return;
-    }
+    this.renderStoragePlaces();
     if (this.storageKept === undefined) this.storageKept = await PackedChunkStore.persisted();
     this.view.elements.keepStorageButton.hidden = this.storageKept !== false;
     const estimate = await PackedChunkStore.estimate();
@@ -488,7 +482,7 @@ export class HoldingPanel {
     } else {
       const wanted = chunkCount ?? this.chunksToReachTarget();
       if (!wanted) {
-        this.view.setText('holdStatus', `Already holding ${PageView.formatBytes(this.storage.byteCount)}, at or over the ${PageView.formatBytes(this.storageTargetBytes)} set in "Storage to use". Move it up to hold more${this.storageAllowance.setting === 'max' ? '; it is at the most this browser allows (a browser setting, or more free disk, raises that)' : ''}.`);
+        this.view.setText('holdStatus', `Already holding ${PageView.formatBytes(this.storage.byteCount)}, and every place is at its amount (${this.store.places.map((place) => `${place.name}: ${PageView.formatBytes(place.heldBytes)}`).join('; ')}). Raise an amount under "Where chunks are kept", or add a bucket, to hold more${this.storageAllowance.setting === 'max' ? '; this browser\'s is at the most it allows (a browser setting, or more free disk, raises that)' : ''}.`);
         return;
       }
       this.holdStoppedByPerson = false;

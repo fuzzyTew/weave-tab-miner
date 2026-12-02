@@ -59,7 +59,7 @@ export class GuidePanel {
       {
         title: 'Data held', state: held > 0 ? 'done' : 'todo',
         text: held > 0 ? `${PageView.formatBytes(held)} in ${this.storage.partitionsToMine(this.partitionNumber).length} partition(s); twice the data, half the wait` : 'nothing held yet: no step can try anything',
-        action: 'in Storage, fetch chunks (or press Start at the top), and set "Storage to use" as high as this device allows.',
+        action: 'in Storage, fetch chunks (or press Start at the top), and set this browser\'s amount (under "Where chunks are kept") as high as this device allows, or add a bucket.',
       },
       {
         title: 'Mining at the network\'s pace', state: this.running && stepsPerSecond >= GuidePanel.PACE_KEPT ? 'done' : 'todo',

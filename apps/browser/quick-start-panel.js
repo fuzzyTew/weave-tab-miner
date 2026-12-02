@@ -150,7 +150,7 @@ export class QuickStartPanel {
       this.quickStarting = false;
       this.refreshShell();
     }
-    // Its first batch held, keep filling toward "Storage to use" in the background.
+    // Its first batch held, keep filling toward the places' amounts in the background.
     if (!this.quickStartStopped) this.fillStorageInBackground();
   }
 }
