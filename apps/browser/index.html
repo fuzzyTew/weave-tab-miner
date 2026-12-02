@@ -370,6 +370,11 @@
         <h2 id="cloudHeading">Mining cloud</h2>
         <p class="stage-note"><b>Pool key:</b> <span id="poolAddress">not formed yet</span></p>
         <p class="stage-note"><b>Pool:</b> <span id="poolStatus">starts when this tab joins the cloud.</span></p>
+        <h3>Your earnings</h3>
+        <p class="stage-note" id="payoutSummary">Join the cloud to see what your shares have earned.</p>
+        <label for="payoutWalletInput">Payout wallet (an Arweave address of your own) <input id="payoutWalletInput" type="text" autocomplete="off" placeholder="43 characters"></label>
+        <div class="row"><button id="registerWalletButton" type="button">Use this wallet</button> <button id="withdrawButton" type="button">Withdraw what I may now</button></div>
+        <p class="stage-note" id="payoutStatus">Each share's expected value is yours; you may withdraw it in proportion to what the pool holds (half of its balance is spread over everyone owed, so it never runs dry), to the wallet you name here. The pool key's holders each check a withdrawal against their own copy of the record.</p>
         <p class="stage-note">Members of a cloud find each other through public Nostr relays (Trystero) and link directly, with no server of ours. The cloud's name is also its password: only those who know it can see who is in it. Each member keeps a copy of the cloud's record.</p>
         <label for="cloudName">Cloud name
           <input id="cloudName" type="text" value="public" autocomplete="off">

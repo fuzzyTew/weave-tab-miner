@@ -51,6 +51,17 @@ class CloudBrowserTest extends TestCase {
       const shown = await Promise.all(tabs.map((tab) => CloudBrowserTest.until(tab, () => /^2 member/.test(document.getElementById('cloudMembers').textContent))));
       this.report('each shows both members, from the record they keep between them', shown.every(Boolean), (await tabs[1].textContent('#cloudMembers')).slice(0, 100));
 
+      // Earnings: a payout wallet registered on one tab is in the record the other keeps; withdrawing waits for a pool key.
+      const wallet = 'W'.repeat(43);
+      await tabs[0].fill('#payoutWalletInput', wallet);
+      await tabs[0].click('#registerWalletButton');
+      const registered = await CloudBrowserTest.until(tabs[1], () => document.querySelectorAll('#cloudMemberRows tr').length === 2) && /Withdrawals will go to W{43}/.test(await tabs[0].textContent('#payoutStatus'));
+      this.report('a member registers its payout wallet in the cloud\'s record', registered, await tabs[0].textContent('#payoutStatus'));
+      await tabs[0].click('#withdrawButton');
+      await CloudBrowserTest.until(tabs[0], () => /^Not withdrawn/.test(document.getElementById('payoutStatus').textContent), 5000);
+      this.report('withdrawing before the cloud has a pool key says why not', /no pool key yet/.test(await tabs[0].textContent('#payoutStatus')), await tabs[0].textContent('#payoutStatus'));
+      this.report('the earnings say withdrawals open with the pool key', /withdrawals open once the cloud has formed its pool key/.test(await tabs[0].textContent('#payoutSummary')), await tabs[0].textContent('#payoutSummary'));
+
       const firstMember = await tabs[0].textContent('#memberId');
       await Promise.all(tabs.map((tab) => tab.close()));
       const returning = await open(devices[0]);

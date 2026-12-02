@@ -6,6 +6,9 @@ import { BlockSolutionCheck } from '../../src/blocks/solution-check.js';
 import { Bytes } from '../../src/core/bytes.js';
 import { PoolMember } from '../../src/group/pool-member.js';
 import { PoolSigningService, RemoteBlockKey } from '../../src/group/pool-signing.js';
+import { PoolLedger } from '../../src/group/pool-ledger.js';
+import { WithdrawalPolicy } from '../../src/group/withdrawal-policy.js';
+import { EarningsEstimate } from '../../src/mining/earnings-estimate.js';
 import { ThresholdBlockParty } from '../../src/network/threshold-block-party.js';
 import { CloudShare } from '../../src/group/cloud-share.js';
 import { MiningIdentity } from '../../src/mining/identity.js';
@@ -22,7 +25,8 @@ export class PoolPanel {
    */
   static STEP_MS = 30_000;
   static KEY_MAKING_TIMEOUT_MS = 15 * 60_000; // aux info's proofs take minutes in WebAssembly
-  static SIGNING_TIMEOUT_MS = 120_000; // signing without a presignature: every round, seconds each
+  static SIGNING_TIMEOUT_MS = 120_000;
+  static BALANCE_EVERY_MS = 5 * 60_000; // the pool's balance, re-read now and then for the earnings shown // signing without a presignature: every round, seconds each
   static OFFERING = 'weave-tab-miner.offer-pool-share';
   static SECRETS_DATABASE = 'weave-tab-miner-pool';
 
@@ -75,6 +79,11 @@ export class PoolPanel {
     await this.poolMember.step();
     this.showPool();
     await this.preparePoolSigning().catch((error) => this.showPoolStatus(`pool: signing could not be set up: ${error.message}`));
+    if (this.poolKeyAddress && Date.now() - (this.poolBalanceReadAt ?? 0) > PoolPanel.BALANCE_EVERY_MS) {
+      this.poolBalanceReadAt = Date.now();
+      await this.readPoolBalance().catch((error) => this.view.log(`the pool's balance could not be read: ${error.message}`, 'warn'));
+    }
+    this.showPayout();
     for (const member of this.cloud.log.view().members) this.poolSigningService?.listen(member.id);
     await this.followPoolKey();
   }
@@ -99,15 +108,90 @@ export class PoolPanel {
         engine: this.thresholdEngine, keyShare: share, partyIndex: key.members.indexOf(selfId),
         requests: channels.transport(`pool/requests/${key.formationId}`, key.members), transportFor: channels.transportFor(key.members),
         guard: new DoubleSigningGuard({ storage: MemoryStorage.browserOrMemory() }), problemWith: (block) => this.poolBlockProblem(block),
+        // Withdrawals: checked against this holder's own ledger, read fresh each time.
+        transactionProblemWith: new WithdrawalPolicy({ ledger: { withdrawable: (member) => this.poolLedger().withdrawable(member) }, walletOf: (member) => this.poolLedger().walletOf(member) }).check,
         timeoutMs: PoolPanel.SIGNING_TIMEOUT_MS,
       });
-      this.poolSigningService = new PoolSigningService({ party, selfId, members: key.members, threshold: key.threshold, channels, isOnline, onStatus: (text) => this.showPoolStatus(text) });
+      this.poolSigningService = new PoolSigningService({
+        party, selfId, members: key.members, threshold: key.threshold, channels, isOnline, onStatus: (text) => this.showPoolStatus(text),
+        beforeWithdrawal: () => this.readPoolBalance(),
+        onPaid: (record) => this.postCloudEvent('paid', record),
+      });
     }
     const publicKey = Bytes.fromHex(key.publicKey);
     this.poolBlockKey = new RemoteBlockKey({
       publicKey, addressBytes: Bytes.fromBase64Url(key.address), selfId, channels, localService: this.poolSigningService,
       holderOrder: () => [...key.members].sort((a, b) => Number(isOnline(b)) - Number(isOnline(a))),
     });
+  }
+
+  /** The pool's balance, as the chain says now (each holder reads its own). */
+  async readPoolBalance() {
+    if (this.poolKeyAddress) this.poolBalanceWinston = await this.gateway.balanceWinston(this.poolKeyAddress);
+    return this.poolBalanceWinston ?? 0n;
+  }
+
+  /**
+   * The ledger this tab's log gives (PoolLedger): shares for the shared key (before the
+   * first pool key) and for every pool key count; holders' "paid" records count.
+   */
+  poolLedger() {
+    const keys = this.poolMember?.formation.keys(this.cloud.log.events) ?? [];
+    return PoolLedger.fromLog(this.cloud.log.events, {
+      countedAddresses: new Set([this.sharedKeyAddress(), ...keys.map((key) => key.address)]),
+      holderIds: new Set(keys.flatMap((key) => key.members)),
+      balanceWinston: this.poolBalanceWinston ?? 0n,
+    });
+  }
+
+  /** Registers this member's payout wallet in the log: withdrawals go there only. */
+  async registerPayoutWallet() {
+    const address = this.view.elements.payoutWalletInput.value.trim();
+    if (!/^[A-Za-z0-9_-]{43}$/.test(address)) {
+      this.view.setText('payoutStatus', 'A wallet address is 43 letters, digits, - and _.');
+      return;
+    }
+    await this.postCloudEvent('wallet', { address });
+    this.view.setText('payoutStatus', `Withdrawals will go to ${address}.`);
+    this.showPayout();
+  }
+
+  /** Withdraws what this member may: drawn up here, signed by the pool key's holders (each checking its own ledger), posted to Arweave. */
+  async withdrawEarnings() {
+    const selfId = this.peerSession.selfId;
+    const ledger = this.poolLedger();
+    const wallet = ledger.walletOf(selfId);
+    try {
+      if (!this.poolKeyAddress || !this.poolBlockKey) throw new Error('the cloud has no pool key yet: until it forms, its mining goes to the shared key, which anyone can spend');
+      if (!wallet) throw new Error('register a payout wallet first');
+      await this.readPoolBalance();
+      const fresh = this.poolLedger();
+      const [anchor, fee] = await Promise.all([this.gateway.transactionAnchor(), this.gateway.priceWinston(0, wallet)]);
+      // A little under the limit: holders read the balance a few blocks apart.
+      const winston = (fresh.withdrawable(selfId) * 99n) / 100n;
+      if (winston <= fee) throw new Error(`what you may withdraw now (${winston} winston) does not cover the network's fee`);
+      this.view.setText('payoutStatus', `Asking the pool key's holders to sign a withdrawal of ${EarningsEstimate.microAr(Number(winston)).toFixed(3)} µAR…`);
+      const signed = await this.poolBlockKey.signWithdrawal(PoolLedger.withdrawalTransaction({ memberId: selfId, wallet, winston, anchor, rewardWinston: fee }));
+      await this.gateway.postTransaction(signed);
+      this.view.setText('payoutStatus', `Sent ${EarningsEstimate.microAr(Number(winston)).toFixed(3)} µAR to ${wallet}: transaction ${signed.id}.`);
+      this.view.log(`withdrew ${winston} winston to ${wallet} (transaction ${signed.id})`, 'good');
+    } catch (error) {
+      this.view.setText('payoutStatus', `Not withdrawn: ${error.message}`);
+    }
+    this.showPayout();
+  }
+
+  /** This member's earnings, as this tab's ledger shows them. */
+  showPayout() {
+    if (!this.cloud) return;
+    const ledger = this.poolLedger();
+    const selfId = this.peerSession.selfId;
+    const microAr = (winston) => `${EarningsEstimate.microAr(Number(winston)).toFixed(3)} µAR`;
+    const earned = ledger.earned.get(selfId) ?? 0;
+    const withdrawn = ledger.withdrawn.get(selfId) ?? 0n;
+    this.view.setText('payoutSummary', `Earned ${microAr(earned)} (the expected value of your shares); withdrawn ${microAr(withdrawn)}; ${this.poolKeyAddress ? `you may withdraw ${microAr(ledger.withdrawable(selfId))} now, from a pool balance of ${microAr(this.poolBalanceWinston ?? 0n)}` : 'withdrawals open once the cloud has formed its pool key'}.`);
+    const wallet = ledger.walletOf(selfId);
+    if (wallet && !this.view.elements.payoutWalletInput.value) this.view.elements.payoutWalletInput.value = wallet;
   }
 
   /**

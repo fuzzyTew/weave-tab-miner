@@ -50,6 +50,8 @@ Kinds of event:
 | `ready` | `{}` | offers to hold a share of the pool key (section 4) |
 | `propose` | `{ formationId, members, threshold }` | a committee to make a pool key |
 | `keymade` | `{ formationId, address, publicKey }` | a member's share is made; the key it found |
+| `wallet` | `{ address }` | where the author's withdrawals go (section 6) |
+| `paid` | `{ memberId, winston, transactionId }` | a key holder signed this withdrawal (only holders' count) |
 
 ## 3. Shares: recording the work
 
@@ -124,10 +126,39 @@ page, whose keyfile is public: shares are recorded, but anyone can spend what it
 
 ## 6. Paying members
 
-Being built: payouts from the pool key by each member's recorded shares, under
-`ShareLedger`'s rules (pay part of each share's value at once, never spend seed money
-dry, take no cut while seed money or donations cover the work, let members withdraw).
-This section will say exactly how once it works.
+Every member works out the same ledger from the log (`PoolLedger`):
+
+- **Earned**: the expected value of a member's shares mined for an address the cloud
+  counts: every pool key's, and the shared key's before the first pool key, so early work
+  is not lost.
+- **Withdrawn**: what the pool key's holders recorded signing for it (`paid`; only holders'
+  records count, and each transaction once).
+- **Unpaid** = earned − withdrawn.
+
+A member may withdraw, at any time:
+
+```
+withdrawable = min(unpaid, payableShare × balance × unpaid / everyone's unpaid)
+```
+
+with `payableShare` one half and `balance` the pool key's balance on the chain, as each
+holder reads it. So:
+
+- **Paid at once.** A share's value can be drawn on as soon as it is in the log.
+- **Never dry.** Each payout takes part of what is there; the balance shrinks
+  geometrically, never to zero, and what it cannot cover yet stays owed, not lost.
+- **No cut.** Nothing is held back for anyone. Seed money and donations (anything sent to
+  the pool's address) simply raise what everyone may draw.
+- **Fair when short.** Members draw in proportion to what they are owed, whoever asks first.
+
+To withdraw, a member names its payout wallet (`wallet`), then draws up a transfer from
+the pool key to that wallet, tagged `Weave-Member` with its id, and asks a holder to have
+it signed (`RemoteBlockKey.signWithdrawal`). **Each signing holder checks it against its
+own ledger** (`WithdrawalPolicy`): only to the registered wallet, no data, a bounded fee
+(the pool pays it), at least a minimum (so fees do not eat it), and at most what that
+holder's ledger allows. The holder that coordinated records it (`paid`), so no holder signs
+the same money twice. The member posts the signed transfer. Withdrawals open once the
+first pool key exists: before that, the shared key's balance is anyone's.
 
 ## 7. The threshold library: how a key can exist without anyone holding it
 
@@ -163,6 +194,6 @@ vendored in `vendor/threshold-cggmp24`, wrapped by `Cggmp24Engine`).
 - Members are trusted to follow the protocol. A member who stalls key making only delays
   it; spending needs a majority of the committee; every holder checks blocks before
   signing; shares are checked by every member that can check them.
-- Not yet built: payouts (section 6), agreement on shares beyond the gossiped log (a
+- Not yet built: agreement on shares beyond the gossiped log (a
   sharechain), committees chosen by more than share counts (history, rotation), and keeping
   the log on Arweave itself so it outlasts every member.

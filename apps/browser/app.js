@@ -223,6 +223,8 @@ class BrowserNodeApp {
     this.view.elements.cloudOnStartInput.checked = this.joinsCloudOnStart;
     this.view.elements.cloudOnStartInput.addEventListener('change', (event) => { this.joinsCloudOnStart = event.target.checked; });
     onClick('useBucketButton', this.useBucket);
+    onClick('registerWalletButton', this.registerPayoutWallet);
+    onClick('withdrawButton', this.withdrawEarnings);
     onClick('useBrowserStorageButton', this.useBrowserStorage);
     this.restoreBucketSettings();
     this.view.elements.offerPoolShareInput.checked = this.offersPoolShare;
