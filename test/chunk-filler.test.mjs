@@ -16,6 +16,11 @@ class ChunkFillerTest extends TestCase {
    * stand-in's 32 entropies of 8 MiB per batch took seconds.
    */
   static ZERO_ENTROPY = { isStub: true, entropy: async () => ChunkFillerTest.zeros };
+
+  /** A zero entropy source that counts the entropies it computes. */
+  static countingEntropy() {
+    return { isStub: true, computed: 0, async entropy() { this.computed++; return ChunkFillerTest.zeros; } };
+  }
   static zeros = new Uint8Array(ConsensusConstants.REPLICA_2_9_ENTROPY_SIZE);
 
   /** Answers every chunk at once except those whose bucket number is a multiple of 5. */
@@ -29,10 +34,10 @@ class ChunkFillerTest extends TestCase {
     };
   }
 
-  static filler({ storage, saved, onSkip = () => {} }) {
+  static filler({ storage, saved, onSkip = () => {}, entropySource = ChunkFillerTest.ZERO_ENTROPY, entropyCacheEntries = 32 }) {
     return new ChunkFiller({
       gateway: ChunkFillerTest.gateway(), identity: MiningIdentity.fromAddress('wYnRY0GUYWkoisS45Djguy5DZ5Xt3z1bE0KDPnq66c4'),
-      entropySource: ChunkFillerTest.ZERO_ENTROPY, storage, batchSize: 8,
+      entropySource, entropyCacheEntries, storage, batchSize: 8,
       save: async (entries) => { saved.push(entries.length); return true; },
       onSkip,
     });
@@ -55,6 +60,12 @@ class ChunkFillerTest extends TestCase {
     stopper.abort();
     const stopped = await ChunkFillerTest.filler({ storage: new HeldStorage(), saved: [] }).fill({ partitionNumber, partitionUpperBound, wanted: 20, signal: stopper.signal });
     this.report('a stopped fill holds nothing more and says it stopped', stopped.aborted && stopped.held === 0);
+    // Five batches of 8 from one position set: they share the same 32 entropies.
+    const cachedSource = ChunkFillerTest.countingEntropy();
+    await ChunkFillerTest.filler({ storage: new HeldStorage(), saved: [], entropySource: cachedSource }).fill({ partitionNumber, partitionUpperBound, wanted: 40, randomFraction: 0.5 });
+    const uncachedSource = ChunkFillerTest.countingEntropy();
+    await ChunkFillerTest.filler({ storage: new HeldStorage(), saved: [], entropySource: uncachedSource, entropyCacheEntries: 0 }).fill({ partitionNumber, partitionUpperBound, wanted: 40, randomFraction: 0.5 });
+    this.report('kept between batches, a position set\'s 32 entropies are computed once, not once a batch', cachedSource.computed === 32 && uncachedSource.computed === 160, `${cachedSource.computed} computed with the cache, ${uncachedSource.computed} without`);
     this.finish();
   }
 }

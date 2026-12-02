@@ -3,6 +3,7 @@
 // by the page and the node program; each says how to save (or not) and what to show.
 
 import { ConsensusConstants } from '../core/constants.js';
+import { EntropyCache } from '../mining/entropy-cache.js';
 import { ChunkPacker, Replica29Layout } from '../mining/packing.js';
 import { ChunkFetcher } from './chunk-fetcher.js';
 import { NetworkTarget } from './network-target.js';
@@ -18,13 +19,18 @@ export class ChunkFiller {
    * Callbacks: `onProgress(progress, heldSoFar)` as chunks arrive (ChunkFetchProgress);
    * `onSkip(weaveByte, error)` for a chunk no source had; `onPackProgress(done, total)`
    * for entropies; `onBatchHeld({ count, seconds })` after each batch is packed and saved.
+   * `entropyCacheEntries`: packing entropies kept between batches (EntropyCache): 32 (256
+   * MiB) packs a position set's 1024 chunks with 32 entropies instead of 256; 0 for devices
+   * short of memory. Packing, not fetching, sets the pace: a batch is fetched while the last
+   * packs, and no further ahead.
    */
   constructor({
     gateway, network = NetworkTarget.MAINNET, identity, entropySource, storage, save = async () => false,
-    concurrency = ChunkFiller.CONCURRENCY, batchSize = ChunkFiller.BATCH_SIZE,
+    concurrency = ChunkFiller.CONCURRENCY, batchSize = ChunkFiller.BATCH_SIZE, entropyCacheEntries = 32,
     onProgress = () => {}, onSkip = () => {}, onPackProgress = () => {}, onBatchHeld = () => {},
   }) {
-    Object.assign(this, { gateway, network, identity, entropySource, storage, save, concurrency, batchSize, onProgress, onSkip, onPackProgress, onBatchHeld });
+    Object.assign(this, { gateway, network, identity, storage, save, concurrency, batchSize, onProgress, onSkip, onPackProgress, onBatchHeld });
+    this.entropySource = new EntropyCache({ source: entropySource, maxEntries: entropyCacheEntries });
   }
 
   /** Requests at once: enough to hide each request's latency, few enough to be polite. */
