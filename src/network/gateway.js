@@ -157,9 +157,9 @@ export class ArweaveGateway {
     return (await this.request('/tx_anchor', { readAs: 'text' })).trim();
   }
 
-  /** The network's fee for storing `byteCount` bytes, in winston. */
-  async priceWinston(byteCount) {
-    return BigInt((await this.request(`/price/${byteCount}`, { readAs: 'text' })).trim());
+  /** The network's fee for storing `byteCount` bytes, in winston; with `target`, a transfer's fee, including the fee for a wallet new to the network. */
+  async priceWinston(byteCount, target = null) {
+    return BigInt((await this.request(target ? `/price/${byteCount}/${target}` : `/price/${byteCount}`, { readAs: 'text' })).trim());
   }
 
   /**
