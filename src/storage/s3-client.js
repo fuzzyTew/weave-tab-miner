@@ -3,6 +3,7 @@
 // B2, MinIO, Cloudflare R2), using only fetch.
 import { Bytes } from '../core/bytes.js';
 import { Sha256 } from '../core/sha256.js';
+import { TransferStats } from './transfer-stats.js';
 
 export class S3Client {
   /**
@@ -17,14 +18,17 @@ export class S3Client {
    * 503 when busy) or that timed out or lost its connection is tried up to `attempts`
    * times, `retryDelayMs` doubling between tries, as AWS's own clients do.
    *
+   * `transfers` (TransferStats) hears every object read ("down") and written ("up"), with
+   * its bytes and time, so a page can show the rates this bucket gives.
+   *
    * Signing follows AWS Signature Version 4 for a payload sent in one piece: a canonical
    * request (method, path, query, the signed headers, the payload's SHA-256), hashed into
    * a string to sign, signed with a key derived by HMAC-SHA256 from the secret, the date,
    * the region and the service. test/s3-chunk-store.test.mjs checks it against AWS's
    * published "GET Object" example.
    */
-  constructor({ endpoint, bucket, region, accessKeyId, secretAccessKey, fetchImpl = globalThis.fetch.bind(globalThis), now = () => new Date(), timeoutMs = 60_000, attempts = 3, retryDelayMs = 1000 }) {
-    Object.assign(this, { endpoint: endpoint.replace(/\/+$/, ''), bucket, region, accessKeyId, secretAccessKey, fetchImpl, now, timeoutMs, attempts, retryDelayMs });
+  constructor({ endpoint, bucket, region, accessKeyId, secretAccessKey, fetchImpl = globalThis.fetch.bind(globalThis), now = () => new Date(), timeoutMs = 60_000, attempts = 3, retryDelayMs = 1000, transfers = new TransferStats() }) {
+    Object.assign(this, { endpoint: endpoint.replace(/\/+$/, ''), bucket, region, accessKeyId, secretAccessKey, fetchImpl, now, timeoutMs, attempts, retryDelayMs, transfers });
   }
 
   /** HMAC-SHA256 (RFC 2104): SHA-256 keyed by inner and outer pads, for SigV4's key derivation. */
@@ -112,12 +116,27 @@ export class S3Client {
 
   /** The object's bytes, or null if there is none. */
   async get(key) {
-    const response = await this.request('GET', key);
-    return response ? new Uint8Array(await response.arrayBuffer()) : null;
+    const startedAt = this.transfers.now();
+    try {
+      const response = await this.request('GET', key);
+      const bytes = response ? new Uint8Array(await response.arrayBuffer()) : null;
+      this.transfers.record({ direction: 'down', bytes: bytes?.length ?? 0, startedAt });
+      return bytes;
+    } catch (error) {
+      this.transfers.record({ direction: 'down', startedAt, failed: true });
+      throw error;
+    }
   }
 
   async put(key, bytes) {
-    await this.request('PUT', key, { body: bytes });
+    const startedAt = this.transfers.now();
+    try {
+      await this.request('PUT', key, { body: bytes });
+      this.transfers.record({ direction: 'up', bytes: bytes.length, startedAt });
+    } catch (error) {
+      this.transfers.record({ direction: 'up', startedAt, failed: true });
+      throw error;
+    }
   }
 
   async delete(key) {
