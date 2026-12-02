@@ -138,11 +138,12 @@ Every member works out the same ledger from the log (`PoolLedger`):
 A member may withdraw, at any time:
 
 ```
-withdrawable = min(unpaid, payableShare × balance × unpaid / everyone's unpaid)
+withdrawable = min(unpaid, payableShare × balance × unpaid / active members' unpaid)
 ```
 
-with `payableShare` one half and `balance` the pool key's balance on the chain, as each
-holder reads it. So:
+with `payableShare` one half, `balance` the pool key's balance on the chain, as each
+holder reads it, and a member **active** when the log has anything from it in the last
+week (the one asking always counts). So:
 
 - **Paid at once.** A share's value can be drawn on as soon as it is in the log.
 - **Never dry.** Each payout takes part of what is there; the balance shrinks
@@ -150,6 +151,9 @@ holder reads it. So:
 - **No cut.** Nothing is held back for anyone. Seed money and donations (anything sent to
   the pool's address) simply raise what everyone may draw.
 - **Fair when short.** Members draw in proportion to what they are owed, whoever asks first.
+- **Dormant claims are lent, not lost.** A member gone quiet (a tab closed and forgotten)
+  stays owed in full; meanwhile its share of the pot pays active members early. When it
+  returns it counts again and draws by the same rule, from what the pool then holds.
 
 To withdraw, a member names its payout wallet (`wallet`), then draws up a transfer from
 the pool key to that wallet, tagged `Weave-Member` with its id, and asks a holder to have
