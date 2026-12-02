@@ -5,7 +5,6 @@
 // theirs once all report one address. A later member does not make the key change; losing
 // the holders does; a member that went away is left out. Time is scaled down.
 import { Bytes } from '../src/core/bytes.js';
-import { Sha256 } from '../src/core/sha256.js';
 import { CloudLog } from '../src/group/cloud-log.js';
 import { PoolFormation } from '../src/group/pool-formation.js';
 import { PoolMember } from '../src/group/pool-member.js';
@@ -13,23 +12,8 @@ import { AuthenticatedMesh } from '../src/peers/authenticated-mesh.js';
 import { ChannelMux } from '../src/peers/channel-mux.js';
 import { MemoryMeshHub } from '../src/peers/memory-mesh.js';
 import { Secp256k1Key } from '../src/wallet/secp256k1-key.js';
+import { StandInEngine } from './stand-in-engine.mjs';
 import { TestCase } from './test-case.mjs';
-
-/** A key-making stand-in: each party sends its index to the others over the transport and waits to hear from all, as a real run's rounds do. */
-class StandInEngine {
-  static async makeKeyShare({ formationId, partyIndex, partyCount, transport }) {
-    const heard = new Set([partyIndex]);
-    const all = new Promise((resolve) => transport.onMessage(({ from }) => { heard.add(from); if (heard.size === partyCount) resolve(); }));
-    for (let party = 0; party < partyCount; party++) if (party !== partyIndex) await transport.send({ to: party, payload: { partyIndex } });
-    await Promise.race([all, new Promise((resolve, reject) => setTimeout(() => reject(new Error('a party did not answer')), 200))]);
-    return JSON.stringify({ formationId, partyIndex });
-  }
-
-  /** The key every party of one formation finds: 33 bytes from the formation's id. */
-  static publicKeyOf(share) {
-    return Bytes.concat(new Uint8Array([2]), Sha256.hash(new TextEncoder().encode(JSON.parse(share).formationId)));
-  }
-}
 
 class PoolFormationTest extends TestCase {
   static pause(ms) {

@@ -13,14 +13,15 @@ export class PoolSigningService {
    * cloud member as they appear. `isOnline(memberId)` says which holders to ask to sign
    * with it: the first `threshold` online, this one included.
    *
-   * Withdrawals: a member asks for a transfer from the pool key to its wallet; the party's
-   * transactionProblemWith (a WithdrawalPolicy over this holder's PoolLedger) decides, at
-   * each signing holder. `beforeWithdrawal()` runs first (reading the pool's balance from
-   * the chain), and `onPaid({ memberId, winston, transactionId })` records a signed one in
-   * the log, so no holder signs the same money twice.
+   * Transactions: a member asks for a transfer from the key (a withdrawal to its wallet,
+   * or for an older key a sweep to the current one); the party's transactionProblemWith
+   * (WithdrawalPolicy over this holder's PoolLedger, or PoolSweep) decides, at each
+   * signing holder. `beforeTransaction()` runs first (reading the key's balance from the
+   * chain), and `onPaid({ memberId, winston, transactionId })` records a signed withdrawal
+   * in the log, so no holder signs the same money twice.
    */
-  constructor({ party, selfId, members, threshold, channels, isOnline = () => true, onStatus = () => {}, beforeWithdrawal = async () => {}, onPaid = async () => {} }) {
-    Object.assign(this, { party, selfId, members, threshold, channels, isOnline, onStatus, beforeWithdrawal, onPaid });
+  constructor({ party, selfId, members, threshold, channels, isOnline = () => true, onStatus = () => {}, beforeTransaction = async () => {}, onPaid = async () => {} }) {
+    Object.assign(this, { party, selfId, members, threshold, channels, isOnline, onStatus, beforeTransaction, onPaid });
     this.listening = new Map(); // finder id -> transport
   }
 
@@ -47,21 +48,24 @@ export class PoolSigningService {
     return this.party.sign(block, signers);
   }
 
-  /** Signs a withdrawal (transaction JSON, unsigned, from the pool key) if every signing holder's policy allows it, and records it paid. */
-  async signWithdrawal(transaction) {
+  /**
+   * Signs a transaction (JSON, unsigned, from the key) if every signing holder's policy
+   * allows it; a withdrawal is recorded paid, a sweep is not (it pays no member).
+   */
+  async signTransaction(transaction) {
     const signers = this.signers();
     if (!signers) throw new Error(`fewer than ${this.threshold} holders of the pool key are online`);
-    await this.beforeWithdrawal();
+    await this.beforeTransaction();
     const signed = await this.party.signTransaction(transaction, signers);
     const memberId = WithdrawalPolicy.memberOf(signed);
-    await this.onPaid({ memberId, winston: String(signed.quantity), transactionId: signed.id });
-    this.onStatus(`pool: signed a withdrawal of ${signed.quantity} winston for ${memberId?.slice(0, 8)}…`);
+    if (memberId !== null) await this.onPaid({ memberId, winston: String(signed.quantity), transactionId: signed.id });
+    this.onStatus(memberId !== null ? `pool: signed a withdrawal of ${signed.quantity} winston for ${memberId.slice(0, 8)}…` : `pool: signed a transfer of ${signed.quantity} winston to ${signed.target.slice(0, 8)}…`);
     return signed;
   }
 
   async answer(transport, { requestId, block, transaction }) {
     try {
-      const result = transaction ? { transaction: await this.signWithdrawal(transaction) } : { signature: (await this.signBlock(block)).signature };
+      const result = transaction ? { transaction: await this.signTransaction(transaction) } : { signature: (await this.signBlock(block)).signature };
       await transport.send({ to: 1, payload: { requestId, ...result } });
     } catch (error) {
       await transport.send({ to: 1, payload: { requestId, error: error.message } });
@@ -94,9 +98,9 @@ export class RemoteBlockKey {
     return (await this.askHolders({ block })).signature;
   }
 
-  /** Resolves a withdrawal (transaction JSON from the pool key) signed by the holders, each checking it against its own ledger. */
-  async signWithdrawal(transaction) {
-    if (this.localService) return this.localService.signWithdrawal(transaction);
+  /** Resolves a transaction (JSON from the key: a withdrawal or a sweep) signed by the holders, each checking it by its own policy. */
+  async signTransaction(transaction) {
+    if (this.localService) return this.localService.signTransaction(transaction);
     return (await this.askHolders({ transaction })).transaction;
   }
 

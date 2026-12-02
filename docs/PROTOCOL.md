@@ -107,6 +107,14 @@ Rules that keep this from going wrong:
   longer sign.
 - A member named by a proposal that went stale without its `keymade` is left out until it
   says `ready` again, so a member that went away is not chosen again and again.
+- **Older keys join the current one.** Two groups can form keys apart: a group mines,
+  everyone leaves, a year later another group starts the same cloud knowing nothing of
+  it. When the first comes back, the logs join, both keys stand (the newer is the pool's),
+  and every share for either still counts. The older key's holders keep their shares of
+  it and move its balance to the current key: a transfer tagged `Weave-Sweep`, which each
+  of them signs only if it goes to the current key as its own log shows it (PoolSweep),
+  started by the lowest id among them online. Until it moves, the older balance is not
+  counted in what members may withdraw, so nothing is paid twice.
 
 Until the first pool key forms, members mine for the **shared key** that comes with the
 page, whose keyfile is public: shares are recorded, but anyone can spend what it earns.
@@ -157,7 +165,7 @@ week (the one asking always counts). So:
 
 To withdraw, a member names its payout wallet (`wallet`), then draws up a transfer from
 the pool key to that wallet, tagged `Weave-Member` with its id, and asks a holder to have
-it signed (`RemoteBlockKey.signWithdrawal`). **Each signing holder checks it against its
+it signed (`RemoteBlockKey.signTransaction`). **Each signing holder checks it against its
 own ledger** (`WithdrawalPolicy`): only to the registered wallet, no data, a bounded fee
 (the pool pays it), at least a minimum (so fees do not eat it), and at most what that
 holder's ledger allows. The holder that coordinated records it (`paid`), so no holder signs

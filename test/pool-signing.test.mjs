@@ -89,13 +89,13 @@ class PoolSigningTest extends TestCase {
     // so withdrawals wait as long as the page does (RemoteBlockKey's default).
     const payerKey = new RemoteBlockKey({ publicKey: poolPublicKey, addressBytes: Sha256.hash(poolPublicKey), selfId: finderId, channels: muxes[3], holderOrder: () => holderIds.filter((member) => online.has(member)) });
     const withdrawal = (winston, to = wallet) => PoolLedger.withdrawalTransaction({ memberId: finderId, wallet: to, winston, anchor: Bytes.toBase64Url(new Uint8Array(48)), rewardWinston: 1000n });
-    const withdrawn = await payerKey.signWithdrawal(withdrawal(3000n));
+    const withdrawn = await payerKey.signTransaction(withdrawal(3000n));
     const change = await BlockTransactions.accountChange(withdrawn);
     this.report('a member withdraws what the holders\' ledgers allow, to its registered wallet, from the pool key', change.quantity === 3000n && withdrawn.target === wallet && Bytes.toBase64Url(change.ownerAddressBytes) === payerKey.address, `${change.quantity} winston`);
     this.report('the signing holder records it paid, once', paid.length === 1 && paid[0].memberId === finderId && paid[0].winston === '3000' && paid[0].transactionId === withdrawn.id);
-    const again = await payerKey.signWithdrawal(withdrawal(3000n)).then(() => 'signed', (error) => error.message);
+    const again = await payerKey.signTransaction(withdrawal(3000n)).then(() => 'signed', (error) => error.message);
     this.report('withdrawing more than is left is refused', /more than this party's ledger/.test(again), again);
-    const elsewhere = await payerKey.signWithdrawal(withdrawal(1000n, Bytes.toBase64Url(new Uint8Array(32).fill(1)))).then(() => 'signed', (error) => error.message);
+    const elsewhere = await payerKey.signTransaction(withdrawal(1000n, Bytes.toBase64Url(new Uint8Array(32).fill(1)))).then(() => 'signed', (error) => error.message);
     this.report('a withdrawal to another wallet is refused', /registered wallet/.test(elsewhere), elsewhere);
     online = new Set([holderIds[0]]);
     const alone = services[0].signers();

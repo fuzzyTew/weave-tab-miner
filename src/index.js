@@ -43,6 +43,7 @@ export * from './group/cloud-share.js';
 export * from './group/pool-formation.js';
 export * from './group/pool-member.js';
 export * from './group/pool-signing.js';
+export * from './group/pool-sweep.js';
 export * from './group/pool-ledger.js';
 export * from './group/group-membership.js';
 export * from './group/group-reform.js';
