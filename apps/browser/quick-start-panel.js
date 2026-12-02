@@ -70,7 +70,7 @@ export class QuickStartPanel {
       }
       this.quickStartStage('Fetching the current block…');
       if (!(await this.loadLiveBlock())) {
-        this.quickStartStage('Could not reach Arweave from this network. Open Learn, then Notes, under "If this network blocks Arweave": another network, a hotspot, or your own gateway in Settings, under Sources.', 'failed');
+        this.quickStartStage('Could not reach Arweave from this network. Open Help, then Notes, under "If this network blocks Arweave": another network, a hotspot, or your own gateway in Settings, under Sources.', 'failed');
         return;
       }
       this.quickStartStage(`Current block ${this.session.height.toLocaleString()}, partition ${this.partitionNumber}`, 'done');

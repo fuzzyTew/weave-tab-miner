@@ -24,6 +24,7 @@ class SingleFileBuilder {
   static VDF_WORKER = 'src/mining/workers/vdf-worker.js';
   static RANDOMX_WORKER = 'src/mining/workers/randomx-worker.js';
   static OUTPUT = 'dist/weave-tab-miner.html';
+  static HELP_DOCUMENTS = ['PROTOCOL.md', 'HOSTING.md', 'GROUP-MINING.md'];
 
   /** `rootDirectory` is the repository root; every path above is relative to it. */
   constructor(rootDirectory) {
@@ -97,6 +98,8 @@ class SingleFileBuilder {
     const permaweb = SingleFileBuilder.safeForScriptElement(this.read('data/permaweb.json'));
     const sources = SingleFileBuilder.safeForScriptElement(this.read('data/sources.json'));
     const publicKey = SingleFileBuilder.safeForScriptElement(this.read('data/public-key.json'));
+    // The documents the Help view shows (HelpPanel.DOCUMENTS).
+    const helpDocuments = SingleFileBuilder.safeForScriptElement(JSON.stringify(Object.fromEntries(SingleFileBuilder.HELP_DOCUMENTS.map((name) => [name, this.read(`docs/${name}`)]))));
 
     const pageBody = this.read(SingleFileBuilder.PAGE).replace(
       /<script type="module" src="\.\/app\.js"><\/script>/,
@@ -105,6 +108,7 @@ class SingleFileBuilder {
         `<script type="application/json" id="permawebData">${permaweb}</script>`,
         `<script type="application/json" id="sourcesData">${sources}</script>`,
         `<script type="application/json" id="publicKeyData">${publicKey}</script>`,
+        `<script type="application/json" id="helpDocumentsData">${helpDocuments}</script>`,
         `<script type="application/json" id="revisionData">${revision}</script>`,
         `<script type="text/plain" id="vdfWorkerSource">${workerScript}</script>`,
         `<script type="text/plain" id="randomxWorkerSource">${randomxWorkerScript}</script>`,

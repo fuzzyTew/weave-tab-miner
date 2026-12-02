@@ -64,6 +64,11 @@
   fieldset.stage { margin: 0; }
   fieldset.stage legend { font-family: var(--font-display); font-weight: 600; text-transform: uppercase; letter-spacing: 0.06em; padding: 0 4px; }
   .settings { display: grid; gap: 12px; }
+  .help-document { max-width: 72ch; }
+  .help-document pre { overflow-x: auto; padding: 10px; background: var(--panel); border: 1px solid var(--rule); }
+  .help-document table { border-collapse: collapse; }
+  .help-document td, .help-document th { border: 1px solid var(--rule); padding: 4px 8px; vertical-align: top; white-space: normal; font-family: inherit; font-size: 0.92rem; }
+  #helpDocuments button[aria-pressed="true"] { background: var(--accent); color: var(--accent-ink); }
   @media (max-width: 760px) {
     .app { grid-template-columns: minmax(0, 1fr); }
     .sidebar { flex-direction: row; overflow-x: auto; padding: 6px 8px; border-right: 0; border-bottom: 1px solid var(--rule); top: 0; position: static; }
@@ -212,7 +217,7 @@
       <a href="#wallet" data-nav="wallet">Wallet</a>
       <a href="#activity" data-nav="activity">Activity</a>
       <a href="#settings" data-nav="settings">Settings</a>
-      <a href="#learn" data-nav="learn">Learn</a>
+      <a href="#help" data-nav="help">Help</a>
     </nav>
     <main class="views">
     <div class="banner" id="solutionBanner" hidden>
@@ -589,7 +594,13 @@
       </div>
     </section>
     </div>
-    <div class="view" data-view="learn" aria-label="Learn" hidden>
+    <div class="view" data-view="help" aria-label="Help" hidden>
+      <section class="help-documents" aria-labelledby="helpHeading">
+        <h2 id="helpHeading">Help</h2>
+        <p class="stage-note">Getting started is below. These documents say how it all works, in more depth.</p>
+        <div class="row" id="helpDocuments"></div>
+        <article class="help-document" id="helpDocument"></article>
+      </section>
     <section class="lesson" aria-labelledby="lessonHeading">
       <h2 id="lessonHeading">How a step is mined</h2>
       <svg class="lesson-diagram" viewBox="0 0 720 120" role="img" aria-label="VDF step, then H0 per partition, then range 1 and range 2, then H1 and H2 tries, then the difficulty, then a block">

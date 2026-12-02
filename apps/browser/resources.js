@@ -49,6 +49,15 @@ export class BundledResources {
     return `build ${commit} of ${date}${modified ? ', with uncommitted changes' : ''}`;
   }
 
+  /** docs/ documents embedded for the Help view: { 'PROTOCOL.md': text, … }; empty when missing. */
+  static helpDocuments() {
+    try {
+      return JSON.parse(BundledResources.embeddedText('helpDocumentsData'));
+    } catch {
+      return {};
+    }
+  }
+
   static sampleBlock() {
     return JSON.parse(BundledResources.embeddedText('sampleBlockData'));
   }

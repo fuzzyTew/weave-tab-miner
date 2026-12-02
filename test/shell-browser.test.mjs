@@ -12,7 +12,7 @@ import { BrowserHarness } from '../scripts/browser-harness.mjs';
 import { TestCase } from './test-case.mjs';
 
 class ShellBrowserTest extends TestCase {
-  static VIEWS = ['overview', 'storage', 'mining', 'peers', 'wallet', 'activity', 'settings', 'learn'];
+  static VIEWS = ['overview', 'storage', 'mining', 'peers', 'wallet', 'activity', 'settings', 'help'];
 
   async run() {
     const builtPage = path.relative(BrowserHarness.ROOT, path.resolve(process.argv[2] ?? fileURLToPath(new URL('../dist/weave-tab-miner.html', import.meta.url))));
@@ -56,6 +56,13 @@ class ShellBrowserTest extends TestCase {
       await page.waitForFunction(() => document.documentElement.dataset.theme === 'dark', null, { timeout: 15_000 }).catch(() => {});
       this.report('the theme setting is remembered', (await page.evaluate(() => document.documentElement.dataset.theme)) === 'dark' && (await page.inputValue('#themeSelect')) === 'dark',
         `theme ${await page.evaluate(() => document.documentElement.dataset.theme)}, select ${await page.inputValue('#themeSelect')}`);
+      await page.click('[data-nav="help"]');
+      await page.click('#helpDocuments button[data-document="PROTOCOL.md"]');
+      const protocol = await page.textContent('#helpDocument');
+      this.report('Help shows the protocol document, with its threshold library section', /The mining cloud's protocol/.test(protocol) && /The threshold library/.test(protocol), protocol.slice(0, 60));
+      this.report('its tables and code render as such', (await page.locator('#helpDocument table').count()) > 0 && (await page.locator('#helpDocument pre code').count()) > 0);
+      await page.click('#helpDocument a:text("HOSTING.md")');
+      this.report('a link to another document opens it in Help', /Hosting: helping a cloud get started/.test(await page.textContent('#helpDocument')));
       this.report('no page errors', errors.length === 0, errors.join('; '));
     } finally {
       await browser.close();
