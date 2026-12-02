@@ -89,6 +89,7 @@ export class PoolPanel {
     await this.preparePoolSigning().catch((error) => this.showPoolStatus(`pool: signing could not be set up: ${error.message}`));
     await this.sweepOlderKeys().catch((error) => this.showPoolStatus(`pool: older keys: ${error.message}`));
     await this.renewAccountBackup().catch((error) => this.view.log(`the account backup could not be renewed: ${error.message}`, 'warn'));
+    await this.showHandOver();
     if (this.poolKeyAddress && Date.now() - (this.poolBalanceReadAt ?? 0) > PoolPanel.BALANCE_EVERY_MS) {
       this.poolBalanceReadAt = Date.now();
       await this.readPoolBalance().catch((error) => this.view.log(`the pool's balance could not be read: ${error.message}`, 'warn'));
@@ -313,6 +314,39 @@ export class PoolPanel {
   showPool() {
     const key = this.poolMember?.poolKey;
     const holding = key?.members.includes(this.peerSession.selfId);
-    this.view.setText('poolAddress', key ? `${key.address} — held by ${key.members.length}, any ${key.threshold} signing${holding ? '; this tab holds a share' : ''}` : 'not formed yet: the cloud mines to the shared key, recording each member\'s shares');
+    const health = this.poolMember?.formation.health(this.cloud.log.events);
+    const state = health ? `; ${health.readyHolders} of its holders are here now (${health.state}${health.state === 'healthy' ? '' : health.state === 'at risk' ? ': with a better committee ready, a new key forms while this one can still sign the move' : ': it cannot sign until enough holders return'})` : '';
+    this.view.setText('poolAddress', key ? `${key.address} — held by ${key.members.length}, any ${key.threshold} signing${holding ? '; this tab holds a share' : ''}${state}` : 'not formed yet: the cloud mines to the shared key, recording each member\'s shares');
+  }
+
+  /**
+   * "Hand over and leave (no penalty)": the members staying form a key without this one,
+   * and this tab stays to sign the move of the balance; it says when the tab may close.
+   * A holder that just closes its tab instead is chosen for committees only after others,
+   * for a while (PoolFormation's vanished holders). It stops offering a share, here and on
+   * later visits (Settings turns it back on).
+   */
+  async handOverAndLeave() {
+    if (!this.poolMember) {
+      this.view.setText('leaveStatus', 'This tab is not in a cloud: it can close now.');
+      return;
+    }
+    this.offersPoolShare = false;
+    this.view.elements.offerPoolShareInput.checked = false;
+    await this.poolMember.leave();
+    this.leavingSince = Date.now();
+    this.view.setText('leaveStatus', 'Handing over: waiting for the members staying to form a key without this tab, then for the balance to move to it. Keep this tab open until this says it can close.');
+    await this.stepPool();
+  }
+
+  /** While leaving: whether the hand-over is done, said in the leave status. */
+  async showHandOver() {
+    if (!this.leavingSince || !this.poolMember) return;
+    const done = await this.poolMember.handedOver((address) => this.gateway.balanceWinston(address)).catch(() => false);
+    if (done) {
+      this.view.setText('leaveStatus', 'Handed over: nothing waits on this tab\'s share any more. It can close now, with no penalty.');
+    } else if (!this.poolMember.formation.committee(this.cloud.log.events, new Map())) {
+      this.view.setText('leaveStatus', `Not enough members are here to take over yet (at least ${this.poolMember.formation.minMembers} must be ready besides this tab). Closing now leaves the pool key's balance waiting until enough of its holders return; staying open lets others take over as they arrive.`);
+    }
   }
 }

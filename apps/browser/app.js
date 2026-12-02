@@ -226,6 +226,7 @@ class BrowserNodeApp {
     this.view.elements.browserPlaceInput.addEventListener('change', (event) => this.setBrowserPlaceUsed(event.target.checked));
     onClick('registerWalletButton', this.registerPayoutWallet);
     onClick('withdrawButton', this.withdrawEarnings);
+    onClick('leaveCloudButton', this.handOverAndLeave);
     onClick('makePassphraseButton', this.makePassphrase);
     onClick('backUpAccountButton', this.backUpAccount);
     onClick('saveAccountFileButton', this.saveAccountFile);

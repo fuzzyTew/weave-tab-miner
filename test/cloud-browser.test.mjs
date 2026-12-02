@@ -64,6 +64,11 @@ class CloudBrowserTest extends TestCase {
       this.report('withdrawing before the cloud has a pool key says why not', /no pool key yet/.test(await tabs[0].textContent('#payoutStatus')), await tabs[0].textContent('#payoutStatus'));
       this.report('the earnings say withdrawals open with the pool key', /withdrawals open once the cloud has formed its pool key/.test(await tabs[0].textContent('#payoutSummary')), await tabs[0].textContent('#payoutSummary'));
 
+      // Handing over before any pool key: nothing waits on this tab, so it may close at once; it stops offering a share.
+      await tabs[1].click('#leaveCloudButton');
+      const handedOver = await CloudBrowserTest.until(tabs[1], () => /can close now/.test(document.getElementById('leaveStatus').textContent), 10_000);
+      this.report('"Hand over and leave" with no pool key yet says the tab can close, and stops offering a share', handedOver && !(await tabs[1].isChecked('#offerPoolShareInput')), await tabs[1].textContent('#leaveStatus'));
+
       const firstMember = await tabs[0].textContent('#memberId');
       await Promise.all(tabs.map((tab) => tab.close()));
       const returning = await open(devices[0]);
