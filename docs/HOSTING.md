@@ -114,9 +114,21 @@ node apps/node/bucket-cors.mjs <bucket>
 This allows reading, writing, listing and deleting, with the key, from any page. Add origins
 after the bucket name (`https://fuzzytew.github.io`) to allow only those pages. Without
 Node: in Cloudflare R2's dashboard, the bucket's settings take a CORS policy (allow GET, PUT,
-DELETE and HEAD, and the headers authorization, x-amz-date, x-amz-content-sha256); in B2, the
-web console's CORS options cover downloads only, so use the `b2` command-line tool with rules
-allowing `s3_get`, `s3_head`, `s3_put` and `s3_delete`.
+DELETE and HEAD, and the headers authorization, x-amz-date, x-amz-content-sha256).
+
+**For B2 from a browser only:** B2's web console cannot set this. Its CORS choices ("share
+everything…", even for the S3 API) do not answer the page's signed requests. This
+repository's GitHub Actions can, with nothing installed:
+
+1. In the repository's Settings, Secrets and variables, Actions, add two secrets:
+   `B2_KEY_ID` and `B2_APPLICATION_KEY`, an application key allowed to change the bucket.
+   B2's master key does not work with the S3 API, so make an application key.
+2. In the Actions tab, choose "Allow the page to use a B2 bucket", Run workflow, and give
+   the bucket's name.
+
+It runs the `b2` tool with rules allowing `s3_get`, `s3_head`, `s3_put` and `s3_delete`.
+When the page still says the browser blocked it, the browser's console (F12) names the
+missing header, and Activity holds the page's own details.
 
 **2. In the page**, open Settings, then Storage, "Where packed chunks are kept". Fill in the
 endpoint, region (`auto` for R2), bucket, folder (`weave/`, as `--store s3://<bucket>/weave`),

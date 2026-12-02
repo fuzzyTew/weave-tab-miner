@@ -6,8 +6,9 @@
 import http from 'node:http';
 
 export class FakeS3Server {
-  constructor({ bucket = 'weave' } = {}) {
+  constructor({ bucket = 'weave', cors = true } = {}) {
     this.bucket = bucket;
+    this.allowsPages = cors; // false: a bucket whose CORS rules do not cover the page
     this.objects = new Map(); // key -> Buffer
     this.requests = 0;
     this.server = http.createServer((request, response) => this.handle(request, response));
@@ -34,7 +35,7 @@ export class FakeS3Server {
   }
 
   handle(request, response) {
-    FakeS3Server.cors(response);
+    if (this.allowsPages) FakeS3Server.cors(response);
     if (request.method === 'OPTIONS') return response.writeHead(204).end();
     this.requests++;
     if (!/^AWS4-HMAC-SHA256 Credential=/.test(request.headers.authorization ?? '')) return response.writeHead(403).end('unsigned');

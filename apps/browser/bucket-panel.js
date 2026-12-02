@@ -69,8 +69,9 @@ export class BucketPanel {
     try {
       saved = await store.addresses();
     } catch (error) {
-      // A browser hides why a cross-origin request failed; the bucket's CORS rules are the usual reason.
-      this.view.setText('bucketStatus', `The bucket did not answer: ${error.message}. If the key and names are right, the bucket needs a CORS rule allowing this page (docs/HOSTING.md, "From the web page").`);
+      this.view.setText('bucketStatus', BucketPanel.whyNot(error, endpoint));
+      this.view.log(`the bucket ${bucketName} at ${endpoint} did not answer: ${error.name}: ${error.message}`, 'warn');
+      console.error('bucket check failed', error); // the browser's console also says which CORS header was missing
       return;
     }
     this.store = store;
@@ -87,6 +88,25 @@ export class BucketPanel {
     this.rememberBucketSettings(false);
     this.view.setText('bucketStatus', 'Chunks are kept in this browser.');
     await this.reopenStore();
+  }
+
+  /**
+   * What to tell the person when the bucket does not answer. A request the browser itself
+   * blocked (CORS) reaches the page as a bare TypeError, its reason only in the browser's
+   * console; a request the bucket refused comes back with its HTTP status and error code.
+   */
+  static whyNot(error, endpoint) {
+    const b2 = /backblazeb2\.com/.test(endpoint);
+    if (error instanceof TypeError) {
+      return `The browser blocked the request (${error.message}), so the bucket must allow this page (CORS) for its S3 API.`
+        + (b2 ? ' B2\'s web console cannot: its "share everything" choices do not answer signed requests. Run this repository\'s "Allow the page to use a B2 bucket" workflow (Actions tab), or the b2 tool (docs/HOSTING.md).' : ' See docs/HOSTING.md, section 1b.')
+        + ' The browser\'s console (F12) names the missing header. A wrong endpoint looks the same.';
+    }
+    const hints = [];
+    if (/InvalidAccessKeyId|403/.test(error.message)) hints.push(b2 ? 'B2\'s master key does not work with the S3 API: make an application key for this bucket' : 'check the key ID');
+    if (/SignatureDoesNotMatch/.test(error.message)) hints.push('check the key, and that the region matches the endpoint');
+    if (/NoSuchBucket|404/.test(error.message)) hints.push('check the bucket name and that the endpoint is the bucket\'s region');
+    return `The bucket refused: ${error.message}.${hints.length ? ` ${hints.join('; ')}.` : ''} The details are in Activity.`;
   }
 
   /** After the store changes: the held storage is the new store's, read from its index, and filling goes on into it. */

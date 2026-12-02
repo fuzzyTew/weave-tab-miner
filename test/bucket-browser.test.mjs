@@ -45,6 +45,22 @@ class BucketBrowserTest extends TestCase {
       this.report('the page reaches the bucket and says what is saved there', /3 saved there, for 1 address/.test(await page.textContent('#bucketStatus')), await page.textContent('#bucketStatus'));
       await page.waitForFunction(() => /3 packed chunks/.test(document.getElementById('holdStatus').textContent), null, { timeout: 15_000 }).catch(() => {});
       this.report('it holds the chunks another miner saved there, for its address', /Holding 3 packed chunks saved in the bucket/.test(await page.textContent('#holdStatus')), await page.textContent('#holdStatus'));
+      const tryBucket = async (endpointUrl, name) => {
+        await page.fill('#bucketEndpointInput', endpointUrl);
+        await page.fill('#bucketNameInput', name);
+        await page.click('#useBucketButton');
+        await page.waitForFunction(() => !/^Checking/.test(document.getElementById('bucketStatus').textContent), null, { timeout: 15_000 }).catch(() => {});
+        return page.textContent('#bucketStatus');
+      };
+      const unshared = new FakeS3Server({ cors: false });
+      const unsharedEndpoint = await unshared.listen();
+      const blocked = await tryBucket(unsharedEndpoint, 'weave');
+      unshared.close();
+      this.report('a bucket without CORS for the page is named as the reason, with where to fix it', /blocked the request/.test(blocked) && /CORS/.test(blocked) && /console/.test(blocked), blocked);
+      const missing = await tryBucket(endpoint, 'no-such-bucket');
+      this.report('a wrong bucket name is refused, not taken for an empty bucket', /refused/.test(missing) && /bucket name/.test(missing), missing);
+      this.report('each failure is in Activity with its details', /did not answer: TypeError/.test(await page.textContent('#activityLog')) && /NoSuchBucket/.test(await page.textContent('#activityLog')));
+      await tryBucket(endpoint, 'weave');
       const remembered = await page.evaluate(() => localStorage.getItem('weave-tab-miner.bucket'));
       this.report('the key is not remembered unless asked', !/secret/.test(remembered) && /weave/.test(remembered), remembered);
       await page.click('#useBrowserStorageButton');
