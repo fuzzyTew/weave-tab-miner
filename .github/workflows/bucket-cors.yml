@@ -1,0 +1,41 @@
+# Lets the web page use a Backblaze B2 bucket: sets the bucket's CORS rules for its
+# S3-compatible API, which B2's web console cannot (its "share everything" choices do not
+# answer the page's signed requests). Run it from the Actions tab: "Allow the page to use a
+# B2 bucket", Run workflow, with the bucket's name. It needs two repository secrets
+# (Settings, Secrets and variables, Actions): B2_KEY_ID and B2_APPLICATION_KEY, a key
+# allowed to change that bucket (not the master key, which the S3 API refuses).
+name: Allow the page to use a B2 bucket
+
+on:
+  workflow_dispatch:
+    inputs:
+      bucket:
+        description: "The bucket's name"
+        required: true
+      origins:
+        description: "Pages allowed to use it, space-separated (* for any; each request still needs the key)"
+        required: false
+        default: "*"
+
+permissions:
+  contents: read
+
+jobs:
+  cors:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Install the B2 command-line tool
+        run: pip install --upgrade b2
+      - name: Set the CORS rules
+        env:
+          B2_APPLICATION_KEY_ID: ${{ secrets.B2_KEY_ID }}
+          B2_APPLICATION_KEY: ${{ secrets.B2_APPLICATION_KEY }}
+          BUCKET: ${{ inputs.bucket }}
+          ORIGINS: ${{ inputs.origins }}
+        run: |
+          # The methods and headers the page's S3Client sends (apps/node/bucket-cors.mjs sets the same through the S3 API).
+          origins=$(python3 -c 'import json,os; print(json.dumps(os.environ["ORIGINS"].split() or ["*"]))')
+          rules=$(python3 -c "import json,sys; print(json.dumps([{'corsRuleName': 'weaveTabMiner', 'allowedOrigins': json.loads(sys.argv[1]), 'allowedOperations': ['s3_get', 's3_head', 's3_put', 's3_delete'], 'allowedHeaders': ['authorization', 'x-amz-date', 'x-amz-content-sha256', 'content-type', 'range'], 'exposeHeaders': ['etag'], 'maxAgeSeconds': 3600}]))" "$origins")
+          b2 account authorize
+          b2 bucket update "$BUCKET" --cors-rules "$rules"
+          echo "CORS rules set on $BUCKET for the S3-compatible API: $rules"
