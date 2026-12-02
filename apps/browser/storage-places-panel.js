@@ -13,10 +13,11 @@ import { PageView } from './page-view.js';
 
 export class StoragePlacesPanel {
   /**
-   * The places are remembered in this browser as a list of settings, without bucket keys
-   * unless the person ticks "remember the key" (off by default: on a public machine, a
-   * remembered key stays for the next person). Keys are always kept for this tab's
-   * session (sessionStorage), so a reload keeps the bucket and closing the tab forgets it.
+   * The places are remembered in this browser as a list of settings, with bucket keys
+   * unless the person unticks "remember the key" (on by default, so closing the tab loses
+   * nothing; off on a public machine, where a remembered key would stay for the next
+   * person). Keys are always kept for this tab's session (sessionStorage), so with
+   * "remember" off a reload keeps the bucket and closing the tab forgets it.
    * A bucket remembered without its key, in a new tab, is listed with "Connect", which
    * puts its settings back in the form for the key. The account backup carries the
    * places with their keys, sealed (AccountPanel).

@@ -151,7 +151,7 @@ for. Places fill in order, each to its own amount: this browser first (untick it
 everything in buckets), then each bucket as added. Several buckets, or folders of one, can
 be in use at once; "Stop using" leaves a bucket's chunks where they are.
 
-**On a public machine:** make a key for this one bucket, leave "Remember the key on this
+**On a public machine:** make a key for this one bucket, untick "Remember the key on this
 device" off (it is off by default), use a private window, and delete the key in B2 when you
 are done. Anyone at that machine could read a remembered key.
 

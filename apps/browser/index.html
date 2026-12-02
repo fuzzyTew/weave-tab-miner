@@ -298,7 +298,7 @@
         </div>
         <ol class="saved-addresses storage-places" id="storagePlaces" start="2"></ol>
         <details class="more" id="addBucketDetails"><summary>Add a bucket</summary>
-          <p class="stage-note">The bucket needs a CORS rule allowing this page (docs/HOSTING.md). On a public machine, use a key limited to one bucket, leave "remember" off, and delete the key afterwards.</p>
+          <p class="stage-note">The bucket needs a CORS rule allowing this page (docs/HOSTING.md). On a public machine, use a key limited to one bucket, untick "remember", and delete the key afterwards.</p>
           <label for="bucketEndpointInput">Endpoint <input id="bucketEndpointInput" type="url" placeholder="https://s3.us-west-004.backblazeb2.com" autocomplete="off"></label>
           <label for="bucketRegionInput">Region <input id="bucketRegionInput" type="text" placeholder="us-west-004 (R2: auto)" autocomplete="off"></label>
           <label for="bucketNameInput">Bucket <input id="bucketNameInput" type="text" autocomplete="off"></label>
@@ -316,7 +316,7 @@
             </select>
           </label>
           <p class="stage-note">The most valuable recall ranges are read first, so a cap gives up the least: earnings fall only by the share of reads skipped. Mining a whole partition reads about 5 MiB a second; B2's free downloads for it allow about 4.</p>
-          <label class="choice"><input id="bucketRememberInput" type="checkbox"> Remember the key on this device</label>
+          <label class="choice"><input id="bucketRememberInput" type="checkbox" checked> Remember the key on this device (untick on a public machine: it is then kept only until this tab closes)</label>
           <div class="row"><button id="addBucketButton" type="button">Add this bucket</button></div>
         </details>
         <p class="stage-note" id="bucketStatus"></p>
