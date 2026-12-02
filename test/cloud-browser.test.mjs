@@ -55,7 +55,9 @@ class CloudBrowserTest extends TestCase {
       const wallet = 'W'.repeat(43);
       await tabs[0].fill('#payoutWalletInput', wallet);
       await tabs[0].click('#registerWalletButton');
-      const registered = await CloudBrowserTest.until(tabs[1], () => document.querySelectorAll('#cloudMemberRows tr').length === 2) && /Withdrawals will go to W{43}/.test(await tabs[0].textContent('#payoutStatus'));
+      // Posting to the record can take a moment on a slow machine (CI), so wait for its answer.
+      const registered = await CloudBrowserTest.until(tabs[0], () => /Withdrawals will go to W{43}/.test(document.getElementById('payoutStatus').textContent))
+        && await CloudBrowserTest.until(tabs[1], () => document.querySelectorAll('#cloudMemberRows tr').length === 2);
       this.report('a member registers its payout wallet in the cloud\'s record', registered, await tabs[0].textContent('#payoutStatus'));
       await tabs[0].click('#withdrawButton');
       await CloudBrowserTest.until(tabs[0], () => /^Not withdrawn/.test(document.getElementById('payoutStatus').textContent), 5000);
