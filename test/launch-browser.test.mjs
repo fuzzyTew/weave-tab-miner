@@ -37,7 +37,7 @@ class LaunchBrowserTest extends TestCase {
       await page.fill('#launchStorageInput', '2');
       await page.uncheck('#launchCloudInput');
       await page.click('#launchStartButton');
-      this.report('Start closes it and sets this browser\'s storage amount to the amount chosen', !(await welcomeOpen()) && Number(await page.inputValue('#storageTargetInput')) === 2 ** 30, await page.inputValue('#storageTargetInput'));
+      this.report('Start closes it and sets this browser\'s storage amount to the amount chosen', !(await welcomeOpen()) && (await page.inputValue('#storageAmountInput')) === '1.0', await page.inputValue('#storageAmountInput'));
       await page.waitForTimeout(300);
       this.report('and starts without a page error', errors.length === 0, errors.join('; '));
       this.report('unticking the cloud is remembered for later starts (Settings shows it)', !(await page.isChecked('#cloudOnStartInput')));

@@ -131,10 +131,11 @@
   .lesson-arrows path { stroke: var(--muted); stroke-width: 2; fill: none; }
   .lesson-steps { display: grid; gap: 4px; }
   .saved-addresses { margin: 0; padding-left: 0; list-style: none; display: grid; gap: 4px; font-size: 0.85rem; }
+  .storage-places { margin: 0; padding: 0; list-style: none; display: grid; gap: 14px; }
   .storage-place { display: grid; gap: 6px; border-left: 3px solid var(--accent); padding-left: 10px; }
   .saved-addresses li { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; overflow-wrap: anywhere; }
   input, textarea, select { box-sizing: border-box; max-width: 100%; }
-  meter#storageFillMeter { width: 100%; height: 14px; }
+  .storage-place meter { width: 100%; height: 14px; }
   .keep-copy { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: baseline; }
   .keep-copy .stage-note, .keep-copy ul { margin: 0; }
   .notes > summary { cursor: pointer; font-weight: 600; padding: 6px 0; }
@@ -286,17 +287,7 @@
       <section class="stage" aria-labelledby="placesHeading">
         <h2 id="placesHeading">Where chunks are kept</h2>
         <p class="stage-note">Chunks fill these in order, each up to its own amount, and mining reads each chunk where it is. A bucket is S3-compatible storage (Backblaze B2, Cloudflare R2, MinIO) with the same layout as the command-line miner's <code>--store s3://</code>, so a bucket filled here can be mined from a server or another browser, and the reverse.</p>
-        <div class="storage-place">
-        <label class="choice"><input id="browserPlaceInput" type="checkbox" checked> <strong>1. This browser</strong> <span>(filled first)</span></label>
-        <label for="storageTargetInput">Amount: <span id="storageTargetText">—</span>
-          <input id="storageTargetInput" type="range" min="0" max="2147483648" step="67108864" value="2147483648">
-        </label>
-        <label for="storageAmountInput">or type an amount: <input id="storageAmountInput" type="number" min="0.1" step="0.5" inputmode="decimal" style="width:6em"> GiB</label>
-        <meter id="storageFillMeter" min="0" max="1" value="0" title="How much of the storage set aside is filled"></meter>
-        <p class="stage-note" id="storageNote"></p>
-        <div class="row"><button id="keepStorageButton" type="button" hidden>Ask the browser to keep this site's data</button></div>
-        </div>
-        <ol class="saved-addresses storage-places" id="storagePlaces" start="2"></ol>
+        <ol class="storage-places" id="storagePlaces"></ol>
         <details class="more" id="addBucketDetails"><summary>Add a bucket</summary>
           <p class="stage-note">The bucket needs a CORS rule allowing this page (docs/HOSTING.md). On a public machine, use a key limited to one bucket, untick "remember", and delete the key afterwards.</p>
           <label for="bucketEndpointInput">Endpoint <input id="bucketEndpointInput" type="url" placeholder="https://s3.us-west-004.backblazeb2.com" autocomplete="off"></label>

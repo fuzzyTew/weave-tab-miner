@@ -10,6 +10,9 @@ import { S3ChunkStore } from '../../src/storage/s3-chunk-store.js';
 import { S3Client } from '../../src/storage/s3-client.js';
 import { StoragePlace } from '../../src/storage/storage-place.js';
 import { PageView } from './page-view.js';
+import { StoragePlaceRow } from './storage-place-row.js';
+import { StorageAllowance } from '../../src/storage/storage-allowance.js';
+import { StorageScale } from '../../src/storage/storage-scale.js';
 
 export class StoragePlacesPanel {
   /**
@@ -39,6 +42,7 @@ export class StoragePlacesPanel {
     this.browserPlace = new StoragePlace({ name: StoragePlacesPanel.BROWSER_PLACE, kind: 'browser', store: new PackedChunkStore({ log }) });
     this.store = new ChunkStoreSet({ places: [this.browserPlace], log });
     this.rememberedBuckets = []; // settings of buckets not connected (no key remembered)
+    this.renderStoragePlaces(); // this browser's row exists from the start: the page wires its buttons
   }
 
   /** Remembered places back: the browser's on or off, buckets with a remembered key connected, the rest listed to connect. */
@@ -78,7 +82,7 @@ export class StoragePlacesPanel {
   async connectRememberedBuckets(settingsList, keepsBrowser) {
     let connected = 0;
     for (const settings of settingsList) {
-      if (await this.connectBucket(settings, { quiet: true })) connected++;
+      if (await this.connectBucket(settings)) connected++;
       else this.rememberedBuckets.push(settings);
     }
     if (!keepsBrowser && connected) this.store.places = this.store.places.filter((place) => place !== this.browserPlace);
@@ -151,7 +155,7 @@ export class StoragePlacesPanel {
    * after those already in use (or in place of the same bucket and folder). Resolves
    * whether it was added; says why not in the bucket status and Activity.
    */
-  async connectBucket(settings, { quiet = false } = {}) {
+  async connectBucket(settings) {
     const say = (text) => this.view.setText('bucketStatus', text);
     if (!settings.endpoint || !settings.bucket || !settings.keyId || !settings.secret) {
       say('The endpoint, bucket, key ID and key are all needed.');
@@ -181,10 +185,10 @@ export class StoragePlacesPanel {
       return false;
     }
     this.store.places = [...this.store.places.filter((other) => other.name !== place.name), place];
-    this.rememberedBuckets = this.rememberedBuckets.filter((other) => !(other.bucket === settings.bucket && other.endpoint === settings.endpoint && (other.prefix ?? '') === (settings.prefix ?? '')));
+    this.rememberedBuckets = this.rememberedBuckets.filter((other) => StoragePlacesPanel.bucketPlaceName(other) !== place.name);
     this.rememberStoragePlaces();
-    const saved = await place.store.addresses();
-    if (!quiet) say(`Added ${place.name}: ${saved.reduce((total, entry) => total + entry.chunkCount, 0).toLocaleString()} chunks saved there, for ${saved.length} address(es).`);
+    // Said every time, so "Checking…" never outlives the check.
+    say(`Connected to ${place.name}: ${PageView.formatBytes(place.heldBytes)} saved there.`);
     this.renderStoragePlaces();
     return true;
   }
@@ -194,7 +198,7 @@ export class StoragePlacesPanel {
     const remaining = this.store.places.filter((place) => place.name !== name);
     if (!remaining.length) {
       this.view.setText('bucketStatus', 'Chunks need somewhere to go: add a bucket before leaving this browser out.');
-      this.view.elements.browserPlaceInput.checked = true;
+      this.renderStoragePlaces();
       return;
     }
     const removed = this.store.place(name);
@@ -216,80 +220,122 @@ export class StoragePlacesPanel {
     await this.reopenStore();
   }
 
-  /** A bucket's own amount (GiB, blank for no limit) or read budget, changed in its row. */
+  /**
+   * A bucket's own amount (GiB, as text) or read budget, changed in its row; for a bucket
+   * not connected, kept in its settings for when it is.
+   */
   async changeStoragePlace(name, change) {
     const place = this.store.place(name);
-    if (!place) return;
+    const settings = place?.settings ?? this.rememberedBuckets.find((other) => StoragePlacesPanel.bucketPlaceName(other) === name);
+    if (!settings) return;
     if ('target' in change && !(Number(change.target) >= 0 && change.target !== '')) {
-      this.view.setText('bucketStatus', `An amount is a number of GiB (such as 10), not "${change.target}"; ${name} keeps ${PageView.formatBytes(place.targetBytes)}.`);
+      this.view.setText('bucketStatus', `An amount is a number of GiB (such as 10), not "${change.target}".`);
       this.renderStoragePlaces();
       return;
     }
-    if ('target' in change) place.targetBytes = StoragePlace.parseBytes(`${change.target} GiB`);
-    if ('readBudget' in change) place.readBudget = change.readBudget;
-    Object.assign(place.settings, change);
+    if (place && 'target' in change) place.targetBytes = StoragePlace.parseBytes(`${change.target} GiB`);
+    if (place && 'readBudget' in change) place.readBudget = change.readBudget;
+    Object.assign(settings, change);
     this.rememberStoragePlaces();
     this.renderStoragePlaces();
     this.fillStorageInBackground();
   }
 
-  /** The list of places: each with what it holds of its amount, a bucket's amount and read budget to change, and Remove. */
-  renderStoragePlaces() {
-    const elements = this.view.elements;
-    if (!elements.storagePlaces) return;
-    elements.browserPlaceInput.checked = this.store.places.includes(this.browserPlace);
-    this.browserPlace.targetBytes = this.storageTargetBytes; // follows this browser's Amount slider
-    // This browser's own place is the block above the list, with its slider; the list is the buckets, in fill order.
-    const rows = this.store.places.filter((place) => place.kind === 's3').map((place) => {
-      const item = document.createElement('li');
-      // The same parts as this browser's block: what it holds of its amount, as text and a meter.
-      const meter = Object.assign(document.createElement('meter'), { min: 0, max: 1, value: StoragePlacesPanel.filled(place), title: 'How much of its amount is filled' });
-      item.append(Object.assign(document.createElement('strong'), { textContent: place.name }),
-        Object.assign(document.createElement('span'), { textContent: StoragePlacesPanel.heldText(place) }), meter);
-      const target = Object.assign(document.createElement('input'), { type: 'number', min: '0', step: '1', placeholder: 'GiB', value: place.settings.target ?? '', title: 'How much this bucket may hold, in GiB' });
-      target.style.width = '6em';
-      target.addEventListener('change', () => this.changeStoragePlace(place.name, { target: target.value.trim() }));
-      const budget = elements.bucketReadBudgetInput.cloneNode(true);
-      budget.removeAttribute('id');
-      budget.value = place.readBudget;
-      budget.addEventListener('change', () => this.changeStoragePlace(place.name, { readBudget: budget.value }));
-      const remove = Object.assign(document.createElement('button'), { type: 'button', textContent: 'Stop using' });
-      remove.addEventListener('click', () => this.removeStoragePlace(place.name));
-      const amountLabel = document.createElement('label');
-      amountLabel.append('amount ', target, ' GiB');
-      const budgetLabel = document.createElement('label');
-      budgetLabel.append('reads ', budget);
-      item.append(amountLabel, budgetLabel, remove);
-      return item;
+  /** A bucket's box ticked again: connected with the key known, or its settings put in the form for the key. */
+  async useBucketAgain(settings) {
+    if (settings.secret) {
+      if (await this.connectBucket({ ...settings, stopped: false })) await this.reopenStore();
+      return;
+    }
+    this.fillBucketForm(settings);
+    this.view.setText('bucketStatus', `${StoragePlacesPanel.bucketPlaceName(settings)} needs its key: type it under "Add a bucket", below.`);
+    this.renderStoragePlaces();
+  }
+
+  static BROWSER_SCALE = new StorageScale({ withMax: true }); // none, 256 MiB doubling to 4 TiB, all it allows
+  static BUCKET_SCALE = new StorageScale({ largestBytes: 2 ** 47 }); // none, 256 MiB doubling to 128 TiB
+
+  /** The row for a place, made once and kept (StoragePlaceRow), so one being used keeps its state. */
+  rowFor(key, make) {
+    this.placeRows ??= new Map();
+    if (!this.placeRows.has(key)) this.placeRows.set(key, make());
+    return this.placeRows.get(key);
+  }
+
+  /** This browser's row: its parts keep the element ids the rest of the page uses, and it adds the browser's note and "keep" button. */
+  browserRow() {
+    return this.rowFor(StoragePlacesPanel.BROWSER_PLACE, () => {
+      const note = Object.assign(document.createElement('p'), { className: 'stage-note', id: 'storageNote' });
+      const keep = Object.assign(document.createElement('button'), { type: 'button', id: 'keepStorageButton', hidden: true, textContent: 'Ask the browser to keep this site\'s data' });
+      const keepRow = Object.assign(document.createElement('div'), { className: 'row' });
+      keepRow.append(keep);
+      return new StoragePlaceRow({
+        scale: StoragePlacesPanel.BROWSER_SCALE, extras: [note, keepRow],
+        ids: { used: 'browserPlaceInput', slider: 'storageTargetInput', amount: 'storageAmountInput', meter: 'storageFillMeter', held: 'storageTargetText' },
+        onUsedChange: (used) => this.setBrowserPlaceUsed(used),
+        onAmountChange: (amount) => this.setStorageTarget(amount === 'max' || amount === 0 ? amount : StorageAllowance.roundedToStep(amount)),
+      });
     });
-    const waiting = this.rememberedBuckets.map((settings) => {
-      const item = document.createElement('li');
-      item.append(Object.assign(document.createElement('span'), { textContent: `${StoragePlacesPanel.bucketPlaceName(settings)}: not connected (its key is not remembered)` }));
-      const connect = Object.assign(document.createElement('button'), { type: 'button', textContent: 'Connect' });
-      connect.addEventListener('click', () => this.fillBucketForm(settings));
-      const forget = Object.assign(document.createElement('button'), { type: 'button', textContent: 'Forget' });
+  }
+
+  /** A bucket's row: the same parts, with its read budget and, while not in use, "Forget". */
+  bucketRow(name) {
+    return this.rowFor(name, () => {
+      const budget = this.view.elements.bucketReadBudgetInput.cloneNode(true);
+      budget.removeAttribute('id');
+      budget.addEventListener('change', () => this.changeStoragePlace(name, { readBudget: budget.value }));
+      const budgetLabel = document.createElement('label');
+      budgetLabel.append('Mining reads it at most ', budget);
+      const forget = Object.assign(document.createElement('button'), { type: 'button', textContent: 'Forget this bucket' });
       forget.addEventListener('click', () => {
-        this.rememberedBuckets = this.rememberedBuckets.filter((other) => other !== settings);
+        this.rememberedBuckets = this.rememberedBuckets.filter((other) => StoragePlacesPanel.bucketPlaceName(other) !== name);
+        this.placeRows.delete(name);
         this.rememberStoragePlaces();
         this.renderStoragePlaces();
       });
-      item.append(connect, forget);
-      return item;
+      const settingsOf = () => this.store.place(name)?.settings ?? this.rememberedBuckets.find((other) => StoragePlacesPanel.bucketPlaceName(other) === name);
+      const row = new StoragePlaceRow({
+        scale: StoragePlacesPanel.BUCKET_SCALE, extras: [budgetLabel, forget],
+        onUsedChange: (used) => (used ? this.useBucketAgain(settingsOf()) : this.removeStoragePlace(name)),
+        onAmountChange: (bytes) => this.changeStoragePlace(name, { target: String(bytes / 2 ** 30) }),
+      });
+      return Object.assign(row, { budget, forget });
     });
-    elements.storagePlaces.replaceChildren(...rows, ...waiting);
   }
 
-  /** A place's share of its amount filled, 0 to 1 (full when it holds anything and its amount is 0). */
-  static filled(place) {
-    if (!place.targetBytes) return place.heldBytes ? 1 : 0;
-    return Math.min(1, place.heldBytes / place.targetBytes);
-  }
-
-  /** "421.0 MiB held of 10.0 GiB (4%)", and when past its amount, that nothing more goes there. */
-  static heldText(place) {
-    const percent = place.targetBytes ? ` (${Math.round(place.heldBytes / place.targetBytes * 100)}%)` : '';
-    const over = place.heldBytes >= place.targetBytes ? '; at or past its amount, so nothing more is saved there' : '';
-    return `${PageView.formatBytes(place.heldBytes)} held of ${PageView.formatBytes(place.targetBytes)}${percent}${over}`;
+  /** Every place's row, as it is now: this browser, the buckets in use in fill order, then buckets not in use. */
+  renderStoragePlaces() {
+    const list = this.view.elements.storagePlaces;
+    if (!list) return;
+    this.browserPlace.targetBytes = this.storageTargetBytes; // follows this browser's amount
+    const position = (place) => this.store.places.indexOf(place) + 1;
+    const browserUsed = this.store.places.includes(this.browserPlace);
+    const browser = this.browserRow();
+    browser.update({
+      name: browserUsed ? `${position(this.browserPlace)}. This browser` : 'This browser', used: browserUsed, heldBytes: this.browserPlace.heldBytes,
+      targetBytes: this.browserPlace.targetBytes, amount: this.storageAllowance.setting, detail: this.browserAllowanceText(),
+    });
+    const rows = [browser];
+    for (const place of this.store.places.filter((candidate) => candidate.kind === 's3')) {
+      const row = this.bucketRow(place.name);
+      row.update({ name: `${position(place)}. ${place.name}`, used: true, heldBytes: place.heldBytes, targetBytes: place.targetBytes, amount: place.targetBytes });
+      row.budget.value = place.readBudget;
+      row.forget.hidden = true;
+      rows.push(row);
+    }
+    for (const settings of this.rememberedBuckets) {
+      const name = StoragePlacesPanel.bucketPlaceName(settings);
+      const row = this.bucketRow(name);
+      const gibibytes = Number(settings.target) >= 0 && settings.target !== '' ? settings.target : StoragePlacesPanel.DEFAULT_BUCKET_GIB;
+      const targetBytes = StoragePlace.parseBytes(`${gibibytes} GiB`);
+      row.update({ name, used: false, heldBytes: null, targetBytes, amount: targetBytes, detail: settings.secret ? 'Not in use: tick it to use it again (its chunks stayed there).' : 'Not connected: its key is not remembered on this device. Tick it, then type the key under "Add a bucket".' });
+      row.budget.value = settings.readBudget ?? 'free';
+      row.forget.hidden = false;
+      rows.push(row);
+    }
+    // Rows move only when the order changed, so one being typed in keeps its focus.
+    const wanted = rows.map((row) => row.element);
+    if (wanted.length !== list.children.length || wanted.some((element, index) => list.children[index] !== element)) list.replaceChildren(...wanted);
   }
 
   /** Where the held chunks were saved, for messages: "in this browser", "in weave at s3…", or "in 2 places". */

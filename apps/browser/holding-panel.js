@@ -284,6 +284,8 @@ export class HoldingPanel {
 
   // A new key: settings saved under the first slider were clamped to its 2 GiB range.
   static STORAGE_TARGET_KEY = 'weave-tab-miner.storage-target';
+  // "All the browser allows", until the browser says how much that is.
+  static TARGET_BEFORE_ALLOWANCE_KNOWN = 2 ** 31;
 
   /** The browser's allowance and the person's setting (rules in StorageAllowance). */
   get storageAllowance() {
@@ -298,7 +300,7 @@ export class HoldingPanel {
 
   /** Bytes to fill toward; the slider's own range stands in before the allowance is known. */
   get storageTargetBytes() {
-    return this.storageAllowance.targetBytes ?? Number(this.view.elements.storageTargetInput.max);
+    return this.storageAllowance.targetBytes ?? HoldingPanel.TARGET_BEFORE_ALLOWANCE_KNOWN;
   }
 
   /** Bytes a second fetched, packed and saved, over the recent fill (StorageSizing uses it). */
@@ -315,36 +317,22 @@ export class HoldingPanel {
     } catch {
       // Not remembered; applies to this visit.
     }
-    this.refreshStorageSlider();
+    this.renderStoragePlaces();
     this.fillStorageInBackground();
   }
 
   /**
-   * Restores the slider and follows it. The setting is remembered as a number of bytes, or
-   * as "max" (the default): all the browser allows, which grows when the browser allows
-   * more. It is applied once the browser's allowance is known, since the slider's range
-   * clamps any value set before that.
+   * Restores this browser's storage setting: a number of bytes, or "max" (the default): all
+   * the browser allows, which grows when the browser allows more. Its row (StoragePlaceRow,
+   * from renderStoragePlaces) shows and changes it.
    */
-  setUpStorageSlider() {
-    const slider = this.view.elements.storageTargetInput;
+  setUpStorageSetting() {
     try {
       this.storageAllowance.setting = StorageAllowance.parseSetting(localStorage.getItem(HoldingPanel.STORAGE_TARGET_KEY));
     } catch {
       // Storage refused: the default applies each visit.
     }
-    slider.addEventListener('input', () => {
-      // The track spans the whole allowance; the knob stops where the usable share ends.
-      const usable = this.storageAllowance.usableBytes;
-      if (usable && Number(slider.value) > usable) slider.value = String(usable);
-      this.setStorageTarget(this.storageAllowance.settingForPosition(Number(slider.value)));
-    });
-    // A typed amount, in GiB: the only way past Chrome's floating figure before it grows.
-    const amount = this.view.elements.storageAmountInput;
-    amount.addEventListener('change', () => {
-      const gibibytes = Number(amount.value);
-      if (gibibytes > 0) this.setStorageTarget(StorageAllowance.roundedToStep(gibibytes * 2 ** 30));
-    });
-    this.refreshStorageSlider();
+    this.renderStoragePlaces();
   }
 
   /**
@@ -359,25 +347,13 @@ export class HoldingPanel {
     await this.holdChunks();
   }
 
-  /**
-   * The slider's track (the whole allowance, so the knob's place shows the share used),
-   * its position from the setting (at most the usable share), and its text and meter.
-   */
-  refreshStorageSlider() {
-    const { storageTargetInput: slider, storageFillMeter: meter } = this.view.elements;
+  /** What this browser allows, for its row: the allowance as the browser reports it, or nothing before it is known. */
+  browserAllowanceText() {
     const allowance = this.storageAllowance;
-    if (allowance.wholeBytes) slider.max = String(allowance.wholeBytes);
-    const target = this.storageTargetBytes;
-    slider.value = String(Math.min(target, allowance.usableBytes ?? Number(slider.max)));
-    const amount = this.view.elements.storageAmountInput;
-    if (document.activeElement !== amount) amount.value = (target / 2 ** 30).toFixed(1);
-    const held = this.browserPlace.heldBytes; // over every address: the browser's allowance is shared
-    meter.value = target ? Math.min(1, held / target) : Number(held > 0); // full when it holds anything past an amount of 0, as a bucket's meter
-    const allowed = !allowance.quotaBytes ? ''
-      : allowance.quotaFloats ? `; Chrome now reports ${PageView.formatBytes(allowance.quotaBytes)}, a figure that grows as chunks are saved`
-        : ` of about ${PageView.formatBytes(allowance.quotaBytes)} this browser allows (the last tenth is left free)`;
-    const over = held > target ? ' — more than set, so nothing more is fetched' : '';
-    this.view.setText('storageTargetText', `${PageView.formatBytes(target)}${allowed}; ${PageView.formatBytes(held)} held (${target ? Math.round(held / target * 100) : 0}%)${over}`);
+    if (!allowance.quotaBytes) return '';
+    return allowance.quotaFloats
+      ? `Chrome now reports ${PageView.formatBytes(allowance.quotaBytes)}, a figure that grows as chunks are saved.`
+      : `This browser allows about ${PageView.formatBytes(allowance.quotaBytes)} (the last tenth is left free).`;
   }
 
   /**
@@ -418,7 +394,7 @@ export class HoldingPanel {
     this.view.elements.keepStorageButton.hidden = this.storageKept !== false;
     const estimate = await PackedChunkStore.estimate();
     this.storageAllowance.estimate = estimate ?? null;
-    this.refreshStorageSlider();
+    this.renderStoragePlaces();
     const kept = { true: ' The browser keeps it when space runs low.', false: ' The browser may clear it when space runs low; asking it to keep it (below) prevents that, and in Firefox raises the limit.', null: '' }[String(this.storageKept ?? null)];
     const floating = this.storageAllowance.quotaFloats
       ? ' (Chrome reports 10 GiB more than is used, not its real limit, so this grows as chunks are saved.)'
@@ -505,7 +481,7 @@ export class HoldingPanel {
       if (!this.chunksToReachTarget() || this.holdStoppedByPerson) this.fillMeter.restart();
       if (this.storage.chunkCount > heldBefore) this.continueFillingIfAllowedMore(chunkCount);
     }
-    this.refreshStorageSlider();
+    this.renderStoragePlaces();
     this.refreshSummary();
   }
 

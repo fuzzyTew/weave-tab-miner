@@ -77,7 +77,7 @@ class AccountBrowserTest extends TestCase {
       await page.click('#addBucketDetails summary');
       for (const [field, value] of [['#bucketEndpointInput', endpoint], ['#bucketRegionInput', 'auto'], ['#bucketNameInput', 'weave'], ['#bucketKeyIdInput', 'id'], ['#bucketSecretInput', 'secret']]) await page.fill(field, value);
       await page.click('#addBucketButton');
-      await page.waitForFunction(() => /^Added/.test(document.getElementById('bucketStatus').textContent), null, { timeout: 15_000 }).catch(() => {});
+      await page.waitForFunction(() => /^Connected/.test(document.getElementById('bucketStatus').textContent), null, { timeout: 15_000 }).catch(() => {});
       await page.click('[data-nav="peers"]');
       await page.click('#makePassphraseButton');
       const passphrase = await page.inputValue('#accountPassphraseInput');

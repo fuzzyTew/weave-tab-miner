@@ -279,7 +279,7 @@ class BrowserNodeApp {
     this.bind();
     new RunYourself(this.view).show();
     this.setUpMixedContentChoice();
-    this.setUpStorageSlider();
+    this.setUpStorageSetting();
     this.ownVdfServerUrl(); // restores the remembered VDF server address into its field
     this.restoreSeeds();
     this.view.setText('peerStatus', this.describeGatheredSources());
