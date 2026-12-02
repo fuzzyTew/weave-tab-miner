@@ -5,7 +5,7 @@
 //   mining/   VDF, difficulty, packing, the per-step hashes, held storage, the miner, odds, RandomX
 //   blocks/   building and following blocks: account tree and its snapshots, rewards, history hashes, fields, adjustments, solution, VDF info, hash, signing, binary, publishing, transactions in blocks, picking pending ones, checking blocks' ids and signatures, chain follower, network rules
 //   network/  gateways, nodes, peers and sources, VDF servers and spot checks, fetching chunks, pending transactions, which network
-//   storage/  IndexedDB stores: packed chunks, the followed chain state; moving chunks between copies of the page
+//   storage/  chunk stores (IndexedDB, S3 buckets, memory) and storage places used as one; the followed chain state; moving chunks between copies of the page
 //   wallet/   keys, transactions, ANS-104 data items for bundlers
 export * from './blocks/account-tree-snapshot.js';
 export * from './blocks/account-tree.js';
@@ -102,10 +102,13 @@ export * from './storage/bucketed-chunk-store.js';
 export * from './storage/chain-state-store.js';
 export * from './storage/chunk-share.js';
 export * from './storage/chunk-store.js';
+export * from './storage/chunk-store-set.js';
+export * from './storage/memory-chunk-store.js';
 export * from './storage/s3-chunk-store.js';
 export * from './storage/s3-client.js';
 export * from './storage/saved-chunk-index.js';
 export * from './storage/storage-allowance.js';
+export * from './storage/storage-place.js';
 export * from './threshold/cggmp24-engine.js';
 export * from './threshold/presignature-store.js';
 export * from './threshold/protocol-driver.js';
