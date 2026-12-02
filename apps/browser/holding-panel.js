@@ -402,6 +402,13 @@ export class HoldingPanel {
 
   async refreshStorageNote() {
     this.renderStoragePlaces();
+    if (!this.store.places.includes(this.browserPlace)) {
+      this.view.elements.keepStorageButton.hidden = true;
+      this.view.setText('storageNote', `Not used for chunks now (its ${PageView.formatBytes(this.browserPlace.heldBytes)} stay here); tick it to fill it first again.`);
+      await this.refreshSavedAddresses();
+      this.refreshSummary();
+      return;
+    }
     if (this.storageKept === undefined) this.storageKept = await PackedChunkStore.persisted();
     this.view.elements.keepStorageButton.hidden = this.storageKept !== false;
     const estimate = await PackedChunkStore.estimate();

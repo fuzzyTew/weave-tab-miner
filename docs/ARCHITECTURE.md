@@ -100,6 +100,12 @@ branch).
      allowed, which nodes, the status line). The same pattern suits the others: what a
      node program would also need goes to the library, and the panel adapts it.
    - Storage rules went the same way (StorageAllowance, StorageSizing).
+   - Where chunks are kept: done. Any number of storage places (StoragePlace: a chunk
+     store with its own target and read budget) are used as one store (ChunkStoreSet):
+     saves fill places in order, reads go where the chunk is, and mining's read rate keeps
+     within every place's budget. The page's places (this browser, buckets) and the node
+     program's repeated `--store` build the same set; only how a place is named differs
+     (storage-places-panel.js, apps/node/storage-places.mjs).
    - VDF steps: done. `src/mining/step-sources.js` has the three sources (replay, servers,
      computed) behind one shape and the loop that mines them (StepMiningLoop), tested
      with stand-ins; the panel supplies the pool, the worker and the status text.

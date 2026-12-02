@@ -62,7 +62,7 @@ export class ChunkShareBridge {
   }
 
   /**
-   * Sending side, in the window opened with SHARE_HASH. `store` is a PackedChunkStore.
+   * Sending side, in the window opened with SHARE_HASH. `store` is any chunk store (the page passes its ChunkStoreSet).
    * Sends every saved address's chunks to the opener, waiting for each batch's ack,
    * `chunksPerBatch` at a time (32: 8 MiB a message).
    */
