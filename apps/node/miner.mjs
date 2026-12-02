@@ -4,7 +4,7 @@
 //                       [--partition 62] [--chunks 16] [--state ~/.weave-tab-miner] [--localnet <node URL>]
 //                       [--vdf server|local|replay] [--sample data/sample-block.json]
 //                       [--stub-randomx] [--test-ease 1000000000] [--aim-at-held]
-//                       [--store /path/to/folder | s3://bucket/prefix] [--medium nvme|hard-drive|usb-flash|disc-library]
+//                       [--store /path/to/folder | s3://bucket/prefix]... [--medium nvme|hard-drive|usb-flash|disc-library]
 //
 // --keyfile is an Arweave wallet (JWK JSON): it mines for the wallet's address and, with live
 // VDF steps and no test options, turns each solution into a block, signs it and posts it to
@@ -13,20 +13,26 @@
 // --state keeps the followed chain state (so a restart catches up rather than reading every
 // account again) and the record of signed blocks (so a restart can never sign a second
 // block at one height).
-// --read-budget caps how fast mining reads the store: "free" (within Backblaze B2's free
-// downloads, three times what is stored each month: the default for an s3:// store),
-// "unlimited" (the default otherwise; Cloudflare R2's downloads are free at any rate), or
-// MiB a second. Plans are read best first, so a budget gives up the least valuable reads.
+// --read-budget caps how fast mining reads a store that names no budget of its own: "free"
+// (within Backblaze B2's free downloads, three times what is stored each month: the default
+// for an s3:// store), "unlimited" (the default otherwise; Cloudflare R2's downloads are free
+// at any rate), or MiB a second. Plans are read best first, so a budget gives up the least
+// valuable reads.
 // --localnet mines on a localnet node instead of the mainnet (NetworkTarget.localnet, as the
 // page's ?localnet=): its rules, its seeded data, and VDF steps computed here (--vdf local).
 // --sample uses a saved block (and its two chunks) instead of the network.
 // --stub-randomx swaps real RandomX for SHA-256 stand-ins (fast, but finds nothing real).
 // --store keeps packed chunks in that folder (FileChunkStore), so they outlast the run and
 // can live on any drive; without it they are held in memory for this run only. An s3://
-// store keeps them in an S3-compatible bucket (S3ChunkStore: AWS, Backblaze B2, R2), named by
-// the environment, never the command line, which other users can see in process lists:
-//   WEAVE_S3_ENDPOINT (for B2, https://s3.<region>.backblazeb2.com), WEAVE_S3_REGION,
-//   AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY (for B2, an application key's id and key).
+// store keeps them in an S3-compatible bucket (S3ChunkStore: AWS, Backblaze B2, R2). Give
+// --store more than once to use several places as one (ChunkStoreSet, as the page's
+// storage places): they fill in the order given, each up to its own ?target= (2TiB, 500GB),
+// and each may set its own &read= budget; a bucket may name its &endpoint= and &region=:
+//   --store /mnt/ssd/weave?target=500GB --store "s3://my-bucket/weave?target=4TiB&read=free"
+// A bucket's key comes from the environment, never the command line, which other users can
+// see in process lists: AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY (for B2, an application
+// key's id and key), with WEAVE_S3_ENDPOINT (for B2, https://s3.<region>.backblazeb2.com)
+// and WEAVE_S3_REGION for buckets that do not name theirs.
 // --medium plans reads for that kind of drive (StorageMedium presets, positions in weave
 // order as the store keeps them); without it, read times are measured as mining goes.
 import { readFileSync } from 'node:fs';
@@ -34,14 +40,15 @@ import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Bytes } from '../../src/core/bytes.js';
+import { ConsensusConstants } from '../../src/core/constants.js';
 import { Replica29Layout, StubEntropySource } from '../../src/mining/packing.js';
 import { MiningIdentity } from '../../src/mining/identity.js';
 import { StubH0Hasher } from '../../src/mining/mining-math.js';
 import { HeldStorage } from '../../src/mining/held-storage.js';
 import { Miner } from '../../src/mining/miner.js';
 import { ScheduledMiner } from '../../src/mining/scheduled-miner.js';
-import { ReadBudget } from '../../src/mining/read-budget.js';
-import { FileChunkStore } from './file-chunk-store.mjs';
+import { ChunkStoreSet } from '../../src/storage/chunk-store-set.js';
+import { NodeStoragePlaces } from './storage-places.mjs';
 import { FileObjectStore, FileStringStorage } from './file-stores.mjs';
 import { NodeWebWorker } from './node-web-worker.mjs';
 import { VdfWorkerClient } from '../../src/mining/vdf-worker-client.js';
@@ -52,8 +59,6 @@ import { NetworkTarget } from '../../src/network/network-target.js';
 import { GatewayDirectory, PeerDirectory } from '../../src/network/peers.js';
 import { PublishingNode } from '../../src/network/publishing-node.js';
 import { TipFollower } from '../../src/network/tip-follower.js';
-import { S3ChunkStore } from '../../src/storage/s3-chunk-store.js';
-import { S3Client } from '../../src/storage/s3-client.js';
 import { StorageMedium } from '../../src/mining/storage-medium.js';
 import { VdfSession } from '../../src/mining/vdf.js';
 import { SolutionOdds } from '../../src/mining/odds.js';
@@ -67,7 +72,7 @@ class CommandLineOptions {
   /**
    * `--name value` pairs and bare `--flag`s, with defaults.
    */
-  static DEFAULTS = { partition: null, chunks: '8', vdf: 'server', sample: null, testEase: '1', aimAtHeld: false, stubRandomx: false, address: null, keyfile: null, localnet: null, readBudget: null, state: join(homedir(), '.weave-tab-miner'), store: null, medium: null };
+  static DEFAULTS = { partition: null, chunks: '8', vdf: 'server', sample: null, testEase: '1', aimAtHeld: false, stubRandomx: false, address: null, keyfile: null, localnet: null, readBudget: null, state: join(homedir(), '.weave-tab-miner'), store: [], medium: null };
 
   static parse(argv) {
     const options = { ...CommandLineOptions.DEFAULTS };
@@ -75,6 +80,7 @@ class CommandLineOptions {
       const name = argv[index].replace(/^--/, '').replace(/-([a-z])/g, (_, letter) => letter.toUpperCase());
       if (!(name in options)) throw new Error(`unknown option ${argv[index]}`);
       if (typeof options[name] === 'boolean') options[name] = true;
+      else if (Array.isArray(options[name])) options[name] = [...options[name], argv[++index]]; // may be given more than once
       else options[name] = argv[++index];
     }
     if (!options.address && !options.keyfile) throw new Error('--keyfile (a wallet, to mine and publish blocks) or --address (to mine only) is required');
@@ -83,19 +89,6 @@ class CommandLineOptions {
 }
 
 class ServerMiner {
-  /** The chunk store `store` names: a folder (FileChunkStore) or s3://bucket/prefix (S3ChunkStore, configured from the environment). */
-  static chunkStoreFor(store, log) {
-    const s3 = /^s3:\/\/([^/]+)\/?(.*)$/.exec(store);
-    if (!s3) return new FileChunkStore({ directory: store, log });
-    const missing = ['WEAVE_S3_ENDPOINT', 'WEAVE_S3_REGION', 'AWS_ACCESS_KEY_ID', 'AWS_SECRET_ACCESS_KEY'].filter((name) => !process.env[name]);
-    if (missing.length) throw new Error(`an s3:// store needs ${missing.join(', ')} in the environment`);
-    const client = new S3Client({
-      endpoint: process.env.WEAVE_S3_ENDPOINT, region: process.env.WEAVE_S3_REGION, bucket: s3[1],
-      accessKeyId: process.env.AWS_ACCESS_KEY_ID, secretAccessKey: process.env.AWS_SECRET_ACCESS_KEY,
-    });
-    return new S3ChunkStore({ client, prefix: s3[2] ?? '', log });
-  }
-
   /** The command's entry point: parses `argv`, runs, and reports an error as the exit code. */
   static async main(argv) {
     try {
@@ -132,8 +125,9 @@ class ServerMiner {
     this.vdfSteps = new VdfStepRecord(); // the steps a published block lists since its parent
     this.identity = identity;
     options.address = identity.address;
-    // With a store, chunks leave memory once saved and are read back when a step needs them.
-    this.store = options.store ? ServerMiner.chunkStoreFor(options.store, (message) => console.error(`warn: ${message}`)) : null;
+    // With stores, chunks leave memory once saved and are read back when a step needs them.
+    const log = (message) => console.error(`warn: ${message}`);
+    this.store = options.store.length ? new ChunkStoreSet({ places: options.store.map((spec) => NodeStoragePlaces.placeFor(spec, { readBudget: options.readBudget, log })), log }) : null;
     this.storage = this.store ? new HeldStorage({ loadChunk: (end) => this.store.loadOne(options.address, end) }) : new HeldStorage();
     this.lastMinedStep = -1;
     if (options.stubRandomx) {
@@ -156,8 +150,9 @@ class ServerMiner {
   /** Takes up the chunks the store already keeps for this address (none without a store). */
   async restoreChunks() {
     if (!this.store) return;
+    await this.store.countHeld();
     this.storage.addSavedIndex(await this.store.savedIndex(this.options.address));
-    if (this.storage.chunkCount) console.log(`restored ${this.storage.chunkCount} packed chunks from ${this.options.store}`);
+    if (this.storage.chunkCount) console.log(`restored ${this.storage.chunkCount} packed chunks from ${this.store.places.map((place) => place.name).join(', ')}`);
   }
 
   async holdChunks() {
@@ -178,7 +173,14 @@ class ServerMiner {
       if (chunks.length) await filler.packAndHold(chunks);
       return;
     }
-    await filler.fill({ partitionNumber: this.partitionNumber, partitionUpperBound: this.session.partitionUpperBound, wanted: Math.min(Number(this.options.chunks), this.network.heldChunkLimit ?? Infinity) });
+    // At most --chunks this run, the network's limit (a localnet's), and the room the stores' targets leave.
+    const room = this.store ? Math.floor(this.store.roomBytes / ConsensusConstants.DATA_CHUNK_SIZE) : Infinity;
+    const wanted = Math.min(Number(this.options.chunks), this.network.heldChunkLimit ?? Infinity, room);
+    if (!wanted) {
+      console.log('every --store is at its ?target=; nothing more to fetch');
+      return;
+    }
+    await filler.fill({ partitionNumber: this.partitionNumber, partitionUpperBound: this.session.partitionUpperBound, wanted });
   }
 
   makeMiner() {
@@ -197,11 +199,6 @@ class ServerMiner {
     const key = this.options.medium.replace(/-([a-z])/g, (_, letter) => letter.toUpperCase());
     if (!presets[key]) throw new Error(`unknown --medium ${this.options.medium}; known: ${Object.keys(presets).map((name) => name.replace(/[A-Z]/g, (letter) => `-${letter.toLowerCase()}`)).join(', ')}`);
     return presets[key];
-  }
-
-  /** The --read-budget setting: as given, else "free" for a bucket and "unlimited" for a folder. */
-  get readBudgetSetting() {
-    return this.options.readBudget ?? (this.options.store?.startsWith('s3://') ? 'free' : 'unlimited');
   }
 
   /** Why this run's solutions cannot become blocks, or null when they can. */
@@ -281,7 +278,8 @@ class ServerMiner {
   async mineStep(stepNumber, output) {
     // The scheduled miner keeps plans waiting between steps when storage falls behind.
     this.scheduledMiner ??= new ScheduledMiner({ miner: this.makeMiner(), medium: this.namedMedium() });
-    this.scheduledMiner.readBudget.bytesPerSecond = ReadBudget.rateFor(this.readBudgetSetting, this.storage.byteCount);
+    // Within every store's read budget (ChunkStoreSet), or no limit for chunks held in memory.
+    this.scheduledMiner.readBudget.bytesPerSecond = this.store ? this.store.readBytesPerSecond : Number.POSITIVE_INFINITY;
     this.scheduledMiner.miner = this.makeMiner();
     const report = await this.scheduledMiner.mineStep(this.session, stepNumber, output);
     this.lastMinedStep = Math.max(this.lastMinedStep, stepNumber);

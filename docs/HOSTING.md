@@ -82,6 +82,19 @@ for every VDF step, so a bucket mines more slowly than a local disk. The miner m
 as it runs and says how many reads fit each step. A local folder is faster when you have the
 disk: `--store /path/to/folder`.
 
+**Several places at once.** Give `--store` more than once and the places are used as one,
+filled in the order given, each up to its own `?target=`, each read within its own `&read=`
+budget (the page's storage places work the same way):
+
+```sh
+node apps/node/miner.mjs --keyfile ~/arweave-wallet.json \
+  --store "/mnt/ssd/weave?target=500GB" \
+  --store "s3://<bucket>/weave?target=4TiB&read=free"
+```
+
+A bucket may also name `&endpoint=` and `&region=` (so two providers can be used at once);
+its key still comes only from the environment.
+
 **Reads add up.** Mining a whole partition (3.6 TB) reads both recall ranges each step: 20
 chunks, 5 MiB, about once a second. That is about 430 GB a day, 13 TB a month, against B2's
 free 10.8 TB for 3.6 TB stored. Past that, B2 charges for downloads; Cloudflare R2 charges
