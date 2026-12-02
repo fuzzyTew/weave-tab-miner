@@ -13,6 +13,9 @@ export class PoolFormation {
    *            in key-index order) make a key any `threshold` of them can sign with.
    *   keymade  { formationId, address, publicKey } — the author's share is made, and the
    *            key it found has this address.
+   *   leaving  { } — the author is leaving and asks to be handed over: it is not ready from
+   *            then on (until it says "ready" again), so the members staying form a key
+   *            without it while its share can still sign the move of the balance (PoolSweep).
    *
    * Any member may propose; members follow the proposal by the lowest member id among
    * those fresh (made within `proposalFreshMs`), so two members proposing at once settle
@@ -25,17 +28,30 @@ export class PoolFormation {
    * own record of work: CloudShare), ties by member id; at least `minMembers`. Its
    * threshold is a majority: more than half must sign, so no minority can spend.
    *
-   * This trusts members to follow the protocol: a member who stalls a key's making only
-   * delays it (the next proposal leaves out who did not finish), and spending needs a
-   * majority of the committee. A new key is proposed only when the current one could no
-   * longer sign (proposalFrom); moving the old key's balance to it is the old holders'. GroupMembership's rules (history before holding a share,
-   * thresholds that rise after proven attacks) come later, with re-forming.
+   * A key's **health** (health) is how many of its holders are still ready against its
+   * threshold: "healthy" with at least `spareHolders` to spare, "at risk" with fewer, "lost"
+   * below the threshold. A new key is proposed when the current one is at risk or lost and
+   * the members ready now would make a committee with more ready signers than the key
+   * keeps: so a holder leaving, or two going quiet, moves the pool to a new key while
+   * enough of the old one remain to sign the move of its balance (PoolSweep), and a pool
+   * with no better committee to offer does not churn. Each new key is a new address that
+   * members repack for, which is the price of never depending on holders who left.
+   *
+   * A holder that **vanished** (went quiet without saying "leaving" while its key was the
+   * pool's) is chosen for a committee only after every other ready member, for
+   * `vanishedExclusionMs` after: the members route around whoever leaves a key short
+   * without warning when there are others to choose. It may still mine and earn.
+   *
+   * These are rules over the log alone, the same at every member, written so a contract
+   * could run them too. This trusts members to follow the protocol: a member who stalls a
+   * key's making only delays it (the next proposal leaves out who did not finish), and
+   * spending needs a majority of the committee.
    */
-  constructor({ minMembers = 2, maxMembers = 5, readyFreshMs = 15 * 60_000, proposalFreshMs = 10 * 60_000, now = () => Date.now() } = {}) {
-    Object.assign(this, { minMembers, maxMembers, readyFreshMs, proposalFreshMs, now });
+  constructor({ minMembers = 2, maxMembers = 5, readyFreshMs = 15 * 60_000, proposalFreshMs = 10 * 60_000, spareHolders = 1, vanishedExclusionMs = 7 * 86_400_000, now = () => Date.now() } = {}) {
+    Object.assign(this, { minMembers, maxMembers, readyFreshMs, proposalFreshMs, spareHolders, vanishedExclusionMs, now });
   }
 
-  static KINDS = ['ready', 'propose', 'keymade'];
+  static KINDS = ['ready', 'propose', 'keymade', 'leaving'];
 
   /** A formation's id: the hash of its members and threshold and the moment it was proposed, so a retry is a new formation. */
   static formationId(members, threshold, at) {
@@ -53,16 +69,34 @@ export class PoolFormation {
   }
 
   /**
-   * Member ids with a "ready" within readyFreshMs, most shares first (shareCounts: id →
-   * count), then by id. A member named by a proposal that went stale without its
+   * Member ids with a "ready" within readyFreshMs, those not excluded first (isExcluded),
+   * then most shares first (shareCounts: id → count), then by id. A member named by a proposal that went stale without its
    * "keymade" is left out until it says "ready" again after that, so a member that went
    * away is not chosen over and over.
    */
   readyMembers(logEvents, shareCounts = new Map()) {
+    // Members that vanished from a key come last, not never: if everyone's laptop slept, the
+    // pool must still be able to form a key, so exclusion only routes around them when it can.
+    const excluded = new Set(this.membersReadyNow(logEvents).filter((member) => this.isExcluded(member, logEvents)));
+    return this.membersReadyNow(logEvents).sort((a, b) => Number(excluded.has(a)) - Number(excluded.has(b)) || (shareCounts.get(b) ?? 0) - (shareCounts.get(a) ?? 0) || (a < b ? -1 : 1));
+  }
+
+  /** The latest time each member said `kind`: Map member -> time. */
+  static lastSaid(entries, kind) {
+    const last = new Map();
+    for (const entry of entries) if (entry.kind === kind) last.set(entry.author, Math.max(last.get(entry.author) ?? 0, entry.at));
+    return last;
+  }
+
+  /**
+   * Members ready now, exclusions aside: a "ready" within readyFreshMs, not followed by
+   * "leaving", and not before a proposal naming them went stale unfinished.
+   */
+  membersReadyNow(logEvents) {
     const now = this.now();
     const entries = PoolFormation.entries(logEvents);
-    const lastReady = new Map();
-    for (const entry of entries) if (entry.kind === 'ready') lastReady.set(entry.author, Math.max(lastReady.get(entry.author) ?? 0, entry.at));
+    const lastReady = PoolFormation.lastSaid(entries, 'ready');
+    const lastLeaving = PoolFormation.lastSaid(entries, 'leaving');
     const madeBy = new Set(entries.filter((entry) => entry.kind === 'keymade').map((entry) => `${entry.data?.formationId}/${entry.author}`));
     const failedAt = new Map(); // member -> when its latest unfinished proposal went stale
     for (const entry of entries) {
@@ -71,8 +105,58 @@ export class PoolFormation {
       if (staleAt > now) continue;
       for (const member of entry.data.members) if (!madeBy.has(`${entry.data.formationId}/${member}`)) failedAt.set(member, Math.max(failedAt.get(member) ?? 0, staleAt));
     }
-    const ready = [...lastReady].filter(([member, at]) => now - at <= this.readyFreshMs && at > (failedAt.get(member) ?? 0)).map(([member]) => member);
-    return ready.sort((a, b) => (shareCounts.get(b) ?? 0) - (shareCounts.get(a) ?? 0) || (a < b ? -1 : 1));
+    return [...lastReady].filter(([member, at]) => now - at <= this.readyFreshMs && at > (failedAt.get(member) ?? 0) && at > (lastLeaving.get(member) ?? -Infinity)).map(([member]) => member);
+  }
+
+  /**
+   * When each holder vanished: went quiet (its "ready" went stale) without saying "leaving",
+   * while its key was the pool's. Map member -> time it vanished (the latest such).
+   */
+  vanishedHolders(logEvents) {
+    const now = this.now();
+    const entries = PoolFormation.entries(logEvents);
+    const readyTimes = new Map(); // member -> its "ready" times, ascending
+    for (const entry of entries) if (entry.kind === 'ready') readyTimes.set(entry.author, [...(readyTimes.get(entry.author) ?? []), entry.at]);
+    const lastLeaving = PoolFormation.lastSaid(entries, 'leaving');
+    const keys = this.keys(logEvents);
+    const vanished = new Map();
+    keys.forEach((key, index) => {
+      const currentUntil = Math.min(keys[index + 1]?.at ?? now, now); // the key was the pool's until the next finished
+      for (const member of key.members) {
+        if ((lastLeaving.get(member) ?? -Infinity) >= key.at) continue; // it said it was leaving: handed over, not vanished
+        // Each "ready" covers readyFreshMs; the first gap in that cover while the key was the pool's is when it vanished.
+        let coveredUntil = key.at + this.readyFreshMs;
+        for (const at of (readyTimes.get(member) ?? []).sort((a, b) => a - b)) {
+          if (at > coveredUntil || coveredUntil >= currentUntil) break;
+          coveredUntil = Math.max(coveredUntil, at + this.readyFreshMs);
+        }
+        if (coveredUntil < currentUntil) vanished.set(member, Math.max(vanished.get(member) ?? 0, coveredUntil));
+      }
+    });
+    return vanished;
+  }
+
+  /** Whether `member` vanished from a key within vanishedExclusionMs, so is chosen for a committee only after the others. */
+  isExcluded(member, logEvents) {
+    const vanishedAt = this.vanishedHolders(logEvents).get(member);
+    return vanishedAt !== undefined && this.now() - vanishedAt < this.vanishedExclusionMs;
+  }
+
+  /**
+   * The current key's health: { key, readyHolders (how many of its holders are ready now),
+   * leavingHolders (how many asked to be handed over), threshold, state: "healthy" |
+   * "at risk" | "lost" }, or null before the first key. A holder leaving puts it at risk.
+   */
+  health(logEvents) {
+    const key = this.poolKey(logEvents);
+    if (!key) return null;
+    const ready = new Set(this.membersReadyNow(logEvents));
+    const readyHolders = key.members.filter((member) => ready.has(member)).length;
+    const entries = PoolFormation.entries(logEvents);
+    const lastLeaving = PoolFormation.lastSaid(entries, 'leaving');
+    const leavingHolders = key.members.filter((member) => !ready.has(member) && (lastLeaving.get(member) ?? -Infinity) > key.at).length;
+    const state = readyHolders < key.threshold ? 'lost' : readyHolders < key.threshold + this.spareHolders || leavingHolders ? 'at risk' : 'healthy';
+    return { key, readyHolders, leavingHolders, threshold: key.threshold, state };
   }
 
   /** The committee a proposal now would name, or null with fewer than minMembers ready: { members (by id), threshold }. */
@@ -105,21 +189,22 @@ export class PoolFormation {
 
   /**
    * Whether `memberId` should propose now: a committee is possible and names it, no lower
-   * id has a fresh proposal, and either there is no pool key yet or too few of its holders
-   * are still ready to sign (fewer than its threshold). A key is not re-made merely because
-   * more members are ready: a new key is a new address, and every member repacks its data
-   * for it. Resolves the proposal's data, or null.
+   * id has a fresh proposal, and either there is no pool key yet, or the current one is at
+   * risk or lost and the committee would have more ready signers than it keeps, or a holder
+   * asked to be handed over and the committee keeps as many (health).
+   * A key is not re-made merely because more members are ready: a new key is a new
+   * address, and every member repacks its data for it. Resolves the proposal's data, or null.
    */
   proposalFrom(memberId, logEvents, shareCounts) {
     const committee = this.committee(logEvents, shareCounts);
     if (!committee || !committee.members.includes(memberId)) return null;
     const active = this.activeProposal(logEvents);
     if (active && active.proposer <= memberId) return null; // follow the lower id's
-    const current = this.poolKey(logEvents);
-    if (current) {
-      const ready = new Set(this.readyMembers(logEvents, shareCounts));
-      if (current.members.filter((member) => ready.has(member)).length >= current.threshold) return null; // the key can still sign
-    }
+    const health = this.health(logEvents);
+    // Move on when the key is short and the members here offer more signers, or when a holder
+    // asked to be handed over (then a committee as big as what stays will do: it frees the leaver).
+    const better = committee.members.length > health?.readyHolders || (health?.leavingHolders > 0 && committee.members.length >= health.readyHolders);
+    if (health && (health.state === 'healthy' || !better)) return null;
     const at = this.now();
     return { formationId: PoolFormation.formationId(committee.members, committee.threshold, at), members: committee.members, threshold: committee.threshold };
   }

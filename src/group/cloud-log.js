@@ -2,6 +2,8 @@
 // member has shown, as events each signed by its author, kept by servers and members alike.
 import { Bytes } from '../core/bytes.js';
 import { Secp256k1 } from '../core/secp256k1.js';
+import { PoolFormation } from './pool-formation.js';
+import { PoolLedger } from './pool-ledger.js';
 
 export class CloudLog {
   /**
@@ -20,7 +22,8 @@ export class CloudLog {
    * `seq` only grows per author, so a replayed event is a duplicate. Events over
    * `maxEventChars` are refused, so a log stays small enough to keep everywhere.
    */
-  static KINDS = ['joined', 'status', 'share', 'ready', 'propose', 'keymade', 'wallet', 'paid']; // ready…keymade: PoolFormation; wallet, paid: PoolLedger
+  // The pool's kinds are its rules' own (PoolFormation, PoolLedger), so a new one is added in one place.
+  static KINDS = ['joined', 'status', 'share', ...PoolFormation.KINDS, ...PoolLedger.KINDS];
 
   constructor({ checkShare = null, maxEventChars = 8192 } = {}) {
     Object.assign(this, { checkShare, maxEventChars });

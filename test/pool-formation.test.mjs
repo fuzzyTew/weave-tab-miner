@@ -2,8 +2,9 @@
 // with primes say they are ready, the lowest id proposes, the members named make the key
 // over the session's channels (a stand-in engine that exchanges real messages: the real one
 // takes minutes of primes, and is tested in threshold/cggmp24-wasm), and the pool key is
-// theirs once all report one address. A later member does not make the key change; losing
-// the holders does; a member that went away is left out. Time is scaled down.
+// theirs once all report one address. A healthy key does not change for later members; a key
+// short of holders does, while it can still sign; a member that went away (or vanished while
+// holding) is left out; one that says it is leaving is handed over. Time is scaled down.
 import { Bytes } from '../src/core/bytes.js';
 import { CloudLog } from '../src/group/cloud-log.js';
 import { PoolFormation } from '../src/group/pool-formation.js';
@@ -69,17 +70,42 @@ class PoolFormationTest extends TestCase {
     this.report('two proposals at once still leave one key standing', formation.keys(first.log.events).length === 1 && second.pool.poolKey?.address === key.address, `${formation.keys(first.log.events).length} keys`);
     this.report('each holder keeps its own share', Boolean(await first.pool.poolKeyShare()) && Boolean(await second.pool.poolKeyShare()));
 
-    const follower = addMember(false);
+    // A 2-of-2 key has no holder to spare: a third member ready grows it, once, into a 2 of 3.
     const third = addMember();
+    clock += 1000; // a proposal made at the very moment a key finished would count as made before it
     await stepAll();
-    this.report('a member joining later, or one only following, does not change the key', third.pool.poolKey?.address === key.address && follower.pool.poolKey?.address === key.address && !(await third.pool.poolKeyShare()));
+    await stepAll();
+    const grown = third.pool.poolKey;
+    this.report('a key with no holder to spare grows once a third member is ready', grown && grown.address !== key.address && grown.members.length === 3 && grown.threshold === 2 && formation.health(third.log.events)?.state === 'healthy', grown?.members.length);
+    const follower = addMember(false);
+    const fourth = addMember();
+    clock += 1000;
+    await stepAll();
+    await stepAll();
+    this.report('a healthy key is not re-made for members joining later, or only following', fourth.pool.poolKey?.address === grown.address && follower.pool.poolKey?.address === grown.address && !(await fourth.pool.poolKeyShare()));
 
-    // The first member goes away: its "ready" goes stale, and the key's 2 of 2 cannot sign.
+    // The first member goes away without a word: its "ready" goes stale, and the 2 of 3 has none to spare.
     members.splice(members.indexOf(first), 1);
-    clock += 61_000;
+    // The rest keep saying "ready" as time passes (a step every 20 s), as open tabs do.
+    for (let elapsed = 0; elapsed < 61_000; elapsed += 20_000) {
+      clock += 20_000;
+      await stepAll();
+    }
     await stepAll();
     const reformed = third.pool.poolKey;
-    this.report('when too few holders remain to sign, the members still here make a new key', reformed && reformed.address !== key.address && !reformed.members.includes(first.id) && reformed.members.includes(third.id), reformed?.members.map((id) => id.slice(0, 6)).join(', '));
+    this.report('when a key runs short of holders, the members still here make a new key while it can still sign the move', reformed && reformed.address !== grown.address && !reformed.members.includes(first.id) && reformed.members.includes(fourth.id), reformed?.members.map((id) => id.slice(0, 6)).join(', '));
+    // A holder hands over and leaves: the members staying form a key without it, and it is done once no older key it holds keeps a balance.
+    const leaver = reformed.members.includes(second.id) ? second : third;
+    this.report('a holder is not handed over while it holds a share of the current key', !(await leaver.pool.handedOver(async () => 0n)));
+    await leaver.pool.leave();
+    clock += 1000;
+    await stepAll();
+    await stepAll();
+    const afterLeaving = fourth.pool.poolKey;
+    this.report('a holder handing over is left out of a new key, formed at once', afterLeaving && afterLeaving.address !== reformed.address && !afterLeaving.members.includes(leaver.id), afterLeaving?.members.length);
+    this.report('it is handed over once the older keys it holds are empty, not before', (await leaver.pool.handedOver(async () => 0n)) && !(await leaver.pool.handedOver(async () => 5n)));
+    this.report('and leaving is not held against it', !formation.isExcluded(leaver.id, fourth.log.events));
+    this.report('the member that vanished while holding is chosen only after others for a while', formation.isExcluded(first.id, third.log.events) && !formation.isExcluded(third.id, third.log.events));
 
     // Two proposals made at once, both finished: the first to finish stands, the other is stale.
     const publicKey = (seed) => Bytes.toHex(StandInEngine.publicKeyOf(JSON.stringify({ formationId: seed })));
@@ -92,6 +118,24 @@ class PoolFormationTest extends TestCase {
     ];
     const standing = formation.keys(race);
     this.report('of two proposals made at once and both finished, only the first to finish stands', standing.length === 1 && standing[0].formationId === 'f2' && !formation.activeProposal(race));
+
+    // Leaving with notice: a holder of a 2-of-3 key says "leaving"; the others form a key without it, and it is not held against it.
+    const rules = new PoolFormation({ readyFreshMs: 1000, proposalFreshMs: 500, now: () => 5000 });
+    const keyOf = (formationId, members, threshold, at) => [
+      event(members[0], at - 5, 'propose', { formationId, members, threshold }),
+      ...members.map((author) => event(author, at, 'keymade', { formationId, address: PoolFormation.addressOf(Bytes.fromHex(publicKey(formationId))), publicKey: publicKey(formationId) })),
+    ];
+    // Members present say "ready" every 400 ms (under the 1000 ms it lasts), from `from` until 4500.
+    const ready = (authors, from) => authors.flatMap((author) => Array.from({ length: Math.floor((4500 - from) / 400) + 1 }, (_, index) => event(author, from + index * 400, 'ready', {})));
+    const threeOfThem = [...ready(['a', 'b', 'c'], 10), ...keyOf('k1', ['a', 'b', 'c'], 2, 100), ...ready(['d'], 4500)];
+    this.report('a key with every holder ready and one to spare is healthy, and nobody proposes', rules.health(threeOfThem).state === 'healthy' && !rules.proposalFrom('a', threeOfThem, new Map()));
+    const cLeaves = [...threeOfThem, event('c', 4600, 'leaving', {})];
+    this.report('a holder leaving puts the key at risk, and the members staying propose a key without it', rules.health(cLeaves).state === 'at risk' && rules.proposalFrom('a', cLeaves, new Map())?.members.join() === 'a,b,d');
+    this.report('a holder that said it was leaving is not held to have vanished', !rules.isExcluded('c', [...cLeaves, ...keyOf('k2', ['a', 'b', 'd'], 2, 4700)]));
+    const nobodyNew = [...ready(['a', 'b'], 10), ...ready(['c'], 4500 - 3000), ...keyOf('k1', ['a', 'b', 'c'], 2, 100)].filter(({ claims }) => claims.author !== 'c' || claims.at <= 3000);
+    const allSlept = [...keyOf('k1', ['a', 'b', 'c'], 2, 100), ...['a', 'b', 'c'].map((author) => event(author, 4500, 'ready', {}))];
+    this.report('if every holder vanished (laptops asleep), a committee still forms from them: exclusion only routes around when it can', ['a', 'b', 'c'].every((member) => rules.isExcluded(member, allSlept)) && rules.committee(allSlept, new Map())?.members.join() === 'a,b,c');
+    this.report('a key at risk with no better committee to offer is left as it is (no churn)', rules.health(nobodyNew).state === 'at risk' && !rules.proposalFrom('a', nobodyNew, new Map()));
     this.finish();
   }
 }

@@ -50,6 +50,7 @@ Kinds of event:
 | `ready` | `{}` | offers to hold a share of the pool key (section 4) |
 | `propose` | `{ formationId, members, threshold }` | a committee to make a pool key |
 | `keymade` | `{ formationId, address, publicKey }` | a member's share is made; the key it found |
+| `leaving` | `{}` | asks to be handed over: the members staying form a key without the author |
 | `wallet` | `{ address }` | where the author's withdrawals go (section 6) |
 | `paid` | `{ memberId, winston, transactionId }` | a key holder signed this withdrawal (only holders' count) |
 
@@ -102,9 +103,22 @@ Rules that keep this from going wrong:
 - Members follow the fresh proposal by the lowest id; two proposals at once settle on one.
 - A proposal made before the latest key finished is stale: it is not followed, and its key
   does not count. The first key to finish stands, so members do not move twice.
+- A key's **health** is how many of its holders are ready now against its threshold:
+  healthy with at least one to spare, at risk with none to spare or a holder leaving,
+  lost below the threshold.
 - A key is **not re-made merely because more members are ready**: a new key is a new
-  address, and every member repacks its data for it. It is re-made only when it could no
-  longer sign.
+  address, and every member repacks its data for it. It is re-made when it is at risk or
+  lost and the members ready would make a committee with more ready signers, or a holder
+  asked to be handed over and the members staying are enough. So the pool moves on while
+  enough of the old key remain to sign the move of its balance, and a pool with nothing
+  better to offer does not churn. A 2-of-2 key, with none to spare, grows into a 2 of 3
+  as soon as a third member is ready.
+- **Handing over.** A holder leaving for good presses "Hand over and leave (no penalty)":
+  it says `leaving`, the members staying form a key without it, and its tab stays open
+  just long enough to sign the move of the balance, then says it may close.
+- A holder that **vanished** (went quiet without `leaving` while its key was the pool's)
+  is chosen for a committee only after every other ready member, for a week. It may still
+  mine and earn; if everyone vanished (laptops asleep), a committee still forms from them.
 - A member named by a proposal that went stale without its `keymade` is left out until it
   says `ready` again, so a member that went away is not chosen again and again.
 - **Older keys join the current one.** Two groups can form keys apart: a group mines,

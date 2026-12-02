@@ -1,8 +1,9 @@
 // test/pool-rejoin.test.mjs — two groups a year apart in one cloud: group 1 mines and forms a key,
 // then everyone leaves; a year later group 2, knowing nothing of it, forms its own; then group
-// 1 comes back. Neither group's balance or record may be lost: the records join, the newer key
-// is the pool's, both groups' shares still count, group 1's holders keep their shares of the
-// old key, and they may move its balance to the current key and nowhere else (PoolSweep).
+// 1 comes back. Neither group's balance or record may be lost: the records join; group 2's
+// 2-of-2 key, with no holder to spare, grows into one held by both groups; every share still
+// counts; the older keys' holders keep their shares, and may move their balances to the
+// current key and nowhere else (PoolSweep).
 // Time is a counter; key making is the stand-in engine.
 // Run: node test/pool-rejoin.test.mjs
 import { Bytes } from '../src/core/bytes.js';
@@ -95,10 +96,15 @@ class PoolRejoinTest extends TestCase {
     for (const member of everyone) for (const event of all) await member.log.add(event);
     this.present = everyone;
     await this.stepAll();
+    this.clock += 1000;
+    await this.stepAll();
+    await this.stepAll();
     const keysSeen = everyone.map((member) => this.formation.keys(member.log.events).map((key) => key.address).join());
-    this.report('the records join: every member sees both keys, the older first', keysSeen.every((seen) => seen === `${oldKey.address},${newKey.address}`), keysSeen[0]);
-    this.report('the newer key is the pool\'s for everyone, so group 1 mines for it too', everyone.every((member) => member.pool.poolKey?.address === newKey.address));
-    this.report('group 1\'s holders still keep their shares of the old key', (await Promise.all(groupOne.map((member) => member.keys.get(`share/${oldKey.formationId}`)))).every(Boolean));
+    const joinedKey = groupOne[0].pool.poolKey;
+    this.report('the records join: every member sees both groups\' keys, the older first', keysSeen.every((seen) => seen === keysSeen[0] && seen.startsWith(`${oldKey.address},${newKey.address}`)), keysSeen[0]);
+    this.report('group 2\'s key, with no holder to spare, grows into one held by both groups, the pool\'s for everyone',
+      joinedKey && joinedKey.address !== newKey.address && everyone.every((member) => member.pool.poolKey?.address === joinedKey.address && joinedKey.members.includes(member.id)), joinedKey?.members.length);
+    this.report('the older keys\' holders still keep their shares of them', (await Promise.all([...groupOne.map((member) => member.keys.get(`share/${oldKey.formationId}`)), ...groupTwo.map((member) => member.keys.get(`share/${newKey.formationId}`))])).every(Boolean));
 
     const ledger = PoolLedger.fromLog(groupOne[0].log.events, { countedAddresses: new Set(this.formation.keys(groupOne[0].log.events).map((key) => key.address)), holderIds: new Set(), now: this.clock });
     this.report('both groups\' shares still count, at every member', everyone.every((member) => ledger.unpaid(member.id) > 0n), everyone.map((member) => ledger.unpaid(member.id)).join(', '));
@@ -106,13 +112,13 @@ class PoolRejoinTest extends TestCase {
     // Group 1's holders move the old key's balance to the current key, and nowhere else.
     const sweep = new PoolSweep({ currentAddress: () => groupOne[0].pool.poolKey?.address });
     const balance = 5n * 10n ** 12n;
-    const toCurrent = PoolSweep.transaction({ formationId: oldKey.formationId, toAddress: newKey.address, balanceWinston: balance, feeWinston: 10n ** 7n, anchor: Bytes.toBase64Url(new Uint8Array(48)) });
+    const toCurrent = PoolSweep.transaction({ formationId: oldKey.formationId, toAddress: joinedKey.address, balanceWinston: balance, feeWinston: 10n ** 7n, anchor: Bytes.toBase64Url(new Uint8Array(48)) });
     this.report('a sweep of the old key\'s balance to the current key is signed', (await sweep.check(toCurrent)) === null && BigInt(toCurrent.quantity) === balance - 10n ** 7n && PoolSweep.formationOf(toCurrent) === oldKey.formationId);
     const elsewhere = PoolSweep.transaction({ formationId: oldKey.formationId, toAddress: 'Z'.repeat(43), balanceWinston: balance, feeWinston: 10n ** 7n, anchor: toCurrent.last_tx });
     this.report('a sweep anywhere else is refused', /only to the current pool key/.test(await sweep.check(elsewhere)));
     const withdrawal = PoolLedger.withdrawalTransaction({ memberId: groupOne[0].id, wallet: 'W'.repeat(43), winston: 10n ** 9n, anchor: toCurrent.last_tx, rewardWinston: 10n ** 7n });
     this.report('an older key signs nothing but a sweep', /only moves its balance/.test(await sweep.check(withdrawal)));
-    this.report('a sweep the fee would eat is not drawn up', PoolSweep.transaction({ formationId: oldKey.formationId, toAddress: newKey.address, balanceWinston: 5n, feeWinston: 10n, anchor: toCurrent.last_tx }) === null);
+    this.report('a sweep the fee would eat is not drawn up', PoolSweep.transaction({ formationId: oldKey.formationId, toAddress: joinedKey.address, balanceWinston: 5n, feeWinston: 10n, anchor: toCurrent.last_tx }) === null);
     const holders = oldKey.members;
     this.report('one holder starts it: the lowest id online', PoolSweep.initiator(holders, () => true) === [...holders].sort()[0] && PoolSweep.initiator(holders, (id) => id === holders[1]) === holders[1] && PoolSweep.initiator(holders, () => false) === null);
 

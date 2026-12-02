@@ -40,6 +40,30 @@ export class PoolMember {
     return key && key.members.includes(this.memberId) ? (await this.keys.get(`share/${key.formationId}`)) ?? null : null;
   }
 
+  /**
+   * Hands over and leaves: says "leaving", so the members staying form a key without this
+   * one while its share can still sign the move of the balance, and stops offering. The
+   * share stays here until the move is done (handedOver), and after, for a key that
+   * comes back.
+   */
+  async leave() {
+    this.offering = false;
+    await this.post('leaving', {});
+    this.onStatus('pool: leaving; the members staying are forming a key without this one');
+  }
+
+  /**
+   * Whether this member is handed over: it holds no share of the current key, and
+   * `balanceOf(address)` (winston, from the chain) is 0 at every older key it holds a share
+   * of, so nothing still waits on its share.
+   */
+  async handedOver(balanceOf) {
+    const keys = this.formation.keys(this.log.events);
+    if (keys.at(-1)?.members.includes(this.memberId)) return false;
+    for (const key of keys.slice(0, -1)) if (key.members.includes(this.memberId) && (await balanceOf(key.address)) > 0n) return false;
+    return true;
+  }
+
   /** Does what is due, one step at a time (a step started while another runs waits for it). */
   step() {
     this.stepping = this.stepping.then(() => this.stepNow()).catch((error) => this.onStatus(`pool: ${error.message}`));
