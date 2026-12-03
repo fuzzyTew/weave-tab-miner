@@ -136,6 +136,16 @@ class PoolFormationTest extends TestCase {
     const allSlept = [...keyOf('k1', ['a', 'b', 'c'], 2, 100), ...['a', 'b', 'c'].map((author) => event(author, 4500, 'ready', {}))];
     this.report('if every holder vanished (laptops asleep), a committee still forms from them: exclusion only routes around when it can', ['a', 'b', 'c'].every((member) => rules.isExcluded(member, allSlept)) && rules.committee(allSlept, new Map())?.members.join() === 'a,b,c');
     this.report('a key at risk with no better committee to offer is left as it is (no churn)', rules.health(nobodyNew).state === 'at risk' && !rules.proposalFrom('a', nobodyNew, new Map()));
+
+    // A founder: one member alone, offering to found, makes a key of its own; it is at risk (none to spare),
+    // so a second and third member ready move the pool to a shared key.
+    const founding = new PoolFormation({ readyFreshMs: 1000, proposalFreshMs: 500, now: () => 5000 });
+    const alone = [event('f', 4900, 'ready', { founding: true })];
+    this.report('one member alone offering to found is a committee of one, 1 of 1', founding.committee(alone, new Map())?.members.join() === 'f' && founding.committee(alone, new Map()).threshold === 1);
+    this.report('one member alone not offering to found is not', founding.committee([event('f', 4900, 'ready', {})], new Map()) === null);
+    const founded = [...alone, ...keyOf('kf', ['f'], 1, 4950)];
+    const joined = [...founded, event('f', 4990, 'ready', { founding: true }), event('g', 4990, 'ready', {})];
+    this.report('a founder key is at risk from the start, so a second member ready moves the pool to a shared key', founding.health(founded).state === 'at risk' && founding.proposalFrom('f', joined, new Map())?.members.join() === 'f,g');
     this.finish();
   }
 }

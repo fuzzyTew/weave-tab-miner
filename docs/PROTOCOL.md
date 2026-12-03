@@ -116,6 +116,11 @@ Rules that keep this from going wrong:
 - **Handing over.** A holder leaving for good presses "Hand over and leave (no penalty)":
   it says `leaving`, the members staying form a key without it, and its tab stays open
   just long enough to sign the move of the balance, then says it may close.
+- **A founder** may start a pool alone: with "found the pool alone" on in Settings and no
+  one else ready, its `ready` says `{ founding: true }` and it makes a key of its own,
+  1 of 1, held whole in its browser (and in its account backup). Members who join trust
+  the founder until the key grows: with no holder to spare it is at risk from the start,
+  so a second member ready moves the pool to a shared key, and its balance with it.
 - **Several committees** (PoolCommittees, as tBTC spreads deposits over many wallets):
   healthy older keys may keep what they hold, so one committee vanishing strands only its
   part; a key at risk moves its balance to the healthiest key while it can still sign,

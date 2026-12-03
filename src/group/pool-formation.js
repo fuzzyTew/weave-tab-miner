@@ -6,7 +6,7 @@ import { Sha256 } from '../core/sha256.js';
 export class PoolFormation {
   /**
    * Three CloudLog kinds carry it:
-   *   ready    { } — the author has made its primes (Cggmp24Engine.makePrimes, minutes of
+   *   ready    { founding? } — the author has made its primes (Cggmp24Engine.makePrimes, minutes of
    *            work, done ahead) and offers to hold a share. It lasts `readyFreshMs`; a
    *            member still offering says so again before then.
    *   propose  { formationId, members, threshold } — a committee: `members` (member ids,
@@ -158,11 +158,25 @@ export class PoolFormation {
     return { key, readyHolders, leavingHolders, threshold: key.threshold, state };
   }
 
-  /** The committee a proposal now would name, or null with fewer than minMembers ready: { members (by id), threshold }. */
+  /**
+   * The committee a proposal now would name, or null with fewer than minMembers ready:
+   * { members (by id), threshold }. A **founder** is the exception: one member alone whose
+   * latest "ready" says `{ founding: true }` forms a key of its own (1 of 1), so a pool can
+   * start with one person; members who join trust that person until the key grows (it is
+   * at risk with no holder to spare, so a second and third member ready move it to a
+   * shared key, and its balance with it).
+   */
   committee(logEvents, shareCounts) {
     const members = this.readyMembers(logEvents, shareCounts).slice(0, this.maxMembers).sort();
+    if (members.length === 1 && members.length < this.minMembers && this.isFounding(members[0], logEvents)) return { members, threshold: 1 };
     if (members.length < this.minMembers) return null;
     return { members, threshold: Math.floor(members.length / 2) + 1 };
+  }
+
+  /** Whether `member`'s latest "ready" offers to found the pool alone (data { founding: true }). */
+  isFounding(member, logEvents) {
+    const readies = PoolFormation.entries(logEvents).filter((entry) => entry.kind === 'ready' && entry.author === member);
+    return readies.reduce((latest, entry) => (entry.at >= (latest?.at ?? -Infinity) ? entry : latest), null)?.data?.founding === true;
   }
 
   /**
@@ -180,8 +194,9 @@ export class PoolFormation {
     return fresh[0] ? { ...fresh[0].data, proposer: fresh[0].author, at: fresh[0].at } : null;
   }
 
+  /** A proposal names its members once each (one: a founder) and a majority threshold. */
   static wellFormed(proposal) {
-    return typeof proposal?.formationId === 'string' && Array.isArray(proposal.members) && proposal.members.length >= 2
+    return typeof proposal?.formationId === 'string' && Array.isArray(proposal.members) && proposal.members.length >= 1
       && new Set(proposal.members).size === proposal.members.length && Number.isSafeInteger(proposal.threshold)
       && proposal.threshold > proposal.members.length / 2 && proposal.threshold <= proposal.members.length;
   }

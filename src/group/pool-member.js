@@ -1,6 +1,7 @@
 // src/group/pool-member.js — one member's side of forming a cloud's pool key: keeping primes
 // ready, offering to hold a share, proposing a committee, and making its share when named.
 import { Bytes } from '../core/bytes.js';
+import { Secp256k1Key } from '../wallet/secp256k1-key.js';
 import { PoolFormation } from './pool-formation.js';
 
 export class PoolMember {
@@ -20,8 +21,8 @@ export class PoolMember {
    * only follows. step() does whatever is due now; call it when the log changes and
    * every `stepEveryMs`. `onStatus(text)` hears what it is doing.
    */
-  constructor({ formation = new PoolFormation(), log, post, memberId, keys, makePrimes, makeKeyShare, publicKeyOf, shareCounts = () => new Map(), offering = true, onStatus = () => {}, now = () => Date.now() }) {
-    Object.assign(this, { formation, log, post, memberId, keys, makePrimes, makeKeyShare, publicKeyOf, shareCounts, offering, onStatus, now });
+  constructor({ formation = new PoolFormation(), log, post, memberId, keys, makePrimes, makeKeyShare, publicKeyOf, shareCounts = () => new Map(), offering = true, founding = false, onStatus = () => {}, now = () => Date.now() }) {
+    Object.assign(this, { formation, log, post, memberId, keys, makePrimes, makeKeyShare, publicKeyOf, shareCounts, offering, founding, onStatus, now });
     this.primes = null;
     this.makingPrimes = null;
     this.lastReadyAt = 0;
@@ -76,7 +77,7 @@ export class PoolMember {
     // Say "ready" again before the last one goes stale.
     if (this.offering && this.now() - this.lastReadyAt > this.formation.readyFreshMs / 2) {
       this.lastReadyAt = this.now();
-      await this.post('ready', {});
+      await this.post('ready', this.founding ? { founding: true } : {});
     }
 
     const proposal = this.offering ? this.formation.proposalFrom(this.memberId, this.log.events, this.shareCounts()) : null;
@@ -116,6 +117,7 @@ export class PoolMember {
 
   /** Runs key making for `proposal` and reports the key it found. */
   async makeShare(proposal) {
+    if (proposal.members.length === 1) return this.makeFounderKey(proposal);
     const partyIndex = proposal.members.indexOf(this.memberId);
     this.onStatus(`pool: making a key with ${proposal.members.length - 1} other member(s)`);
     const primes = await this.ensurePrimes();
@@ -126,5 +128,18 @@ export class PoolMember {
     const address = PoolFormation.addressOf(publicKey);
     await this.post('keymade', { formationId: proposal.formationId, address, publicKey: Bytes.toHex(publicKey) });
     this.onStatus(`pool: share made; the key's address is ${address.slice(0, 8)}…`);
+  }
+
+  /**
+   * A founder's key: one member alone holds the whole key (no threshold run), kept as
+   * `share/<formation id>` = { founderSecretKey (hex) }, so the account backup carries it
+   * like any share. Signing with it is a LocalKeyParty's.
+   */
+  async makeFounderKey(proposal) {
+    const key = Secp256k1Key.generate();
+    await this.keys.put(`share/${proposal.formationId}`, { founderSecretKey: Bytes.toHex(key.secretKey) });
+    const address = PoolFormation.addressOf(key.ownerBytes);
+    await this.post('keymade', { formationId: proposal.formationId, address, publicKey: Bytes.toHex(key.ownerBytes) });
+    this.onStatus(`pool: founded alone; the founder key's address is ${address.slice(0, 8)}…; it becomes a shared key as others join`);
   }
 }
