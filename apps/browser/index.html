@@ -322,11 +322,12 @@
           <p class="stage-note">With a live block, each browser gets its own randomly picked partition (kept between visits), and each fetch starts at a random position in it, so tabs sharing a key rarely hold the same data. A live block fetches chunks at one position in successive 3.5 GB sectors of your partition: they share their 32 packing entropies, so 1 or 1,024 of them cost the same packing time. Packed chunks are kept in this browser for this address.</p>
         </details>
         <div class="row">
+          <label for="exportPlaceInput">From <select id="exportPlaceInput"></select></label>
           <button id="exportChunksButton" type="button">Export packed chunks</button>
           <label class="button-link" for="importChunksInput">Import packed chunks<input id="importChunksInput" type="file" accept=".bin,application/octet-stream" hidden></label>
         </div>
         <details class="more"><summary>About export and import</summary>
-          <p class="stage-note">Export saves this address's packed chunks to a file; import loads such a file in another browser or a copy opened from disk, with no packing again. Chunks saved for other addresses are repacked for this one when mining starts, so all storage counts.</p>
+          <p class="stage-note">Export saves this address's packed chunks from one place (this browser, unless you pick a bucket) to a file; to put this browser's chunks in a bucket, use "Copy this browser's chunks here" in the bucket's row instead; import loads such a file in another browser or a copy opened from disk, with no packing again. Chunks saved for other addresses are repacked for this one when mining starts, so all storage counts.</p>
         </details>
         <div class="row"><button id="bringChunksButton" type="button" hidden>Bring chunks from the website copy</button></div>
         <ul class="saved-addresses" id="savedAddresses"></ul>

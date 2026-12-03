@@ -182,16 +182,25 @@ export class HoldingPanel {
   static STREAM_TO_FILE_BYTES = 256 * 2 ** 20;
 
   async exportChunks() {
-    const offsets = this.identity ? await this.store.offsets(this.identity.address) : [];
+    // One place only (this browser unless another is picked): exporting from a bucket
+    // downloads everything in it, which costs and counts against a provider's daily caps.
+    const place = this.store.place(this.view.elements.exportPlaceInput.value) ?? this.browserPlace;
+    const offsets = this.identity ? await place.store.offsets(this.identity.address) : [];
     if (!offsets.length) {
-      this.view.setText('holdStatus', 'Nothing saved for this address to export. Only real (RandomX) packing is saved.');
+      this.view.setText('holdStatus', `Nothing saved in ${place.name} for this address to export. Only real (RandomX) packing is saved.`);
       return;
     }
+    if (place.kind === 's3' && this.exportConfirmedFor !== place.name) {
+      this.exportConfirmedFor = place.name;
+      this.view.setText('holdStatus', `Exporting from ${place.name} downloads ${PageView.formatBytes(offsets.length * ConsensusConstants.DATA_CHUNK_SIZE)} in ${offsets.length.toLocaleString()} requests: that can cost, and counts against the provider's daily caps (B2: 2,500 free a day). To put this browser's chunks in the bucket, use "Copy this browser's chunks here" in its row instead. Press Export again to go ahead.`);
+      return;
+    }
+    this.exportConfirmedFor = null;
     const address = this.identity.address;
     const fileName = PackedChunkArchive.fileName(address, offsets.length);
     const size = PageView.formatBytes(offsets.length * ConsensusConstants.DATA_CHUNK_SIZE);
     const onProgress = (done, total) => this.view.setText('holdStatus', `Exporting: ${done.toLocaleString()} of ${total.toLocaleString()} chunks (${size} in all)…`);
-    const parts = PackedChunkArchive.parts(address, offsets, (wanted) => this.store.loadSome(address, wanted), { onProgress });
+    const parts = PackedChunkArchive.parts(address, offsets, (wanted) => place.store.loadSome(address, wanted), { onProgress });
     try {
       if (window.showSaveFilePicker && offsets.length * ConsensusConstants.DATA_CHUNK_SIZE > HoldingPanel.STREAM_TO_FILE_BYTES) {
         let handle;
