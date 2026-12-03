@@ -108,6 +108,41 @@ reads given up are the least valuable, and earnings fall only by their share: fo
 partition, about a fifth of reads, and no download charges. `--read-budget unlimited` suits
 R2 and local disks; a number caps it at that many MiB a second.
 
+## 1a. Filling one bucket from many temporary machines
+
+Filling is the slow, expensive part: a bucket's storage is billed while it fills, so the
+faster it fills, the less a first block costs. Fetching and packing split cleanly, so
+many rented machines (hourly ones, such as vast.ai's) can fill one bucket at once, then be
+torn down, leaving one small always-on machine (a $5 Vultr VPS: B2 charges Vultr nothing
+for downloads) to mine.
+
+**Each temporary machine** fills its own partition, naming itself as a writer so each
+keeps its own index in the bucket (several writers never overwrite each other's):
+
+```sh
+export AWS_ACCESS_KEY_ID=… AWS_SECRET_ACCESS_KEY=… WEAVE_S3_ENDPOINT=https://s3.<region>.backblazeb2.com WEAVE_S3_REGION=<region>
+node apps/node/miner.mjs --address <pool or your address> --partition <N> --chunks <how many> \
+  --store "s3://<bucket>/weave?writer=host-<N>"
+```
+
+Give each machine a different `--partition` (and a different `writer=`). Arweave nodes
+limit each address separately, so many machines also fetch faster than one.
+
+**Then compact once**, from any machine: `node apps/node/bucket-compact.mjs
+"s3://<bucket>/weave"` turns runs of 64 consecutive chunks into one object each, so mining
+reads a recall range in one request (two a step per partition) instead of ten.
+
+**What the bench measured on B2** (`Measure a B2 bucket` workflow, from a GitHub runner):
+one object per chunk wrote at 7–11 MiB/s before B2 answered "SlowDown"; runs of 64 chunks
+wrote at about 47 MiB/s from 8 writers at once (more writers were slower), and ranged reads
+of a recall range ran at about 74 a second, enough for about 37 partitions from one
+machine. B2 refuses downloads past an account's daily cap (2,500 free a day while caps are
+at $0): raise it under "Caps & Alerts" before mining.
+
+Not yet: the filler packs one position across many sectors at a time, so it writes single
+chunks, not runs; compacting afterwards costs one more read and write of each run. Packing
+64 consecutive positions at once would write runs directly.
+
 ## 1b. The web page, with chunks in a bucket
 
 The page keeps its chunks in a bucket the same way the Node miner does (the same
