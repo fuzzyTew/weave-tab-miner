@@ -1,24 +1,39 @@
 // src/storage/s3-chunk-store.js — packed chunks in an S3-compatible bucket (AWS, Backblaze B2,
-// R2, MinIO): one object per chunk, and the saved-chunk index beside them.
+// R2, MinIO): runs of consecutive chunks as one object where a writer has a whole run, single
+// chunks otherwise, and the saved-chunk index beside them, kept by each writer apart.
 import { BucketedChunkStore } from './bucketed-chunk-store.js';
+import { BucketSet } from '../mining/bucket-set.js';
 import { HeldStorage } from '../mining/held-storage.js';
+import { ConsensusConstants } from '../core/constants.js';
 
 export class S3ChunkStore extends BucketedChunkStore {
   /**
    * A BucketedChunkStore over `client` (S3Client), under `prefix` in its bucket:
    *
-   *   <prefix><address>/chunks/<bucket number>   one packed chunk (256 KiB)
-   *   <prefix><address>/index/page-<n>.bits      BucketSet pages saying which are saved
-   *   <prefix><address>/index/pages.json         which pages exist (S3 has no cheap listing)
+   *   <prefix><address>/runs/<run number>      `runBuckets` consecutive packed chunks, the
+   *                                            run's buckets in order (run r holds buckets
+   *                                            r·runBuckets … r·runBuckets + runBuckets − 1)
+   *   <prefix><address>/chunks/<bucket number> one packed chunk (256 KiB), for a chunk
+   *                                            saved without the rest of its run
+   *   <prefix><address>/index/<writer>/page-<n>.bits      BucketSet pages: which chunks
+   *   <prefix><address>/index/<writer>/run-page-<n>.bits  BucketSet pages: which runs
    *
-   * Objects cannot be written into, so each chunk is its own object, uploaded
-   * `concurrency` at a time. Reading one costs a request: tens of milliseconds, more like
-   * a hard drive's seek than a disk read, so ScheduledMiner (which learns a medium's
-   * speed) suits it, and a bucket suits holding more than mining every chunk each step.
+   * Requests are what a provider counts and limits (B2: about 500 a second per account,
+   * fewer for writes, and a daily allowance of downloads), so a run is written in one PUT
+   * and a recall range (about ten consecutive chunks) is read in one ranged GET instead
+   * of ten. A run is written whole when one save has every chunk of it, as a filler packing
+   * consecutive positions does; compact() turns single chunks into runs afterwards.
+   *
+   * Several hosts may fill one bucket at once: each keeps its own index pages under its
+   * `writerId`, and a reader joins every writer's pages (a bit set by any is set), so no
+   * writer can overwrite another's. Pages are found by listing the index folder; the
+   * earlier layout's index (index/page-<n>.bits with index/pages.json) is read too.
    */
-  constructor({ client, prefix = '', concurrency = 8, log = () => {} }) {
+  constructor({ client, prefix = '', concurrency = 8, runBuckets = 64, writerId = 'main', log = () => {} }) {
     super({ log });
-    Object.assign(this, { client, prefix: S3ChunkStore.folder(prefix), concurrency });
+    if (!/^[A-Za-z0-9_-]+$/.test(writerId)) throw new Error(`a writer id is letters, digits, _ and -, not ${JSON.stringify(writerId)}`);
+    Object.assign(this, { client, prefix: S3ChunkStore.folder(prefix), concurrency, runBuckets, writerId });
+    this.runIndexes = new Map(); // address -> BucketSet of run numbers written whole
   }
 
   /** A prefix as a folder: "weave" and "weave/" are one folder (so the page and the Node miner find each other's chunks); "" is the bucket's top. */
@@ -31,43 +46,164 @@ export class S3ChunkStore extends BucketedChunkStore {
     return `${this.prefix}${address}/${rest}`;
   }
 
-  async readIndexPages(address) {
-    const listed = await this.client.get(this.key(address, 'index/pages.json'));
-    if (!listed) return [];
-    const pages = [];
-    for (const page of JSON.parse(new TextDecoder().decode(listed))) {
-      const bytes = await this.client.get(this.key(address, `index/page-${page}.bits`));
-      if (bytes) pages.push([page, bytes]);
+  /**
+   * Every index page in the bucket for `address`, each page number's bytes joined (OR)
+   * over every writer and the earlier layout: { chunkPages: [[page, bytes]], runPages }.
+   */
+  async readAllIndexPages(address) {
+    const { keys } = await this.client.list({ prefix: this.key(address, 'index/') });
+    const joined = { chunkPages: new Map(), runPages: new Map() };
+    for (const key of keys) {
+      const match = /\/index\/(?:[A-Za-z0-9_-]+\/)?(run-)?page-(\d+)\.bits$/.exec(key);
+      if (!match) continue;
+      const bytes = await this.client.get(key);
+      if (!bytes) continue;
+      const pages = match[1] ? joined.runPages : joined.chunkPages;
+      const page = Number(match[2]);
+      const known = pages.get(page);
+      if (!known) pages.set(page, bytes.slice());
+      else for (let index = 0; index < known.length; index++) known[index] |= bytes[index] ?? 0;
     }
-    return pages;
+    return { chunkPages: [...joined.chunkPages], runPages: [...joined.runPages] };
   }
 
-  /** The pages, then the list naming them: a reader never finds a listed page missing. */
-  async writeIndexPages(address, pages) {
-    for (const [page, bytes] of pages) await this.client.put(this.key(address, `index/page-${page}.bits`), bytes);
-    const known = new Set((await this.readListedPages(address)) ?? []);
-    pages.forEach(([page]) => known.add(page));
-    await this.client.put(this.key(address, 'index/pages.json'), new TextEncoder().encode(JSON.stringify([...known].sort((left, right) => left - right))));
+  async readIndexPages(address) {
+    const { chunkPages, runPages } = await this.readAllIndexPages(address);
+    this.runIndexes.set(address, BucketSet.fromPages(runPages));
+    return chunkPages;
   }
 
-  async readListedPages(address) {
-    const listed = await this.client.get(this.key(address, 'index/pages.json'));
-    return listed ? JSON.parse(new TextDecoder().decode(listed)) : null;
+  /** Which runs of `address` are written whole (read with the chunk index). */
+  async runIndex(address) {
+    await this.savedIndex(address);
+    if (!this.runIndexes.has(address)) this.runIndexes.set(address, new BucketSet());
+    return this.runIndexes.get(address);
   }
 
+  /** This writer's pages only: other writers' pages are theirs, joined on reading. */
+  async writeIndexPages(address, pages, kind = '') {
+    await Promise.all(pages.map(([page, bytes]) => this.client.put(this.key(address, `index/${this.writerId}/${kind}page-${page}.bits`), bytes)));
+  }
+
+  /** Splits chunks into whole runs ([[run number, entries in bucket order]]) and the rest. */
+  wholeRuns(chunks) {
+    const byRun = new Map();
+    for (const entry of chunks) {
+      const run = Math.floor(HeldStorage.bucketNumber(entry[0]) / this.runBuckets);
+      if (!byRun.has(run)) byRun.set(run, []);
+      byRun.get(run).push(entry);
+    }
+    const runs = [];
+    const rest = [];
+    for (const [run, entries] of byRun) {
+      const buckets = new Set(entries.map(([end]) => HeldStorage.bucketNumber(end)));
+      if (buckets.size === this.runBuckets) runs.push([run, entries.sort(([left], [right]) => (left < right ? -1 : 1))]);
+      else rest.push(...entries);
+    }
+    return { runs, rest };
+  }
+
+  /** Whole runs as one object each, then their run index; the rest one object per chunk. */
   async writeChunks(address, chunks) {
-    const queue = [...chunks];
-    const worker = async () => {
-      for (let next = queue.shift(); next; next = queue.shift()) {
-        const [end, chunk] = next;
-        await this.client.put(this.key(address, `chunks/${HeldStorage.bucketNumber(end)}`), chunk);
+    const { runs, rest } = this.wholeRuns(chunks);
+    await this.forEach(runs, ([run, entries]) => this.client.put(this.key(address, `runs/${run}`), S3ChunkStore.joined(entries.map(([, chunk]) => chunk))));
+    if (runs.length) {
+      const runIndex = await this.runIndex(address);
+      const touched = new Set();
+      for (const [run] of runs) {
+        runIndex.add(run);
+        touched.add(BucketSet.locate(run).page);
       }
-    };
-    await Promise.all(Array.from({ length: Math.min(this.concurrency, queue.length) }, worker));
+      await this.writeIndexPages(address, [...touched].map((page) => [page, runIndex.pages.get(page)]), 'run-');
+    }
+    await this.forEach(rest, ([end, chunk]) => this.client.put(this.key(address, `chunks/${HeldStorage.bucketNumber(end)}`), chunk));
   }
 
-  readChunk(address, end) {
-    return this.client.get(this.key(address, `chunks/${HeldStorage.bucketNumber(end)}`));
+  static joined(parts) {
+    const whole = new Uint8Array(parts.reduce((total, part) => total + part.length, 0));
+    let offset = 0;
+    for (const part of parts) {
+      whole.set(part, offset);
+      offset += part.length;
+    }
+    return whole;
+  }
+
+  /** Runs `task` over `items`, `concurrency` at a time. */
+  async forEach(items, task) {
+    const queue = [...items];
+    await Promise.all(Array.from({ length: Math.min(this.concurrency, queue.length) }, async () => {
+      for (let item = queue.shift(); item !== undefined; item = queue.shift()) await task(item);
+    }));
+  }
+
+  /** The bytes of buckets first…last of a whole run, in one ranged read. */
+  readFromRun(address, firstBucket, lastBucket) {
+    const run = Math.floor(firstBucket / this.runBuckets);
+    const size = ConsensusConstants.DATA_CHUNK_SIZE;
+    const start = (firstBucket - run * this.runBuckets) * size;
+    return this.client.get(this.key(address, `runs/${run}`), { first: start, last: start + (lastBucket - firstBucket + 1) * size - 1 });
+  }
+
+  async readChunk(address, end) {
+    const bucket = HeldStorage.bucketNumber(end);
+    if ((await this.runIndex(address)).has(Math.floor(bucket / this.runBuckets))) return this.readFromRun(address, bucket, bucket);
+    return this.client.get(this.key(address, `chunks/${bucket}`));
+  }
+
+  /**
+   * Some of an address's chunks: [[endOffset, packedChunk]] for those saved. Wanted chunks
+   * in one whole run are read together, in one ranged read from the first wanted to the
+   * last (a recall range: one request); single chunks one request each.
+   */
+  async loadSome(address, offsets) {
+    const { buckets } = await this.savedIndex(address);
+    const runIndex = await this.runIndex(address);
+    const inRuns = new Map(); // run -> [bucket]
+    const single = [];
+    for (const offset of offsets) {
+      const bucket = HeldStorage.bucketNumber(BigInt(offset));
+      if (bucket === null || !buckets.has(bucket)) continue;
+      const run = Math.floor(bucket / this.runBuckets);
+      if (runIndex.has(run)) inRuns.set(run, [...(inRuns.get(run) ?? []), bucket]);
+      else single.push(offset);
+    }
+    const found = await super.loadSome(address, single);
+    const size = ConsensusConstants.DATA_CHUNK_SIZE;
+    await this.forEach([...inRuns.values()], async (wanted) => {
+      const first = Math.min(...wanted);
+      const bytes = await this.readFromRun(address, first, Math.max(...wanted));
+      if (!bytes) return;
+      for (const bucket of wanted) found.push([HeldStorage.bucketEnd(bucket), bytes.slice((bucket - first) * size, (bucket - first + 1) * size)]);
+    });
+    return found.sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0));
+  }
+
+  /**
+   * Turns single chunks into runs where every chunk of a run is saved: each such run is
+   * read, written as one object, marked, and its single chunks deleted. Resolves how
+   * many runs it wrote. Fewer requests for mining afterwards; costs one read and write each.
+   */
+  async compact(address, { onProgress = () => {} } = {}) {
+    const { buckets } = await this.savedIndex(address);
+    const runIndex = await this.runIndex(address);
+    const candidates = new Map();
+    for (const bucket of buckets.ascending()) {
+      const run = Math.floor(bucket / this.runBuckets);
+      if (!runIndex.has(run)) candidates.set(run, (candidates.get(run) ?? 0) + 1);
+    }
+    const whole = [...candidates].filter(([, count]) => count === this.runBuckets).map(([run]) => run);
+    let done = 0;
+    for (const run of whole) {
+      const firstBucket = run * this.runBuckets;
+      const entries = [];
+      for (let bucket = firstBucket; bucket < firstBucket + this.runBuckets; bucket++) entries.push([HeldStorage.bucketEnd(bucket), await this.client.get(this.key(address, `chunks/${bucket}`))]);
+      if (entries.some(([, chunk]) => !chunk)) continue; // a chunk listed but missing: leave this run as it is
+      await this.writeChunks(address, entries);
+      await this.forEach(entries, ([end]) => this.client.delete(this.key(address, `chunks/${HeldStorage.bucketNumber(end)}`)));
+      onProgress(++done, whole.length);
+    }
+    return done;
   }
 
   async listAddresses() {
@@ -78,15 +214,8 @@ export class S3ChunkStore extends BucketedChunkStore {
   /** The chunks first, then the index, so an interrupted delete leaves no index naming deleted chunks. */
   async deleteEverything(address) {
     const { keys } = await this.client.list({ prefix: this.key(address, '') });
-    await this.deleteKeys(keys.filter((key) => !key.includes('/index/')));
-    await this.deleteKeys(keys.filter((key) => key.includes('/index/')));
-  }
-
-  async deleteKeys(keys) {
-    const queue = [...keys];
-    const worker = async () => {
-      for (let key = queue.shift(); key; key = queue.shift()) await this.client.delete(key);
-    };
-    await Promise.all(Array.from({ length: Math.max(1, Math.min(this.concurrency, queue.length)) }, worker));
+    await this.forEach(keys.filter((key) => !key.includes('/index/')), (key) => this.client.delete(key));
+    await this.forEach(keys.filter((key) => key.includes('/index/')), (key) => this.client.delete(key));
+    this.runIndexes.delete(address);
   }
 }

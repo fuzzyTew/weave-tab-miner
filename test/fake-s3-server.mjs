@@ -49,7 +49,11 @@ export class FakeS3Server {
     if (request.method === 'GET' && !key && url.searchParams.get('list-type') === '2') return this.list(url.searchParams, response);
     if (request.method === 'GET') {
       const object = this.objects.get(key);
-      return object ? response.writeHead(200).end(object) : response.writeHead(404).end('no such key');
+      if (!object) return response.writeHead(404).end('no such key');
+      // A ranged read ("bytes=first-last", both inclusive), as S3 answers it: 206 with that part.
+      const range = /^bytes=(\d+)-(\d+)$/.exec(request.headers.range ?? '');
+      if (range) return response.writeHead(206, { 'content-range': `bytes ${range[1]}-${range[2]}/${object.length}` }).end(object.subarray(Number(range[1]), Number(range[2]) + 1));
+      return response.writeHead(200).end(object);
     }
     if (request.method === 'DELETE') {
       this.objects.delete(key);
