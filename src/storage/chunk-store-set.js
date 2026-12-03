@@ -152,6 +152,30 @@ export class ChunkStoreSet {
     return [...counts].map(([address, chunkCount]) => ({ address, chunkCount })).sort((left, right) => (left.address < right.address ? -1 : 1));
   }
 
+  /**
+   * Copies an address's chunks that `from` holds and `to` does not into `to` (StoragePlaces
+   * of this set, or not), `batchSize` at a time, so this browser's chunks can be put in a
+   * bucket, or the reverse. Chunks below the strict data split threshold are skipped where
+   * `to` cannot keep them. `onProgress(copied, total)` hears each batch. Resolves
+   * { copied, skipped }; throws (with what was copied so far) if `to` refuses a batch.
+   */
+  async copyChunks({ from, to, address, batchSize = 32, onProgress = () => {} }) {
+    const already = await to.store.savedIndex(address);
+    const wanted = (await from.store.offsets(address)).map(BigInt).filter((end) => !ChunkStoreSet.indexHas(already, end)
+      && (to.keepsUnalignedChunks || HeldStorage.bucketNumber(end) !== null));
+    let copied = 0;
+    for (let start = 0; start < wanted.length; start += batchSize) {
+      const entries = await from.store.loadSome(address, wanted.slice(start, start + batchSize));
+      if (entries.length && !(await to.store.save(address, entries))) {
+        throw Object.assign(new Error(`${to.name} did not keep a batch of ${entries.length} chunk(s) after ${copied} copied`), { copied });
+      }
+      copied += entries.length;
+      to.heldBytes += entries.length * ConsensusConstants.DATA_CHUNK_SIZE;
+      onProgress(copied, wanted.length);
+    }
+    return { copied, skipped: wanted.length - copied };
+  }
+
   /** Removes every chunk saved for an address, from every place. Resolves whether each place did. */
   async deleteAddress(address) {
     const results = await Promise.all(this.places.map((place) => place.store.deleteAddress(address)));

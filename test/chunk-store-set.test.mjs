@@ -88,6 +88,11 @@ class ChunkStoreSetTest extends TestCase {
     browser.readBudget = '0.0000001';
     this.report('and within the tighter place, whichever it is', Math.abs(set.readBytesPerSecond - 2 ** 20 * 0.0000001 * 7 / 3) < 1e-9);
 
+    const spare = new StoragePlace({ name: 'spare', kind: 's3', store: new MemoryChunkStore() });
+    const progress = [];
+    const copy = await set.copyChunks({ from: browser, to: spare, address: ADDRESS, batchSize: 2, onProgress: (copied, total) => progress.push(`${copied}/${total}`) });
+    this.report('copying a place\'s chunks into another takes the aligned ones it can keep, in batches', copy.copied === 2 && progress.join() === '2/2' && (await spare.store.offsets(ADDRESS)).length === 2, `${JSON.stringify(copy)} ${progress}`);
+    this.report('and copying again copies nothing already there', (await set.copyChunks({ from: browser, to: spare, address: ADDRESS })).copied === 0);
     this.report('deleting an address deletes it everywhere', (await set.deleteAddress(ADDRESS)) && set.heldBytes === 0 && (await set.addresses()).length === 0);
 
     const parsed = StoragePlace.parse('s3://bucket/folder?target=2TiB&read=free');
