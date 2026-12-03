@@ -33,6 +33,10 @@ class S3ClientRetryTest extends TestCase {
     const denied = await refused.get('k').then(() => 'answered', (error) => error.message);
     this.report('a refusal (403) is not tried again', calls === 1 && /403 InvalidAccessKeyId/.test(denied), denied);
 
+    const capped = S3ClientRetryTest.client(async () => new Response('<Error><Code>AccessDenied</Code><Message>Cannot download file, download bandwidth or transaction (Class B) cap exceeded.</Message></Error>', { status: 403 }));
+    const capError = await capped.get('k').catch((caught) => caught);
+    this.report('a provider\'s daily cap refusing is said in plain words, with where to raise it', capError.capExceeded && /Caps & Alerts/.test(capError.message));
+
     const blocked = S3ClientRetryTest.client(async () => { throw new TypeError('Failed to fetch'); });
     const error = await blocked.get('k').catch((caught) => caught);
     this.report('a connection the browser refused stays a TypeError, with every try named', error instanceof TypeError && /after 3 tries/.test(error.message), error.message);

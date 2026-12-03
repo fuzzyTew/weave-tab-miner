@@ -92,6 +92,17 @@ export class S3Client {
     throw new last.constructor(`${reasons.at(-1)} (after ${reasons.length} tries: ${reasons.slice(0, -1).join('; ')})`, { cause: last });
   }
 
+  /**
+   * Plain words for a provider's spending cap refusing a request: B2 answers 403 "cap
+   * exceeded" once an account's daily allowance (2,500 free downloads, with caps at $0)
+   * is used, until the next day or until the cap is raised. '' for anything else.
+   */
+  static capHint(status, body) {
+    return status === 403 && /cap.{0,40}exceeded|cap_exceeded/i.test(body)
+      ? ' (the account\'s daily cap is used up: raise it in B2\'s web console under "Caps & Alerts", or wait until tomorrow)'
+      : '';
+  }
+
   /** One try: the response, null for 404, or an error marked `retryable` when trying again may help. */
   async requestOnce(method, key, { body = null, headers = {}, query = {} } = {}) {
     const url = new URL(`${this.endpoint}/${this.bucket}/${S3Client.uriEncode(key, true)}`);
@@ -110,7 +121,10 @@ export class S3Client {
       throw Object.assign(new TypeError(`${error.message} (${method} ${key})`), { retryable: true, cause: error });
     }
     if (response.status === 404) return null;
-    if (!response.ok) throw Object.assign(new Error(`S3 ${method} ${key}: ${response.status} ${(await response.text()).slice(0, 300)}`), { retryable: response.status >= 500 || response.status === 429 });
+    if (!response.ok) {
+      const body = (await response.text()).slice(0, 300);
+      throw Object.assign(new Error(`S3 ${method} ${key}: ${response.status} ${body}${S3Client.capHint(response.status, body)}`), { retryable: response.status >= 500 || response.status === 429, capExceeded: S3Client.capHint(response.status, body) !== '' });
+    }
     return response;
   }
 
