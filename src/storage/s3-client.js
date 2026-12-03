@@ -128,11 +128,15 @@ export class S3Client {
     return response;
   }
 
-  /** The object's bytes, or null if there is none. */
-  async get(key) {
+  /**
+   * The object's bytes, or null if there is none; with `range` ({ first, last }, byte
+   * offsets, both inclusive), only that part, in one request (an HTTP Range read), which is
+   * how a run of chunks stored together is read for the cost of one.
+   */
+  async get(key, range = null) {
     const startedAt = this.transfers.now();
     try {
-      const response = await this.request('GET', key);
+      const response = await this.request('GET', key, range ? { headers: { range: `bytes=${range.first}-${range.last}` } } : {});
       const bytes = response ? new Uint8Array(await response.arrayBuffer()) : null;
       this.transfers.record({ direction: 'down', bytes: bytes?.length ?? 0, startedAt });
       return bytes;
