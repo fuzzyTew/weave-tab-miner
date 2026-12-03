@@ -2,7 +2,10 @@
 // chunk-sized test objects, reads them back at rising concurrency, and reports each step's read
 // time, MiB/s, reads a second, and how often the service said to slow down. Then deletes them.
 //
-//   node apps/node/bucket-bench.mjs s3://bucket/prefix [--objects 256] [--writes 32,128] [--concurrency 8,32,128]
+//   node apps/node/bucket-bench.mjs s3://bucket/prefix [--objects 256] [--writes 32,128] [--concurrency 8,32,128] [--run 64]
+//
+// With --run N, objects hold N chunks each (as S3ChunkStore's runs) and each read is a ranged
+// read of 10 consecutive chunks (a recall range): the same data in N, and 10, times fewer requests.
 //
 // The key, endpoint and region come from the environment, as the Node miner's:
 // AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, WEAVE_S3_ENDPOINT, WEAVE_S3_REGION.
@@ -17,8 +20,8 @@ class BucketBench {
    * once per entry of `concurrencies`, after being written once per entry of
    * `writeConcurrencies` (the last write is what is read).
    */
-  constructor({ client, prefix, statusCounts, objectCount = 256, objectBytes = 256 * 1024, concurrencies = [8, 32, 128], writeConcurrencies = [32] }) {
-    Object.assign(this, { client, prefix, statusCounts, objectCount, objectBytes, concurrencies, writeConcurrencies });
+  constructor({ client, prefix, statusCounts, objectCount = 256, objectBytes = 256 * 1024, concurrencies = [8, 32, 128], writeConcurrencies = [32], rangeBytes = null }) {
+    Object.assign(this, { client, prefix, statusCounts, objectCount, objectBytes, concurrencies, writeConcurrencies, rangeBytes });
     this.keys = Array.from({ length: objectCount }, (_, index) => `${prefix}bench-${Date.now()}/${index}`);
   }
 
@@ -36,7 +39,7 @@ class BucketBench {
   /** One line per phase: requests a second, MiB/s, the median request time, and statuses other than 200. */
   report(label, seconds, stats, direction) {
     const summary = stats.summary(direction);
-    const mebibytes = (this.objectCount * this.objectBytes) / 2 ** 20;
+    const mebibytes = (this.objectCount * (direction === 'down' && this.rangeBytes ? this.rangeBytes : this.objectBytes)) / 2 ** 20;
     const others = Object.entries(this.statusCounts).filter(([status]) => status !== '200').map(([status, count]) => `${status}×${count}`).join(' ') || 'none';
     if (this.lastError) console.log(`  last failure: ${this.lastError}`);
     this.lastError = null;
@@ -56,7 +59,13 @@ class BucketBench {
       }
       for (const concurrency of this.concurrencies) {
         this.client.transfers = new TransferStats({ windowMs: 3_600_000 });
-        this.report(`read, ${concurrency} at a time`, await this.forEachKey(concurrency, (key) => this.client.get(key)), this.client.transfers, 'down');
+        // A ranged read (a recall range of a run) at a random place in the object, or the whole object.
+        const read = (key) => {
+          if (!this.rangeBytes) return this.client.get(key);
+          const first = Math.floor(Math.random() * (this.objectBytes - this.rangeBytes) / (256 * 1024)) * 256 * 1024;
+          return this.client.get(key, { first, last: first + this.rangeBytes - 1 });
+        };
+        this.report(`read, ${concurrency} at a time${this.rangeBytes ? ' (ranged)' : ''}`, await this.forEachKey(concurrency, read), this.client.transfers, 'down');
       }
     } finally {
       await this.forEachKey(32, (key) => this.client.delete(key).catch((error) => console.error(`could not delete ${key}: ${error.message}`)));
@@ -81,7 +90,8 @@ class BucketBench {
       };
       const client = new S3Client({ endpoint: process.env.WEAVE_S3_ENDPOINT, region: process.env.WEAVE_S3_REGION, bucket: target[1], accessKeyId: process.env.AWS_ACCESS_KEY_ID, secretAccessKey: process.env.AWS_SECRET_ACCESS_KEY, fetchImpl });
       const prefix = target[2] && !target[2].endsWith('/') ? `${target[2]}/` : target[2];
-      await new BucketBench({ client, prefix, statusCounts, objectCount: Number(option('objects', 256)), writeConcurrencies: option('writes', '32').split(',').map(Number), concurrencies: option('concurrency', '8,32,128').split(',').map(Number) }).run();
+      const runChunks = Number(option('run', 1));
+      await new BucketBench({ client, prefix, statusCounts, objectCount: Number(option('objects', 256)), objectBytes: runChunks * 256 * 1024, rangeBytes: runChunks > 1 ? Math.min(10, runChunks) * 256 * 1024 : null, writeConcurrencies: option('writes', '32').split(',').map(Number), concurrencies: option('concurrency', '8,32,128').split(',').map(Number) }).run();
     } catch (error) {
       console.error(`error: ${error.message}`);
       process.exitCode = 1;

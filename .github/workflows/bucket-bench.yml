@@ -17,6 +17,9 @@ on:
       writes:
         description: "Writes at a time, comma-separated"
         default: "32,128"
+      run:
+        description: "Chunks per object (1: one object per chunk; 64: runs, read by range)"
+        default: "1"
       concurrency:
         description: "Reads at a time, comma-separated"
         default: "8,32,128,256"
@@ -40,11 +43,12 @@ jobs:
           B2_APPLICATION_KEY_ID: ${{ secrets.B2_KEY_ID }}
           B2_APPLICATION_KEY: ${{ secrets.B2_APPLICATION_KEY }}
       - name: Measure
-        run: node apps/node/bucket-bench.mjs "s3://$BUCKET/bench" --objects "$OBJECTS" --writes "$WRITES" --concurrency "$CONCURRENCY"
+        run: node apps/node/bucket-bench.mjs "s3://$BUCKET/bench" --objects "$OBJECTS" --writes "$WRITES" --concurrency "$CONCURRENCY" --run "$RUN"
         env:
           BUCKET: ${{ inputs.bucket }}
           OBJECTS: ${{ inputs.objects }}
           WRITES: ${{ inputs.writes }}
+          RUN: ${{ inputs.run }}
           CONCURRENCY: ${{ inputs.concurrency }}
           AWS_ACCESS_KEY_ID: ${{ secrets.B2_KEY_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.B2_APPLICATION_KEY }}
