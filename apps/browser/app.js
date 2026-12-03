@@ -234,6 +234,8 @@ class BrowserNodeApp {
     this.setUpAccountPanel();
     this.view.elements.offerPoolShareInput.checked = this.offersPoolShare;
     this.view.elements.offerPoolShareInput.addEventListener('change', (event) => { this.offersPoolShare = event.target.checked; });
+    this.view.elements.offerFoundingInput.checked = this.offersFounding;
+    this.view.elements.offerFoundingInput.addEventListener('change', (event) => { this.offersFounding = event.target.checked; });
     onClick('launchStartButton', this.startFromWelcome);
     onClick('launchNotNowButton', this.notNowFromWelcome);
     onClick('whatIsThisButton', this.openWelcome);

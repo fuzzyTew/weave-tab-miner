@@ -9,6 +9,8 @@ import { PoolSigningService, RemoteBlockKey } from '../../src/group/pool-signing
 import { PoolLedger } from '../../src/group/pool-ledger.js';
 import { PoolCommittees } from '../../src/group/pool-committees.js';
 import { PoolSweep } from '../../src/group/pool-sweep.js';
+import { LocalKeyParty } from '../../src/network/local-key-party.js';
+import { Secp256k1Key } from '../../src/wallet/secp256k1-key.js';
 import { WithdrawalPolicy } from '../../src/group/withdrawal-policy.js';
 import { EarningsEstimate } from '../../src/mining/earnings-estimate.js';
 import { ThresholdBlockParty } from '../../src/network/threshold-block-party.js';
@@ -31,7 +33,31 @@ export class PoolPanel {
   static BALANCE_EVERY_MS = 5 * 60_000; // the pool's balance, re-read now and then for the earnings shown // signing without a presignature: every round, seconds each
   static SWEEP_EVERY_MS = 60 * 60_000; // an older key's move, tried again after a failure or once confirmed
   static OFFERING = 'weave-tab-miner.offer-pool-share';
+  static FOUNDING = 'weave-tab-miner.offer-founding';
   static SECRETS_DATABASE = 'weave-tab-miner-pool';
+
+  /**
+   * Whether this tab offers to found the pool alone when no one else is here: a founder
+   * key held whole in this browser (PoolFormation's founder), which members trust until
+   * others join and it becomes a shared key. Off unless turned on in Settings.
+   */
+  get offersFounding() {
+    try {
+      return localStorage.getItem(PoolPanel.FOUNDING) === 'yes';
+    } catch {
+      return false;
+    }
+  }
+
+  set offersFounding(offers) {
+    try {
+      localStorage.setItem(PoolPanel.FOUNDING, offers ? 'yes' : 'no');
+    } catch {
+      // this visit only
+    }
+    if (this.poolMember) this.poolMember.founding = offers;
+    this.poolMember?.step();
+  }
 
   /** Whether this tab offers to hold a share of the pool key (making its primes: minutes of one core, in a worker, once). On unless turned off in Settings. */
   get offersPoolShare() {
@@ -74,7 +100,7 @@ export class PoolPanel {
     const secrets = this.poolSecrets;
     const channels = this.peerSession.channels;
     this.poolMember = new PoolMember({
-      log: this.cloud.log, memberId: this.peerSession.selfId, keys: secrets, offering: this.offersPoolShare,
+      log: this.cloud.log, memberId: this.peerSession.selfId, keys: secrets, offering: this.offersPoolShare, founding: this.offersFounding,
       post: (kind, data) => this.postCloudEvent(kind, data),
       makePrimes: () => this.engineLoader.makePrimes(),
       makeKeyShare: async ({ formationId, partyIndex, partyCount, threshold, primes, members }) => {
@@ -147,7 +173,11 @@ export class PoolPanel {
     const channels = this.peerSession.channels;
     const isOnline = (member) => this.isMemberOnline(member);
     let service = null;
-    if (share) {
+    if (share?.founderSecretKey) {
+      // A founder key, held whole here: signed locally, under the same checks a committee's would make.
+      const party = new LocalKeyParty({ key: new Secp256k1Key(Bytes.fromHex(share.founderSecretKey)), guard: new DoubleSigningGuard({ storage: MemoryStorage.browserOrMemory() }), problemWith, transactionProblemWith });
+      service = new PoolSigningService({ party, selfId, members: key.members, threshold: key.threshold, channels, isOnline, onStatus: (text) => this.showPoolStatus(text), beforeTransaction, onPaid });
+    } else if (share) {
       this.thresholdEngine ??= await this.engineLoader.engine();
       const party = new ThresholdBlockParty({
         engine: this.thresholdEngine, keyShare: share, partyIndex: key.members.indexOf(selfId),
@@ -328,7 +358,8 @@ export class PoolPanel {
     const holding = key?.members.includes(this.peerSession.selfId);
     const health = this.poolMember?.formation.health(this.cloud.log.events);
     const state = health ? `; ${health.readyHolders} of its holders are here now (${health.state}${health.state === 'healthy' ? '' : health.state === 'at risk' ? ': with a better committee ready, a new key forms while this one can still sign the move' : ': it cannot sign until enough holders return'})` : '';
-    this.view.setText('poolAddress', key ? `${key.address} — held by ${key.members.length}, any ${key.threshold} signing${holding ? '; this tab holds a share' : ''}${state}` : 'not formed yet: the cloud mines to the shared key, recording each member\'s shares');
+    const founder = key?.members.length === 1 ? `; a founder key: members trust ${holding ? 'this tab' : 'its founder'} until others join and it becomes a shared key` : '';
+    this.view.setText('poolAddress', key ? `${key.address} — held by ${key.members.length}, any ${key.threshold} signing${holding ? '; this tab holds a share' : ''}${founder}${state}` : 'not formed yet: the cloud mines to the shared key, recording each member\'s shares');
   }
 
   /**
