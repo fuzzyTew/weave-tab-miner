@@ -83,11 +83,21 @@ class BucketBrowserTest extends TestCase {
       await page.uncheck('#browserPlaceInput');
       await page.waitForFunction(() => /No longer using this browser/.test(document.getElementById('bucketStatus').textContent), null, { timeout: 15_000 }).catch(() => {});
       this.report('the browser can be left out, the bucket then keeping everything', !(await page.isChecked('#browserPlaceInput')) && /^1\. weave\/weave at/.test((await places())[1]), await page.textContent('#bucketStatus'));
+      await page.click('#storagePlaces > li:nth-child(2) input[type=checkbox]'); // a click, not uncheck(): the page puts the tick back
+      await page.waitForFunction(() => /somewhere to go/.test(document.getElementById('bucketStatus').textContent), null, { timeout: 15_000 }).catch(() => {});
+      this.report('the last place in use cannot be left out: it says so, and its box stays ticked', /somewhere to go/.test(await page.textContent('#bucketStatus')) && (await page.isChecked('#storagePlaces > li:nth-child(2) input[type=checkbox]')), await page.textContent('#bucketStatus'));
       await page.reload();
       await page.waitForFunction(() => /ready:/.test(document.getElementById('activityLog')?.textContent ?? '') && /weave\/weave at .*held of/.test(document.getElementById('storagePlaces')?.textContent ?? ''), null, { timeout: 30_000 }).catch(() => {});
       const afterReload = await places();
       this.report('a reload keeps this tab\'s buckets (their keys last the tab\'s session), and one stopped stays stopped',
         !(await page.isChecked('#browserPlaceInput')) && /weave\/weave at .*held of/.test(afterReload[1]) && /weave\/other at .*Not in use/.test(afterReload[2]), afterReload.join(' | '));
+      // The bucket refuses reads (a used-up daily cap): ticking the stopped one again fails, says why, and its box shows it unused.
+      bucket.refusingReads = true;
+      await page.click('#storagePlaces > li:nth-child(3) input[type=checkbox]');
+      await page.waitForFunction(() => /daily cap is used up|Not changed/.test(document.getElementById('bucketStatus').textContent), null, { timeout: 30_000 }).catch(() => {});
+      await page.waitForFunction(() => !document.querySelector('#storagePlaces > li:nth-child(3) input[type=checkbox]').disabled, null, { timeout: 5000 }).catch(() => {});
+      this.report('ticking a bucket that refuses says why in plain words, and its box shows it unused', /daily cap is used up/.test(await page.textContent('#bucketStatus')) && !(await page.isChecked('#storagePlaces > li:nth-child(3) input[type=checkbox]')), await page.textContent('#bucketStatus'));
+      bucket.refusingReads = false;
       const newTab = await page.context().newPage();
       await newTab.goto(`http://127.0.0.1:${server.address().port}/#storage`);
       await newTab.waitForFunction(() => /ready:/.test(document.getElementById('activityLog')?.textContent ?? ''), null, { timeout: 30_000 }).catch(() => {});

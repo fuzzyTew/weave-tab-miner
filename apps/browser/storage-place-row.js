@@ -26,7 +26,15 @@ export class StoragePlaceRow {
     this.amountText = make('span');
     this.detail = make('p', { className: 'stage-note' });
 
-    this.used.addEventListener('change', () => this.onUsedChange(this.used.checked));
+    // While a change is under way the box waits (disabled); the panel then shows the real state, done or not.
+    this.used.addEventListener('change', async () => {
+      this.used.disabled = true;
+      try {
+        await this.onUsedChange(this.used.checked);
+      } finally {
+        this.used.disabled = false;
+      }
+    });
     this.slider.addEventListener('input', () => this.onAmountChange(this.scale.amountAt(Number(this.slider.value))));
     this.amount.addEventListener('change', () => {
       const gibibytes = Number(this.amount.value);

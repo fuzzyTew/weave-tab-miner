@@ -199,7 +199,7 @@ export class StoragePlacesPanel {
   async removeStoragePlace(name) {
     const remaining = this.store.places.filter((place) => place.name !== name);
     if (!remaining.length) {
-      this.view.setText('bucketStatus', 'Chunks need somewhere to go: add a bucket before leaving this browser out.');
+      this.view.setText('bucketStatus', 'Chunks need somewhere to go: keep at least one place in use (tick another before unticking this one).');
       this.renderStoragePlaces();
       return;
     }
@@ -243,6 +243,21 @@ export class StoragePlacesPanel {
     this.fillStorageInBackground();
   }
 
+  /**
+   * Runs a change to the places from a row's box, says why if it failed, and always shows
+   * the places as they really are after, so a box never stays ticked for a change that
+   * did not happen.
+   */
+  async changingStoragePlace(change) {
+    try {
+      await change();
+    } catch (error) {
+      this.view.setText('bucketStatus', `Not changed: ${StoragePlacesPanel.whyNot(error, '')}`);
+    } finally {
+      this.renderStoragePlaces();
+    }
+  }
+
   /** A bucket's box ticked again: connected with the key known, or its settings put in the form for the key. */
   async useBucketAgain(settings) {
     if (settings.secret) {
@@ -274,7 +289,7 @@ export class StoragePlacesPanel {
       return new StoragePlaceRow({
         scale: StoragePlacesPanel.BROWSER_SCALE, extras: [note, keepRow],
         ids: { used: 'browserPlaceInput', slider: 'storageTargetInput', amount: 'storageAmountInput', meter: 'storageFillMeter', held: 'storageTargetText' },
-        onUsedChange: (used) => this.setBrowserPlaceUsed(used),
+        onUsedChange: (used) => this.changingStoragePlace(() => this.setBrowserPlaceUsed(used)),
         onAmountChange: (amount) => this.setStorageTarget(amount === 'max' || amount === 0 ? amount : StorageAllowance.roundedToStep(amount)),
       });
     });
@@ -288,6 +303,8 @@ export class StoragePlacesPanel {
       budget.addEventListener('change', () => this.changeStoragePlace(name, { readBudget: budget.value }));
       const budgetLabel = document.createElement('label');
       budgetLabel.append('Mining reads it at most ', budget);
+      const copyHere = Object.assign(document.createElement('button'), { type: 'button', textContent: 'Copy this browser\'s chunks here' });
+      copyHere.addEventListener('click', () => this.copyBrowserChunksTo(name));
       const forget = Object.assign(document.createElement('button'), { type: 'button', textContent: 'Forget this bucket' });
       forget.addEventListener('click', () => {
         this.rememberedBuckets = this.rememberedBuckets.filter((other) => StoragePlacesPanel.bucketPlaceName(other) !== name);
@@ -297,12 +314,40 @@ export class StoragePlacesPanel {
       });
       const settingsOf = () => this.store.place(name)?.settings ?? this.rememberedBuckets.find((other) => StoragePlacesPanel.bucketPlaceName(other) === name);
       const row = new StoragePlaceRow({
-        scale: StoragePlacesPanel.BUCKET_SCALE, extras: [budgetLabel, forget],
-        onUsedChange: (used) => (used ? this.useBucketAgain(settingsOf()) : this.removeStoragePlace(name)),
+        scale: StoragePlacesPanel.BUCKET_SCALE, extras: [budgetLabel, copyHere, forget],
+        onUsedChange: (used) => this.changingStoragePlace(() => (used ? this.useBucketAgain(settingsOf()) : this.removeStoragePlace(name))),
         onAmountChange: (bytes) => this.changeStoragePlace(name, { target: String(bytes / 2 ** 30) }),
       });
-      return Object.assign(row, { budget, forget });
+      return Object.assign(row, { budget, forget, copyHere });
     });
+  }
+
+  /** The places export may read from, this browser first and chosen unless another is. */
+  renderExportChoices() {
+    const select = this.view.elements.exportPlaceInput;
+    if (!select) return;
+    const names = [this.browserPlace, ...this.store.places.filter((place) => place !== this.browserPlace)].map((place) => place.name);
+    if ([...select.options].map((option) => option.value).join('\n') === names.join('\n')) return;
+    const chosen = select.value;
+    select.replaceChildren(...names.map((name) => Object.assign(document.createElement('option'), { value: name, textContent: name })));
+    select.value = names.includes(chosen) ? chosen : names[0];
+  }
+
+  /** "Copy this browser's chunks here": this address's chunks in this browser copied into the bucket (ChunkStoreSet.copyChunks). */
+  async copyBrowserChunksTo(name) {
+    const place = this.store.place(name);
+    const say = (text) => this.view.setText('bucketStatus', text);
+    if (!place || !this.identity) return say('Connect the bucket (and load the page fully) first.');
+    try {
+      const { copied, skipped } = await this.store.copyChunks({
+        from: this.browserPlace, to: place, address: this.identity.address,
+        onProgress: (done, total) => say(`Copying this browser's chunks to ${name}: ${done.toLocaleString()} of ${total.toLocaleString()}…`),
+      });
+      say(copied ? `Copied ${copied.toLocaleString()} chunk(s) to ${name}${skipped ? ` (${skipped} skipped)` : ''}. They are in both places now; untick this browser to keep chunks only in buckets.` : `${name} already holds every chunk this browser has for this address.`);
+    } catch (error) {
+      say(`Copying stopped: ${StoragePlacesPanel.whyNot(error, place.settings?.endpoint ?? '')}`);
+    }
+    this.renderStoragePlaces();
   }
 
   /** Every place's row, as it is now: this browser, the buckets in use in fill order, then buckets not in use. */
@@ -323,6 +368,7 @@ export class StoragePlacesPanel {
       row.update({ name: `${position(place)}. ${place.name}`, used: true, heldBytes: place.heldBytes, targetBytes: place.targetBytes, amount: place.targetBytes, detail: StoragePlacesPanel.transferText(place) });
       row.budget.value = place.readBudget;
       row.forget.hidden = true;
+      row.copyHere.hidden = false;
       rows.push(row);
     }
     for (const settings of this.rememberedBuckets) {
@@ -333,8 +379,10 @@ export class StoragePlacesPanel {
       row.update({ name, used: false, heldBytes: null, targetBytes, amount: targetBytes, detail: settings.secret ? 'Not in use: tick it to use it again (its chunks stayed there).' : 'Not connected: its key is not remembered on this device. Tick it, then type the key under "Add a bucket".' });
       row.budget.value = settings.readBudget ?? 'free';
       row.forget.hidden = false;
+      row.copyHere.hidden = true;
       rows.push(row);
     }
+    this.renderExportChoices();
     // Rows move only when the order changed, so one being typed in keeps its focus.
     const wanted = rows.map((row) => row.element);
     if (wanted.length !== list.children.length || wanted.some((element, index) => list.children[index] !== element)) list.replaceChildren(...wanted);
@@ -384,6 +432,9 @@ export class StoragePlacesPanel {
       return `The browser blocked the request (${error.message}), so the bucket must allow this page (CORS) for its S3 API.`
         + (b2 ? ' B2\'s web console cannot: its "share everything" choices do not answer signed requests. Run this repository\'s "Allow the page to use a B2 bucket" workflow (Actions tab), or the b2 tool (docs/HOSTING.md).' : ' See docs/HOSTING.md, section 1b.')
         + ' The browser\'s console (F12) names the missing header. A wrong endpoint looks the same.';
+    }
+    if (error.capExceeded || /daily cap is used up/.test(error.message)) {
+      return 'The bucket refused: its account\'s daily cap is used up (B2 allows 2,500 free downloads a day while caps are at $0). Raise it in B2\'s web console under "Caps & Alerts", or wait until tomorrow; nothing in the bucket is lost.';
     }
     const hints = [];
     if (/InvalidAccessKeyId|403/.test(error.message)) hints.push(b2 ? 'B2\'s master key does not work with the S3 API: make an application key for this bucket' : 'check the key ID');

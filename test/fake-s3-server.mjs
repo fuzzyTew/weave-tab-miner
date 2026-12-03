@@ -11,6 +11,7 @@ export class FakeS3Server {
     this.allowsPages = cors; // false: a bucket whose CORS rules do not cover the page
     this.objects = new Map(); // key -> Buffer
     this.requests = 0;
+    this.refusingReads = false; // true: GETs are refused as B2 refuses them once a daily cap is used up
     this.server = http.createServer((request, response) => this.handle(request, response));
   }
 
@@ -42,6 +43,7 @@ export class FakeS3Server {
     const url = new URL(request.url, 'http://bucket');
     const [, bucket, ...rest] = decodeURIComponent(url.pathname).split('/');
     if (bucket !== this.bucket) return response.writeHead(404).end('no such bucket');
+    if (this.refusingReads && request.method === 'GET') return response.writeHead(403).end('<Error><Code>AccessDenied</Code><Message>Cannot download file, download bandwidth or transaction (Class B) cap exceeded.</Message></Error>');
     const key = rest.join('/');
     if (request.method === 'PUT' && !key && url.searchParams.has('cors')) return this.keepCors(request, response);
     if (request.method === 'GET' && !key && url.searchParams.get('list-type') === '2') return this.list(url.searchParams, response);
