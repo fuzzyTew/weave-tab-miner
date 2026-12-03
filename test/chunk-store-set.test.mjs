@@ -106,7 +106,7 @@ class ChunkStoreSetTest extends TestCase {
     } catch (error) {
       refused = error.message;
     }
-    this.report('an unknown option is refused, naming what it takes', /takes \?target=, &read=, &endpoint=, &region=/.test(refused), refused);
+    this.report('an unknown option is refused, naming what it takes', /takes \?target=, &read=, &endpoint=, &region=, &writer=/.test(refused), refused);
     this.report('SavedChunkIndex entries are what the set merges', SavedChunkIndex.emptyEntry().buckets.size === 0);
     this.finish();
   }

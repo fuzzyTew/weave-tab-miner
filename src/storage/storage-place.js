@@ -46,7 +46,8 @@ export class StoragePlace {
    * A place as written on a command line or in a setting: a location, then options after
    * "?" as in a URL: "s3://bucket/folder?target=2TiB&read=free" or "/data/weave?target=500GB".
    * A bucket may also name its &endpoint= and &region= (never its key, which a command line
-   * shows to every user of the machine). Resolves { location, targetBytes, readBudget,
+   * shows to every user of the machine), and &writer= (this host's name among several
+   * filling one bucket at once, so each keeps its own index: S3ChunkStore). Resolves { location, targetBytes, readBudget,
    * endpoint, region }, each option null when not given (the caller's default for the kind
    * applies). Throws naming what it takes.
    */
@@ -56,10 +57,10 @@ export class StoragePlace {
     for (const key of options.keys()) if (!StoragePlace.OPTIONS.includes(key)) throw new Error(`a storage place takes ?${StoragePlace.OPTIONS.join('=, &')}=, not ${key} (in ${spec})`);
     const target = options.get('target');
     if (target !== null) StoragePlace.parseBytes(target); // throws now, naming what it takes
-    return { location, targetBytes: target === null ? Number.POSITIVE_INFINITY : StoragePlace.parseBytes(target), readBudget: options.get('read'), endpoint: options.get('endpoint'), region: options.get('region') };
+    return { location, targetBytes: target === null ? Number.POSITIVE_INFINITY : StoragePlace.parseBytes(target), readBudget: options.get('read'), endpoint: options.get('endpoint'), region: options.get('region'), writerId: options.get('writer') };
   }
 
-  static OPTIONS = ['target', 'read', 'endpoint', 'region'];
+  static OPTIONS = ['target', 'read', 'endpoint', 'region', 'writer'];
 
   static UNITS = { b: 1, kb: 1e3, mb: 1e6, gb: 1e9, tb: 1e12, kib: 2 ** 10, mib: 2 ** 20, gib: 2 ** 30, tib: 2 ** 40 };
 

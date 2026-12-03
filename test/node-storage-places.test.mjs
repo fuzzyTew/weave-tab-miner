@@ -38,6 +38,7 @@ class NodeStoragePlacesTest extends TestCase {
       this.report('--read-budget is the default for places that set none', NodeStoragePlaces.placeFor('s3://b', { log, environment, readBudget: '4' }).readBudget === '4');
       const noKey = NodeStoragePlacesTest.refusal(() => NodeStoragePlaces.placeFor('s3://b?endpoint=https://e&region=r', { log, environment: {} }));
       this.report('a bucket\'s key is only ever from the environment, and its absence is named', /AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY/.test(noKey), noKey);
+      this.report('a bucket may name this host as one of several writers', NodeStoragePlaces.placeFor('s3://b/w?writer=host-3', { log, environment }).store.writerId === 'host-3');
       this.report('a folder refuses bucket options', /folder takes no &endpoint=/.test(NodeStoragePlacesTest.refusal(() => NodeStoragePlaces.placeFor('/x?region=r', { log, environment }))));
 
       const chunk = ConsensusConstants.DATA_CHUNK_SIZE;
