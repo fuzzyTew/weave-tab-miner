@@ -7,6 +7,7 @@ import { Bytes } from '../../src/core/bytes.js';
 import { PoolMember } from '../../src/group/pool-member.js';
 import { PoolSigningService, RemoteBlockKey } from '../../src/group/pool-signing.js';
 import { PoolLedger } from '../../src/group/pool-ledger.js';
+import { PoolCommittees } from '../../src/group/pool-committees.js';
 import { PoolSweep } from '../../src/group/pool-sweep.js';
 import { WithdrawalPolicy } from '../../src/group/withdrawal-policy.js';
 import { EarningsEstimate } from '../../src/mining/earnings-estimate.js';
@@ -49,6 +50,16 @@ export class PoolPanel {
     }
     if (this.poolMember) this.poolMember.offering = offers;
     this.poolMember?.step();
+  }
+
+  /**
+   * The rules for money across committees. One committee holds money for now
+   * (maxCommittees 1: every older key moves its balance on), until withdrawals can be
+   * paid from any healthy key; PoolCommittees supports more.
+   */
+  get poolCommittees() {
+    this.poolCommitteesState ??= new PoolCommittees({ formation: this.poolMember.formation, maxCommittees: 1 });
+    return this.poolCommitteesState;
   }
 
   /** This browser's pool secrets (primes, key shares, the account backup's key), in IndexedDB. */
@@ -161,7 +172,6 @@ export class PoolPanel {
    */
   async sweepOlderKeys() {
     const keys = this.poolMember?.formation.keys(this.cloud.log.events) ?? [];
-    const current = keys.at(-1);
     if (keys.length < 2) return;
     const selfId = this.peerSession.selfId;
     this.olderKeySignings ??= new Map(); // formation id -> { service, remoteKey }
@@ -173,22 +183,24 @@ export class PoolPanel {
         if (!share) continue;
         this.olderKeySignings.set(key.formationId, await this.signingFor(key, share, {
           problemWith: () => 'an older pool key signs no blocks',
-          transactionProblemWith: new PoolSweep({ currentAddress: () => this.poolMember.poolKey?.address }).check,
+          transactionProblemWith: new PoolSweep({ targetFor: (formationId) => this.poolCommittees.sweepTarget(this.cloud.log.events, this.poolMember.formation.keys(this.cloud.log.events).find((other) => other.formationId === formationId))?.address }).check,
         }));
       }
+      const target = this.poolCommittees.sweepTarget(this.cloud.log.events, key);
+      if (!target) continue; // a healthy older key keeps its balance (PoolCommittees)
       if (PoolSweep.initiator(key.members, (member) => this.isMemberOnline(member)) !== selfId) continue;
       if (Date.now() - (this.sweepTriedAt.get(key.formationId) ?? 0) < PoolPanel.SWEEP_EVERY_MS) continue;
       this.sweepTriedAt.set(key.formationId, Date.now());
       try {
         const balance = await this.gateway.balanceWinston(key.address);
         if (balance === 0n) continue;
-        const [anchor, fee] = await Promise.all([this.gateway.transactionAnchor(), this.gateway.priceWinston(0, current.address)]);
-        const transaction = PoolSweep.transaction({ formationId: key.formationId, toAddress: current.address, balanceWinston: balance, feeWinston: fee, anchor });
+        const [anchor, fee] = await Promise.all([this.gateway.transactionAnchor(), this.gateway.priceWinston(0, target.address)]);
+        const transaction = PoolSweep.transaction({ formationId: key.formationId, toAddress: target.address, balanceWinston: balance, feeWinston: fee, anchor });
         if (!transaction) continue;
         this.showPoolStatus(`pool: moving ${balance} winston from an older key ${key.address.slice(0, 8)}… to the current one`);
         const signed = await this.olderKeySignings.get(key.formationId).remoteKey.signTransaction(transaction);
         await this.gateway.postTransaction(signed);
-        this.view.log(`moved ${signed.quantity} winston from the older pool key ${key.address} to the current key ${current.address} (transaction ${signed.id})`, 'good');
+        this.view.log(`moved ${signed.quantity} winston from the older pool key ${key.address} to ${target.address} (transaction ${signed.id})`, 'good');
       } catch (error) {
         this.view.log(`the older pool key ${key.address.slice(0, 8)}… could not move its balance yet: ${error.message}`, 'warn');
       }
