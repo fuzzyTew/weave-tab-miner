@@ -128,7 +128,7 @@ class ServerMiner {
     // With stores, chunks leave memory once saved and are read back when a step needs them.
     const log = (message) => console.error(`warn: ${message}`);
     this.store = options.store.length ? new ChunkStoreSet({ places: options.store.map((spec) => NodeStoragePlaces.placeFor(spec, { readBudget: options.readBudget, log })), log }) : null;
-    this.storage = this.store ? new HeldStorage({ loadChunk: (end) => this.store.loadOne(options.address, end) }) : new HeldStorage();
+    this.storage = this.store ? new HeldStorage({ loadChunk: (end) => this.store.loadOne(options.address, end), loadChunks: (ends) => this.store.loadSome(options.address, ends) }) : new HeldStorage();
     this.lastMinedStep = -1;
     if (options.stubRandomx) {
       this.h0Hasher = new StubH0Hasher();

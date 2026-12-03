@@ -20,8 +20,11 @@ export class HeldStorage {
    * them (ensureLoaded). Chunks not yet saved never leave. Without a loader everything
    * stays in memory.
    */
-  constructor({ loadChunk = null, residentLimit = 64 } = {}) {
+  constructor({ loadChunk = null, loadChunks = null, residentLimit = 64 } = {}) {
     this.loadChunk = loadChunk;
+    // Optional: many chunks in one call ([end] -> [[end, chunk]]), so a store keeping runs of
+    // consecutive chunks together reads a recall range in one request (S3ChunkStore.loadSome).
+    this.loadChunks = loadChunks;
     this.residentLimit = residentLimit;
     this.alignedBuckets = new BucketSet(); // bucket numbers above the threshold
     this.unalignedEnds = []; // held end offsets at or below the threshold, ascending (BigInt)
@@ -187,7 +190,13 @@ export class HeldStorage {
   async ensureLoaded(weaveBytes) {
     const keys = [...new Set(weaveBytes.map((byte) => this.keyForByte(byte)))].filter((key) => key !== null);
     const onDisk = keys.filter((key) => !this.inMemory.has(key) && this.loadChunk);
-    const read = await Promise.all(onDisk.map((key) => this.loadChunk(BigInt(key))));
+    let read;
+    if (this.loadChunks && onDisk.length > 1) {
+      const found = new Map((await this.loadChunks(onDisk.map((key) => BigInt(key)))).map(([end, chunk]) => [String(end), chunk]));
+      read = onDisk.map((key) => found.get(String(key)) ?? null);
+    } else {
+      read = await Promise.all(onDisk.map((key) => this.loadChunk(BigInt(key))));
+    }
     onDisk.forEach((key, index) => {
       if (read[index]) this.inMemory.set(key, read[index]);
     });

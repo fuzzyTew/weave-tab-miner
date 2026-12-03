@@ -25,7 +25,7 @@ export class HoldingPanel {
   static RESIDENT_CHUNKS = 64;
 
   heldStorageFor(identity) {
-    return new HeldStorage({ loadChunk: (offset) => this.store.loadOne(identity.address, offset), residentLimit: HoldingPanel.RESIDENT_CHUNKS });
+    return new HeldStorage({ loadChunk: (offset) => this.store.loadOne(identity.address, offset), loadChunks: (offsets) => this.store.loadSome(identity.address, offsets), residentLimit: HoldingPanel.RESIDENT_CHUNKS });
   }
 
   async restoreStoredChunks() {

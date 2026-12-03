@@ -160,7 +160,11 @@ export class Miner {
       const [byte1, byte2] = [range1Start, range2Start].map((start) => MiningMath.recallByteForNonce(start, chunk * subChunkCount)[0]);
       return this.storage.keyForByte(byte1) === null ? [] : [byte1, byte2];
     };
-    let pending = this.storage.ensureLoaded(chunkPairBytes(0));
+    // A store that reads many chunks in one call (runs kept together, read by range) gets the
+    // step's whole recall ranges at once: two requests instead of one per chunk.
+    let pending = this.storage.loadChunks
+      ? this.storage.ensureLoaded(Array.from({ length: chunksPerRange }, (_, chunk) => chunkPairBytes(chunk)).flat())
+      : this.storage.ensureLoaded(chunkPairBytes(0));
     for (let chunk = 0; chunk < chunksPerRange && !report.solution; chunk++) {
       const loadStarted = performance.now();
       timings.chunksRead += await pending;
