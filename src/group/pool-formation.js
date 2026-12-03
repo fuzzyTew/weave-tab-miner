@@ -143,12 +143,11 @@ export class PoolFormation {
   }
 
   /**
-   * The current key's health: { key, readyHolders (how many of its holders are ready now),
+   * A key's health (the current key's unless `key` is given): { key, readyHolders (how many of its holders are ready now),
    * leavingHolders (how many asked to be handed over), threshold, state: "healthy" |
    * "at risk" | "lost" }, or null before the first key. A holder leaving puts it at risk.
    */
-  health(logEvents) {
-    const key = this.poolKey(logEvents);
+  health(logEvents, key = this.poolKey(logEvents)) {
     if (!key) return null;
     const ready = new Set(this.membersReadyNow(logEvents));
     const readyHolders = key.members.filter((member) => ready.has(member)).length;

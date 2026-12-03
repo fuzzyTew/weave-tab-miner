@@ -6,18 +6,19 @@ import { DataTransaction } from '../wallet/transaction.js';
 
 export class PoolSweep {
   /**
-   * A sweep is a transfer of an older key's whole balance, less the fee, to the current
-   * pool key's address, tagged Weave-Sweep with the older key's formation id. Every holder
-   * of the older key signs one only if it goes to the current key as its own log shows it
-   * (`currentAddress()`), so no quorum of an old key can send the money anywhere else; it
-   * carries no data, pays at most `maxFeeWinston`, and moves something.
+   * A sweep is a transfer of an older key's whole balance, less the fee, to another pool
+   * key, tagged Weave-Sweep with the older key's formation id. Every holder of the older
+   * key signs one only if it goes where its own log says that key's balance should go
+   * (`targetFor(formationId)`: an address, from PoolCommittees.sweepTarget), so no quorum
+   * of an old key can send the money anywhere else; it carries no data, pays at most
+   * `maxFeeWinston`, and moves something.
    *
    * Nothing is lost in the move: the ledger already counts shares for every pool key
    * (PoolLedger's countedAddresses), so the claims both groups earned are paid from the
    * one pot by the same rule.
    */
-  constructor({ currentAddress, maxFeeWinston = 10n ** 9n }) {
-    Object.assign(this, { currentAddress, maxFeeWinston });
+  constructor({ targetFor, maxFeeWinston = 10n ** 9n }) {
+    Object.assign(this, { targetFor, maxFeeWinston });
   }
 
   static TAG = 'Weave-Sweep';
@@ -32,10 +33,11 @@ export class PoolSweep {
   /** The policy, as ThresholdBlockParty's transactionProblemWith takes it for an older key: null to sign, or why not. */
   get check() {
     return async (transaction) => {
-      if (PoolSweep.formationOf(transaction) === null) return 'an older pool key only moves its balance to the current key';
-      const current = await this.currentAddress();
-      if (!current) return 'this holder\'s log shows no current pool key';
-      if (transaction.target !== current) return 'a sweep goes only to the current pool key';
+      const formationId = PoolSweep.formationOf(transaction);
+      if (formationId === null) return 'an older pool key only moves its balance on to another pool key';
+      const target = await this.targetFor(formationId);
+      if (!target) return 'this holder\'s log says this key keeps its balance for now';
+      if (transaction.target !== target) return 'a sweep goes only where this holder\'s log says the key\'s balance should go';
       if (Number(transaction.data_size ?? 0) !== 0) return 'a sweep carries no data';
       if (BigInt(transaction.reward ?? 0) > this.maxFeeWinston) return 'the fee is higher than this party allows';
       if (BigInt(transaction.quantity ?? 0) <= 0n) return 'a sweep moves something';

@@ -116,6 +116,13 @@ Rules that keep this from going wrong:
 - **Handing over.** A holder leaving for good presses "Hand over and leave (no penalty)":
   it says `leaving`, the members staying form a key without it, and its tab stays open
   just long enough to sign the move of the balance, then says it may close.
+- **Several committees** (PoolCommittees, as tBTC spreads deposits over many wallets):
+  healthy older keys may keep what they hold, so one committee vanishing strands only its
+  part; a key at risk moves its balance to the healthiest key while it can still sign,
+  never to one that is not healthy; past `maxCommittees` keys the oldest moves on, and
+  payouts come from a healthy key holding enough. The page keeps one committee holding
+  money for now (every older key moves its balance on) until withdrawals can be paid from
+  any healthy key.
 - A holder that **vanished** (went quiet without `leaving` while its key was the pool's)
   is chosen for a committee only after every other ready member, for a week. It may still
   mine and earn; if everyone vanished (laptops asleep), a committee still forms from them.
