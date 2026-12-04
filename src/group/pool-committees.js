@@ -10,7 +10,7 @@ export class PoolCommittees {
    *   - The **mining key** is the newest key (PoolFormation.poolKey): rewards land there.
    *   - Every older key that is still **healthy** keeps what it holds: the pool's money
    *     stays spread over several committees, so one committee vanishing strands only its
-   *     part. Payouts draw from whichever healthy key holds enough (payingKey).
+   *     part. Payouts draw from whichever healthy key holds enough (payingKey, payment).
    *   - An older key **at risk** (no holder to spare, or one leaving) moves its balance to
    *     the healthiest key while it can still sign (sweepTarget), and a lost one waits for
    *     its holders to return, then does the same.
@@ -60,6 +60,20 @@ export class PoolCommittees {
     const able = this.committees(logEvents).filter((committee) => committee.state === 'healthy' && (balances.get(committee.key.address) ?? 0n) >= BigInt(winston) + BigInt(feeWinston));
     able.sort((left, right) => Number((balances.get(right.key.address) ?? 0n) - (balances.get(left.key.address) ?? 0n)));
     return able[0]?.key ?? null;
+  }
+
+  /**
+   * How a member's withdrawal of up to `winston` is paid: { key, winston } from payingKey
+   * when one healthy key covers it all, else as much as the healthy key holding most can
+   * pay after `feeWinston` (the member withdraws the rest later, from it or another); null
+   * when no healthy key can pay anything.
+   */
+  payment(logEvents, winston, balances, feeWinston = 0n) {
+    const whole = this.payingKey(logEvents, winston, balances, feeWinston);
+    if (whole) return { key: whole, winston: BigInt(winston) };
+    const richest = this.payingKey(logEvents, 1n, balances, feeWinston);
+    if (!richest) return null;
+    return { key: richest, winston: (balances.get(richest.address) ?? 0n) - BigInt(feeWinston) };
   }
 
   /** The pool's balance: every standing key's, summed (balances: Map address -> winston). */

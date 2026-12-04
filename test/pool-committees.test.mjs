@@ -61,6 +61,11 @@ class PoolCommitteesTest extends TestCase {
     // Payouts: a healthy key holding enough, the one holding most.
     const balances = new Map([[k1.address, 50n], [k2.address, 500n], [k3.address, 300n]]);
     this.report('a payout comes from the healthy key holding most that can cover it', committees.payingKey(all, 200n, balances, 10n)?.formationId === 'k2' && committees.payingKey(twoWeak, 200n, balances, 10n)?.formationId === 'k3' && committees.payingKey(all, 600n, balances) === null);
+    const whole = committees.payment(all, 200n, balances, 10n);
+    const partial = committees.payment(all, 600n, balances, 10n);
+    this.report('a payment one key covers is paid whole from it', whole?.key.formationId === 'k2' && whole.winston === 200n);
+    this.report('a payment no key covers is paid in part, from the key holding most, less its fee', partial?.key.formationId === 'k2' && partial.winston === 490n);
+    this.report('no healthy key with money: no payment', committees.payment(all, 200n, new Map()) === null);
     this.report('the pool\'s balance is every key\'s together', committees.totalBalance(all, balances) === 850n);
     this.finish();
   }
