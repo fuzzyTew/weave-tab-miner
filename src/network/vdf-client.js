@@ -169,7 +169,9 @@ export class VdfServerClient {
     // (turbo-gateway.com did in the live check), which is not a VDF update.
     const contentType = response.headers.get('content-type') ?? '';
     if (/text\/html|application\/json/i.test(contentType)) throw new Error(`answered with ${contentType}, not a VDF update`);
-    return VdfUpdate.parse(new Uint8Array(await response.arrayBuffer()));
+    // The body is kept with the update, so it can be passed on as it came (VdfRelay).
+    const body = new Uint8Array(await response.arrayBuffer());
+    return { ...VdfUpdate.parse(body), body };
   }
 
   /**
@@ -241,22 +243,33 @@ export class VdfServerPool {
    * bursts, against the network's ~1), so the newest of them is followed. An update holds
    * only a server's newest 2 steps; when steps are missing since the last one mined, the
    * newest server's whole session fills them (seconds old, still worth mining).
+   *
+   * `relay` (a VdfRelay, optional) adds the cloud's members as further sources: each poll
+   * also asks every member that relayed a step lately, and this pool's own servers'
+   * newest update is shared with them.
    */
-  constructor({ clients, record = new VdfStepRecord() }) {
-    Object.assign(this, { clients, record });
+  constructor({ clients, record = new VdfStepRecord(), relay = null }) {
+    Object.assign(this, { clients, record, relay });
+  }
+
+  /** The servers, then the members relaying steps now. */
+  clientsNow() {
+    return [...this.clients, ...(this.relay?.clients() ?? [])];
   }
 
   /**
-   * { pool, failures }: a pool of every one of `baseUrls` that answers (null if none does),
-   * and why each other one did not ([{ url, reason }]).
+   * { pool, failures }: a pool of every one of `baseUrls` that answers, and why each
+   * other one did not ([{ url, reason }]). Null when none answers, unless `options.relay`
+   * is given: then the pool waits on the cloud's members.
    */
   static async connect(baseUrls, options = {}) {
     const { clients, failures } = await VdfServerClient.allAnswering(baseUrls, options);
-    return { pool: clients.length ? new VdfServerPool({ clients, record: options.record }) : null, failures };
+    const pool = clients.length || options.relay ? new VdfServerPool({ clients, record: options.record, relay: options.relay }) : null;
+    return { pool, failures };
   }
 
   get serverUrls() {
-    return this.clients.map((client) => client.serverUrl);
+    return this.clientsNow().map((client) => client.serverUrl);
   }
 
   /**
@@ -266,29 +279,52 @@ export class VdfServerPool {
    * many steps stayed missing. Throws only if no server answered, with each one's reason.
    */
   async poll(afterStep) {
-    const answers = await Promise.allSettled(this.clients.map((client) => client.latest()));
+    const clients = this.clientsNow();
+    if (!clients.length) throw new Error('no VDF server answers, and no cloud member is relaying steps');
+    const answers = await Promise.allSettled(clients.map((client) => client.latest()));
     const updates = answers.filter((answer) => answer.status === 'fulfilled').map((answer) => answer.value);
-    if (!updates.length) throw new Error(answers.map((answer, index) => `${this.clients[index].serverUrl}: ${answer.reason?.message}`).join('; '));
+    if (!updates.length) throw new Error(answers.map((answer, index) => `${clients[index].serverUrl}: ${answer.reason?.message}`).join('; '));
     const newest = updates.reduce((best, update) => (update.stepNumber > best.stepNumber ? update : best));
     for (const update of updates) this.record.add(update);
+    const newestClient = clients[answers.findIndex((answer) => answer.value === newest)];
+    // Only a server's own update is passed on: relaying relayed steps would echo them round the cloud.
+    const fromServers = answers.flatMap((answer, index) => (answer.status === 'fulfilled' && !clients[index].memberId ? [answer.value] : []));
+    if (fromServers.length) this.relay?.share(fromServers.reduce((best, update) => (update.stepNumber > best.stepNumber ? update : best)));
 
     let gapFilled = false;
     if (afterStep >= 0 && this.record.missingSteps(afterStep, newest.stepNumber).length) {
-      const best = this.clients[answers.findIndex((answer) => answer.value === newest)];
-      this.record.add(await best.session());
-      gapFilled = true;
+      try {
+        this.record.add(await newestClient.session());
+        gapFilled = true;
+      } catch {
+        // The missing steps are counted below; mining goes on from the newest.
+      }
     }
     return {
-      newest, gapFilled, newestFrom: this.clients[answers.findIndex((answer) => answer.value === newest)].serverUrl,
+      newest, gapFilled, newestFrom: newestClient.serverUrl,
       missing: afterStep >= 0 ? this.record.missingSteps(afterStep, newest.stepNumber).length : 0,
       fresh: this.record.stepsAfter(afterStep).filter(([step]) => step <= newest.stepNumber),
     };
   }
 
-  /** Stops polling `serverUrl` (one whose steps failed a check); resolves how many servers remain. */
+  /** Stops polling `serverUrl` (one whose steps failed a check; a relaying member is ignored); resolves how many sources remain. */
   drop(serverUrl) {
+    const memberId = this.clientsNow().find((client) => client.serverUrl === serverUrl)?.memberId;
+    if (memberId) this.relay?.ignore(memberId);
     this.clients = this.clients.filter((client) => client.serverUrl !== serverUrl);
-    return this.clients.length;
+    return this.clientsNow().length;
+  }
+
+  /** The body of GET /vdf/session from the first of this pool's own servers that gives it, or null (for VdfRelay's sessionBody). */
+  async serverSessionBody() {
+    for (const client of this.clients) {
+      try {
+        return (await client.session()).body;
+      } catch {
+        // The next server may answer.
+      }
+    }
+    return null;
   }
 
   /** Fills `record` with the steps since `afterStep`, from the previous and current sessions. */

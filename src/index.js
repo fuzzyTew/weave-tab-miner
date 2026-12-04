@@ -89,6 +89,7 @@ export * from './network/source-record.js';
 export * from './network/local-key-party.js';
 export * from './network/threshold-block-party.js';
 export * from './network/vdf-client.js';
+export * from './network/vdf-relay.js';
 export * from './network/vdf-spot-check.js';
 export * from './network/weave-block-index.js';
 export * from './peers/authenticated-mesh.js';
