@@ -84,7 +84,7 @@ export class AccountBackup {
    */
   async fetchNewest(derived, gateway) {
     const ids = await gateway.taggedIds(AccountBackup.TAG, derived.id);
-    if (!ids.length) throw new Error('no backup is found under this passphrase (a new one can take a few minutes to show)');
+    if (!ids.length) throw new Error(`no backup is found under this passphrase's ID (${derived.id.slice(0, 6)}…) by ${gateway.lastTaggedSearch?.answered ?? 'the'} gateway(s) asked: a typo, or a new backup not shown yet`);
     const candidates = [];
     const findings = [];
     for (const id of ids) {

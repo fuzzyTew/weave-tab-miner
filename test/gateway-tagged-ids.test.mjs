@@ -1,0 +1,35 @@
+// test/gateway-tagged-ids.test.mjs — ArweaveGateway.taggedIds asks several gateways' GraphQL and
+// joins what they find, so one gateway whose index is down or partial does not hide an item;
+// it fails only when none answers. fetch is a stand-in. Run: node test/gateway-tagged-ids.test.mjs
+import { ArweaveGateway } from '../src/network/gateway.js';
+import { TestCase } from './test-case.mjs';
+
+class GatewayTaggedIdsTest extends TestCase {
+  /** A fetch answering GraphQL by host: an error, a list of ids, or a refused connection. */
+  static fetchFor(answers) {
+    return async (url) => {
+      const answer = answers[new URL(url).host];
+      if (answer === 'refused') throw new TypeError('fetch failed');
+      const reply = answer === 'down' ? { errors: [{ message: 'Tag filtering is temporarily unavailable' }] } : { data: { transactions: { edges: answer.map((id) => ({ node: { id } })) } } };
+      return new Response(JSON.stringify(reply));
+    };
+  }
+
+  async run() {
+    const realFetch = globalThis.fetch;
+    try {
+      const gateway = new ArweaveGateway({ gatewayUrls: ['https://down.test', 'https://partial.test', 'https://full.test'] });
+      globalThis.fetch = GatewayTaggedIdsTest.fetchFor({ 'down.test': 'down', 'partial.test': ['b'], 'full.test': ['a', 'b'] });
+      const ids = await gateway.taggedIds('Weave-Account', 'x');
+      this.report('ids found by any gateway are joined, past one whose index is down', ids.sort().join() === 'a,b' && gateway.lastTaggedSearch.answered === 2, ids.join());
+      globalThis.fetch = GatewayTaggedIdsTest.fetchFor({ 'down.test': 'down', 'partial.test': 'refused', 'full.test': 'down' });
+      const failed = await gateway.taggedIds('Weave-Account', 'x').then(() => 'answered', (error) => error.message);
+      this.report('with none answering, it fails with each one\'s reason', /temporarily unavailable/.test(failed) && /fetch failed/.test(failed), failed.split('\n')[0]);
+    } finally {
+      globalThis.fetch = realFetch;
+    }
+    this.finish();
+  }
+}
+
+await new GatewayTaggedIdsTest().run();

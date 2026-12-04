@@ -152,17 +152,33 @@ export class ArweaveGateway {
   }
 
   /**
-   * Ids of transactions and bundled items carrying tag `name` = `value`, newest first, at
-   * most `count` (GraphQL; items a bundler has not yet bundled may not show for a while).
+   * Ids of transactions and bundled items tagged `name`: `value`, newest first, as GraphQL
+   * answers, asked of up to `sources` gateways and joined. GraphQL indexes are each
+   * gateway's own and often partial or down ("Tag filtering is temporarily unavailable"),
+   * so one gateway finding nothing proves little. Throws, with each one's reason, only when
+   * none answered at all.
    */
-  async taggedIds(name, value, count = 20) {
+  async taggedIds(name, value, count = 20, { sources = 4 } = {}) {
     const query = `query ($tags: [TagFilter!]) { transactions(tags: $tags, first: ${count}, sort: HEIGHT_DESC) { edges { node { id } } } }`;
-    const reply = await this.request('/graphql', {
-      method: 'POST', headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ query, variables: { tags: [{ name, values: [value] }] } }),
-    });
-    if (reply.errors) throw new Error(`GraphQL: ${JSON.stringify(reply.errors).slice(0, 300)}`);
-    return reply.data.transactions.edges.map((edge) => edge.node.id);
+    const body = JSON.stringify({ query, variables: { tags: [{ name, values: [value] }] } });
+    const ids = new Set();
+    const failures = [];
+    let answered = 0;
+    for (const gatewayUrl of this.gatewayUrls.slice(0, sources)) {
+      try {
+        const response = await fetch(`${gatewayUrl}/graphql`, { method: 'POST', headers: { 'content-type': 'application/json' }, body, signal: AbortSignal.timeout(this.timeoutMs) });
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        const reply = await response.json();
+        if (reply.errors) throw new Error(`GraphQL: ${JSON.stringify(reply.errors.map((error) => error.message)).slice(0, 200)}`);
+        for (const edge of reply.data.transactions.edges) ids.add(edge.node.id);
+        answered++;
+      } catch (error) {
+        failures.push(`${gatewayUrl}: ${error.message}${error.cause ? ` (${error.cause.code ?? error.cause.message ?? error.cause})` : ''}`);
+      }
+    }
+    if (!answered) throw new Error(`no gateway's GraphQL answered for ${name}:\n${failures.join('\n')}`);
+    this.lastTaggedSearch = { answered, failures };
+    return [...ids];
   }
 
   /** A transaction's or bundled item's data, as bytes (GET /<id>). */
