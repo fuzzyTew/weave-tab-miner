@@ -2,7 +2,9 @@
 // scaled clock: it refuses a plan over the money cap, rents the cheapest offers, counts slices by
 // their reports, destroys a machine Vast.ai says will never run and the rest at the time cap; the
 // script keeps keys out of the command line; AkashHosts writes one deployment for every machine. Run: node test/fill-launcher.test.mjs
-import { AkashHosts, FillLauncher, FillLauncherCommand, FillMachineScript, FillPlan, VastHosts } from '../apps/node/fill-launch.mjs';
+import { AkashHosts, FillLauncher, FillLauncherCommand, FillMachineScript, FillPlan, LauncherAccount, VastHosts } from '../apps/node/fill-launch.mjs';
+import { AccountBackup } from '../src/group/account-backup.js';
+import { S3Client } from '../src/storage/s3-client.js';
 import { TestCase } from './test-case.mjs';
 
 class StandInVast {
@@ -104,6 +106,39 @@ class FillLauncherTest extends TestCase {
     const again = await FillLauncherCommand.choosePartition({ bucket: filled, prefix: 'weave/', currentBlock: weave });
     this.report('a new bucket gets a random whole partition, never the newest two', fresh.partition === 7, fresh.why);
     this.report('a bucket filled before keeps its partition', again.partition === 3, again.why);
+
+    // The page's account, opened by passphrase, fills in the bucket and keys, and keeps what was typed for next time.
+    const backup = new AccountBackup({ iterations: 1000 }); // few rounds: the test is about the flow, not the strength
+    const derived = await backup.derive('test passphrase words');
+    const { sealed } = await backup.seal(derived, { memberKey: 'a'.repeat(64), keyShares: {}, buckets: [{ bucket: 'my-bucket', prefix: 'weave', endpoint: 'https://s3.us-east-005.backblazeb2.com', keyId: 'kid', secret: 'ksecret' }] });
+    const gateway = { taggedIds: async () => ['backup-1'], dataBytes: async () => sealed };
+    const account = new LauncherAccount({ backup, gateway, sharedWallet: async () => null });
+    const answers = ['test passphrase words', 'y'];
+    const accountPrompt = { interactive: true, ask: async () => answers.shift() ?? '', confirm: async () => true };
+    const quiet = console.log;
+    console.log = () => {};
+    const opened = await account.open(accountPrompt);
+    const accountOptions = FillLauncherCommand.parse([]);
+    const accountEnv = {};
+    await account.applyTo(accountOptions, accountEnv, accountPrompt);
+    let sent = null;
+    backup.publish = async (_, contents) => { sent = contents; return 'new-item'; };
+    accountOptions.hosts = 'vast';
+    accountOptions.address = 'A'.repeat(43);
+    accountEnv.VAST_API_KEY = 'vast-key';
+    await account.offerToSave(accountOptions, accountEnv, accountPrompt);
+    console.log = quiet;
+    this.report('the account gives the bucket, its keys and endpoint', opened && accountOptions.store === 's3://my-bucket/weave' && accountEnv.AWS_ACCESS_KEY_ID === 'kid' && accountEnv.AWS_SECRET_ACCESS_KEY === 'ksecret' && /us-east-005/.test(accountEnv.WEAVE_S3_ENDPOINT));
+    this.report('what was typed is kept in the account, beside what it held', sent?.fillLauncher?.vastApiKey === 'vast-key' && sent.fillLauncher.address === 'A'.repeat(43) && sent.memberKey === 'a'.repeat(64) && sent.buckets.length === 1);
+    const nextTime = { ...accountOptions, hosts: null, address: null };
+    const nextEnv = {};
+    await account.applyTo(nextTime, nextEnv, accountPrompt);
+    this.report('next time it is filled in from the account', nextTime.hosts === 'vast' && nextEnv.VAST_API_KEY === 'vast-key');
+    const bare = new LauncherAccount({ backup, gateway, sharedWallet: async () => null });
+    bare.account = { memberKey: 'b'.repeat(64), keyShares: {}, buckets: [] };
+    const typedBucket = bare.wanted({ store: 's3://other/weave', hosts: 'akash', address: null }, { AWS_ACCESS_KEY_ID: 'k2', AWS_SECRET_ACCESS_KEY: 's2', WEAVE_S3_ENDPOINT: 'https://s3.us-east-005.backblazeb2.com' });
+    this.report('a bucket typed in, that the account lacks, is kept in the page\'s shape, so the page connects it too', typedBucket.changed && typedBucket.buckets[0]?.bucket === 'other' && typedBucket.buckets[0].keyId === 'k2' && typedBucket.buckets[0].region === 'us-east-005' && typedBucket.buckets[0].rememberKey);
+    this.report('a B2 endpoint names its region', S3Client.regionOf('https://s3.us-east-005.backblazeb2.com') === 'us-east-005' && S3Client.regionOf('https://acct.r2.cloudflarestorage.com') === 'auto');
     this.finish();
   }
 }

@@ -5,7 +5,11 @@ import { ConsensusConstants } from '../../src/core/constants.js';
 import { ArweaveGateway } from '../../src/network/gateway.js';
 import { VastClient } from './vast-client.mjs';
 import { TerminalPrompt } from './terminal-prompt.mjs';
-import { writeFile } from 'node:fs/promises';
+import { AccountBackup } from '../../src/group/account-backup.js';
+import { ArweaveWallet } from '../../src/wallet/wallet.js';
+import { UploadBudget } from '../../src/wallet/bundle.js';
+import { MemoryStorage } from '../../src/blocks/signing-guard.js';
+import { readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -221,6 +225,86 @@ export class FillLauncher {
   }
 }
 
+export class LauncherAccount {
+  /**
+   * The page's account (AccountBackup), opened from its passphrase, as the launcher's
+   * memory: its buckets give the bucket, endpoint and keys, and its `fillLauncher` field
+   * ({ hosts, address, vastApiKey }) what the launcher was told before. The page passes the
+   * field on unchanged when it backs the account up again. `backup` and `gateway` find and
+   * send it; `sharedWallet()` resolves the key that signs a new copy (any key may: the
+   * copy is sealed).
+   */
+  constructor({ backup = new AccountBackup(), gateway, sharedWallet }) {
+    Object.assign(this, { backup, gateway, sharedWallet });
+    this.derived = null;
+    this.account = null;
+  }
+
+  /** Asks for the passphrase (Enter skips) and opens the newest backup; resolves whether one opened. */
+  async open(prompt) {
+    const passphrase = await prompt.ask('Account passphrase, as in the page (Enter to skip)', { secret: true });
+    if (!passphrase) return false;
+    console.log('opening the account (a few seconds)…');
+    this.derived = await this.backup.derive(passphrase);
+    this.account = (await this.backup.fetchNewest(this.derived, this.gateway)).account;
+    console.log(`opened: ${this.account.buckets?.length ?? 0} bucket(s)${this.account.fillLauncher ? ', and what this launcher was told before' : ''}`);
+    return true;
+  }
+
+  /** The account's bucket settings with keys; asks which when there are several. */
+  async bucket(prompt) {
+    const buckets = (this.account?.buckets ?? []).filter((settings) => settings.keyId && settings.secret && settings.endpoint);
+    if (buckets.length <= 1) return buckets[0] ?? null;
+    buckets.forEach((settings, index) => console.log(`  ${index + 1}. ${settings.bucket}/${settings.prefix ?? ''} at ${settings.endpoint}`));
+    const chosen = Number(await prompt.ask('Which bucket', { fallback: '1' }));
+    return buckets[chosen - 1] ?? buckets[0];
+  }
+
+  /** Fills `options` and `env` from the account where they are not already given. */
+  async applyTo(options, env, prompt) {
+    const settings = await this.bucket(prompt);
+    if (settings) {
+      options.store ??= `s3://${settings.bucket}/${(settings.prefix ?? '').replace(/^\/+|\/+$/g, '')}`;
+      env.AWS_ACCESS_KEY_ID ||= settings.keyId;
+      env.AWS_SECRET_ACCESS_KEY ||= settings.secret;
+      env.WEAVE_S3_ENDPOINT ||= settings.endpoint;
+      env.WEAVE_S3_REGION ||= settings.region || undefined;
+    }
+    const remembered = this.account?.fillLauncher ?? {};
+    options.hosts ??= remembered.hosts ?? null;
+    options.address ??= remembered.address ?? null;
+    env.VAST_API_KEY ||= remembered.vastApiKey;
+  }
+
+  /**
+   * What the account would hold with what was typed: the launcher's own field, and the
+   * bucket typed when the account has none for it (in the page's settings shape, its key
+   * remembered, so the page connects it too after a restore). `changed` says whether that
+   * differs from what it holds.
+   */
+  wanted(options, env) {
+    const fillLauncher = { ...(this.account?.fillLauncher ?? {}), hosts: options.hosts, address: options.address, ...(env.VAST_API_KEY ? { vastApiKey: env.VAST_API_KEY } : {}) };
+    const [, bucket, prefix = ''] = /^s3:\/\/([^/?]+)\/?([^?]*)/.exec(options.store ?? '') ?? [];
+    const buckets = [...(this.account?.buckets ?? [])];
+    const known = buckets.some((settings) => settings.bucket === bucket && (settings.prefix ?? '').replace(/^\/+|\/+$/g, '') === prefix.replace(/\/+$/, '') && settings.keyId);
+    if (bucket && !known && env.AWS_ACCESS_KEY_ID) {
+      buckets.push({ endpoint: env.WEAVE_S3_ENDPOINT, region: env.WEAVE_S3_REGION || S3Client.regionOf(env.WEAVE_S3_ENDPOINT), bucket, prefix: prefix.replace(/\/+$/, ''), keyId: env.AWS_ACCESS_KEY_ID, secret: env.AWS_SECRET_ACCESS_KEY, readBudget: 'free', target: '10', rememberKey: true });
+    }
+    const changed = JSON.stringify(fillLauncher) !== JSON.stringify(this.account?.fillLauncher ?? {}) || buckets.length !== (this.account?.buckets ?? []).length;
+    return { fillLauncher, buckets, changed };
+  }
+
+  /** Offers to keep what was typed in the account, sealed under its passphrase; sends a new copy if asked. */
+  async offerToSave(options, env, prompt) {
+    if (!this.account) return;
+    const { fillLauncher, buckets, changed } = this.wanted(options, env);
+    if (!changed || !(await prompt.confirm('Keep what you typed (hosts, address, keys) in your account, sealed, for next time?'))) return;
+    const itemId = await this.backup.publish(this.derived, { ...this.account, fillLauncher, buckets }, { wallet: await this.sharedWallet(), budget: new UploadBudget({ storage: new MemoryStorage() }) });
+    this.account = { ...this.account, fillLauncher, buckets };
+    console.log(`kept, as ${itemId} (the page keeps them too when it backs the account up again)`);
+  }
+}
+
 export class FillLauncherCommand {
   /** The command line: options as in the file's header, keys from the environment. */
   static DEFAULTS = { store: null, address: null, partition: null, machines: '1', chunks: '4000', maxDollars: '2', maxHours: '2', maxDollarsPerHour: '0.3', minCores: '8', minMbps: '500', ref: 'main', repo: 'https://github.com/fuzzyTew/weave-tab-miner', runBuffer: '2', dryRun: false, yes: false, hosts: null, akashMaxUaktPerBlock: '1000' };
@@ -307,13 +391,17 @@ export class FillLauncherCommand {
   static async main(argv, processEnv = process.env, prompt = new TerminalPrompt()) {
     try {
       const options = FillLauncherCommand.parse(argv);
-      const env = await FillLauncherCommand.complete(options, processEnv, prompt);
+      const account = new LauncherAccount({ gateway: new ArweaveGateway(), sharedWallet: async () => ArweaveWallet.fromJwk(JSON.parse(await readFile(new URL('../../data/public-key.json', import.meta.url), 'utf8')).jwk) });
+      const typed = { ...processEnv };
+      if (prompt.interactive && await account.open(prompt)) await account.applyTo(options, typed, prompt);
+      const env = await FillLauncherCommand.complete(options, typed, prompt);
+      await account.offerToSave(options, env, prompt);
       const [, bucketName, prefixPath = ''] = /^s3:\/\/([^/?]+)\/?([^?]*)/.exec(options.store) ?? [];
       if (!bucketName) throw new Error('--store must be s3://bucket/prefix');
       const prefix = prefixPath && !prefixPath.endsWith('/') ? `${prefixPath}/` : prefixPath;
-      const bucketEnv = { AWS_ACCESS_KEY_ID: env.AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY: env.AWS_SECRET_ACCESS_KEY, WEAVE_S3_ENDPOINT: env.WEAVE_S3_ENDPOINT };
+      const bucketEnv = { AWS_ACCESS_KEY_ID: env.AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY: env.AWS_SECRET_ACCESS_KEY, WEAVE_S3_ENDPOINT: env.WEAVE_S3_ENDPOINT, WEAVE_S3_REGION: env.WEAVE_S3_REGION || S3Client.regionOf(env.WEAVE_S3_ENDPOINT) };
       for (const [name, value] of Object.entries(bucketEnv)) if (!value) throw new Error(`${name} must be set`);
-      const bucket = new S3Client({ endpoint: env.WEAVE_S3_ENDPOINT, bucket: bucketName, region: env.WEAVE_S3_REGION ?? 'us-east-1', accessKeyId: env.AWS_ACCESS_KEY_ID, secretAccessKey: env.AWS_SECRET_ACCESS_KEY });
+      const bucket = new S3Client({ endpoint: env.WEAVE_S3_ENDPOINT, bucket: bucketName, region: bucketEnv.WEAVE_S3_REGION, accessKeyId: env.AWS_ACCESS_KEY_ID, secretAccessKey: env.AWS_SECRET_ACCESS_KEY });
       if (options.partition === null) {
         const { partition, why } = await FillLauncherCommand.choosePartition({ bucket, prefix, currentBlock: () => new ArweaveGateway().currentBlock() });
         options.partition = String(partition);

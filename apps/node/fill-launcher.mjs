@@ -9,6 +9,8 @@
 //        [--machines 1] [--chunks 4000] [--max-dollars 2] [--max-hours 2] [--max-dollars-per-hour 0.3]
 //        [--min-cores 8] [--min-mbps 500] [--ref <commit>] [--dry-run] [--hosts vast|akash] [--akash-max-uakt-per-block 1000]
 //
+// It first asks for the page's account passphrase (Enter skips): the account gives the bucket and
+// its keys, and what was typed before, and can keep what is typed now, sealed, for next time.
 // Without --partition it continues the partition this bucket's earlier fills used, else picks
 // a random whole one. Anything else not given is asked for at the terminal, keys typed unseen. It then shows the plan,
 // the offers it would rent and their worst-case cost, and rents only after a yes (--yes skips
