@@ -122,7 +122,7 @@ keeps its own index in the bucket (several writers never overwrite each other's)
 ```sh
 export AWS_ACCESS_KEY_ID=… AWS_SECRET_ACCESS_KEY=… WEAVE_S3_ENDPOINT=https://s3.<region>.backblazeb2.com WEAVE_S3_REGION=<region>
 node apps/node/miner.mjs --address <pool or your address> --partition <N> --chunks <how many> \
-  --store "s3://<bucket>/weave?writer=host-<N>"
+  --store "s3://<bucket>/weave?writer=host-<N>" --run-buffer 16
 ```
 
 Give each machine a different `--partition` (and a different `writer=`). Arweave nodes
@@ -139,9 +139,12 @@ of a recall range ran at about 74 a second, enough for about 37 partitions from 
 machine. B2 refuses downloads past an account's daily cap (2,500 free a day while caps are
 at $0): raise it under "Caps & Alerts" before mining.
 
-Not yet: the filler packs one position across many sectors at a time, so it writes single
-chunks, not runs; compacting afterwards costs one more read and write of each run. Packing
-64 consecutive positions at once would write runs directly.
+**Writing runs directly.** The filler packs one position across every sector, then the
+next, so a run of 64 consecutive chunks is whole only after 64 positions. Add
+`--run-buffer <GiB>` to hold chunks in memory until their run is whole and write each run
+in one request: a whole partition's runs need 16 GiB, so give a large rented machine
+`--run-buffer 16`; with less, the runs waiting longest go as single chunks, and
+`bucket-compact` joins them afterwards.
 
 ## 1b. The web page, with chunks in a bucket
 

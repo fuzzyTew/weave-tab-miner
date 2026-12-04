@@ -4,7 +4,7 @@
 //                       [--partition 62] [--chunks 16] [--state ~/.weave-tab-miner] [--localnet <node URL>]
 //                       [--vdf server|local|replay] [--sample data/sample-block.json]
 //                       [--stub-randomx] [--test-ease 1000000000] [--aim-at-held]
-//                       [--store /path/to/folder | s3://bucket/prefix]... [--medium nvme|hard-drive|usb-flash|disc-library]
+//                       [--store /path/to/folder | s3://bucket/prefix]... [--run-buffer GiB] [--medium nvme|hard-drive|usb-flash|disc-library]
 //
 // --keyfile is an Arweave wallet (JWK JSON): it mines for the wallet's address and, with live
 // VDF steps and no test options, turns each solution into a block, signs it and posts it to
@@ -22,6 +22,9 @@
 // page's ?localnet=): its rules, its seeded data, and VDF steps computed here (--vdf local).
 // --sample uses a saved block (and its two chunks) instead of the network.
 // --stub-randomx swaps real RandomX for SHA-256 stand-ins (fast, but finds nothing real).
+// --run-buffer GiB holds packed chunks in memory until each run of consecutive chunks is
+// whole, so a bucket store writes it in one request (B2 throttles many small writes); a whole
+// partition takes 16 GiB, less lets some runs go as single chunks. Default 0: off.
 // --store keeps packed chunks in that folder (FileChunkStore), so they outlast the run and
 // can live on any drive; without it they are held in memory for this run only. An s3://
 // store keeps them in an S3-compatible bucket (S3ChunkStore: AWS, Backblaze B2, R2). Give
@@ -49,6 +52,7 @@ import { Miner } from '../../src/mining/miner.js';
 import { ScheduledMiner } from '../../src/mining/scheduled-miner.js';
 import { ChunkStoreSet } from '../../src/storage/chunk-store-set.js';
 import { NodeStoragePlaces } from './storage-places.mjs';
+import { RunCollector } from '../../src/storage/run-collector.js';
 import { FileObjectStore, FileStringStorage } from './file-stores.mjs';
 import { NodeWebWorker } from './node-web-worker.mjs';
 import { VdfWorkerClient } from '../../src/mining/vdf-worker-client.js';
@@ -72,7 +76,7 @@ class CommandLineOptions {
   /**
    * `--name value` pairs and bare `--flag`s, with defaults.
    */
-  static DEFAULTS = { partition: null, chunks: '8', vdf: 'server', sample: null, testEase: '1', aimAtHeld: false, stubRandomx: false, address: null, keyfile: null, localnet: null, readBudget: null, state: join(homedir(), '.weave-tab-miner'), store: [], medium: null };
+  static DEFAULTS = { partition: null, chunks: '8', vdf: 'server', sample: null, testEase: '1', aimAtHeld: false, stubRandomx: false, address: null, keyfile: null, localnet: null, readBudget: null, state: join(homedir(), '.weave-tab-miner'), store: [], medium: null, runBuffer: '0' };
 
   static parse(argv) {
     const options = { ...CommandLineOptions.DEFAULTS };
@@ -89,6 +93,19 @@ class CommandLineOptions {
 }
 
 class ServerMiner {
+  /**
+   * With --run-buffer GiB (and a bucket among the stores), chunks wait in memory until their
+   * run is whole, so each run is written as one object (RunCollector); 0, the default, saves
+   * each batch as it is packed. A whole partition's runs need 16 GiB; less still makes runs,
+   * letting the longest-waiting ones go as single chunks (bucket-compact joins them later).
+   */
+  runCollector() {
+    const gibibytes = Number(this.options.runBuffer);
+    const bucket = this.store?.places.find((place) => place.kind === 's3');
+    if (!(gibibytes > 0) || !bucket) return null;
+    return new RunCollector({ runBuckets: bucket.store.runBuckets, maxHeldChunks: Math.floor(gibibytes * 2 ** 30 / ConsensusConstants.DATA_CHUNK_SIZE) });
+  }
+
   /** The command's entry point: parses `argv`, runs, and reports an error as the exit code. */
   static async main(argv) {
     try {
@@ -160,6 +177,7 @@ class ServerMiner {
     const filler = new ChunkFiller({
       gateway: this.gateway, network: this.network, identity: this.identity, entropySource: this.entropySource, storage: this.storage,
       save: this.store ? (entries) => this.store.save(this.options.address, entries) : undefined,
+      runCollector: this.runCollector(),
       onPackProgress: (done, total) => process.stdout.write(`\rpacking: entropy ${done}/${total}`),
       onSkip: (weaveByte, error) => console.error(`chunk at ${weaveByte} failed: ${error.message}`),
       onBatchHeld: ({ count, seconds }) => console.log(`\npacked and held ${count} chunks in ${seconds.toFixed(0)} s`),
