@@ -7,8 +7,9 @@
 //        [--machines 1] [--chunks 4000] [--max-dollars 2] [--max-hours 2] [--max-dollars-per-hour 0.3]
 //        [--min-cores 8] [--min-mbps 500] [--ref <commit>] [--dry-run]
 //
-// --dry-run searches offers and prints the plan, the offers it would rent and the cost cap,
-// and rents nothing. Without it, it rents, and a Ctrl-C destroys every machine it rented.
+// Anything not given is asked for at the terminal, keys typed unseen. It then shows the plan,
+// the offers it would rent and their worst-case cost, and rents only after a yes (--yes skips
+// the question; --dry-run stops there). Once renting, a Ctrl-C destroys every machine.
 // Each machine also ends itself: the fill runs under `timeout`, and when it ends the machine
 // asks Vast.ai to destroy it with its own instance key, so a lost launcher leaves nothing
 // billing for longer than --max-hours.

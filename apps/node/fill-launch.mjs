@@ -3,6 +3,7 @@
 import { S3Client } from '../../src/storage/s3-client.js';
 import { ConsensusConstants } from '../../src/core/constants.js';
 import { VastClient } from './vast-client.mjs';
+import { TerminalPrompt } from './terminal-prompt.mjs';
 
 export class FillPlan {
   /**
@@ -68,9 +69,12 @@ export class FillLauncher {
     return { offers: chosen, dollarsPerHour, dollarsCap: dollarsPerHour * this.maxHours };
   }
 
-  /** Rents every machine, watches until each is done or stopped, destroys them all; resolves the reports. */
-  async run() {
-    const { offers, dollarsPerHour, dollarsCap } = await this.chooseOffers();
+  /**
+   * Rents every machine (from `chosen`, chooseOffers' answer the person approved, else
+   * chosen now), watches until each is done or stopped, destroys them all; resolves the reports.
+   */
+  async run(chosen = null) {
+    const { offers, dollarsPerHour, dollarsCap } = chosen ?? await this.chooseOffers();
     if (dollarsCap > this.maxDollars) throw new Error(`${this.plan.machines} machines at $${dollarsPerHour.toFixed(3)}/h for ${this.maxHours} h could cost $${dollarsCap.toFixed(2)}, over the cap of $${this.maxDollars}`);
     this.log(`renting ${offers.length} machine(s) at $${dollarsPerHour.toFixed(3)}/h in all, at most $${dollarsCap.toFixed(2)} over ${this.maxHours} h`);
     const startedAt = this.now();
@@ -149,7 +153,35 @@ export class FillLauncher {
 
 export class FillLauncherCommand {
   /** The command line: options as in the file's header, keys from the environment. */
-  static DEFAULTS = { store: null, address: null, partition: null, machines: '1', chunks: '4000', maxDollars: '2', maxHours: '2', maxDollarsPerHour: '0.3', minCores: '8', minMbps: '500', ref: 'main', repo: 'https://github.com/fuzzyTew/weave-tab-miner', runBuffer: '2', dryRun: false };
+  static DEFAULTS = { store: null, address: null, partition: null, machines: '1', chunks: '4000', maxDollars: '2', maxHours: '2', maxDollarsPerHour: '0.3', minCores: '8', minMbps: '500', ref: 'main', repo: 'https://github.com/fuzzyTew/weave-tab-miner', runBuffer: '2', dryRun: false, yes: false };
+
+  /** What the command asks for when it is not given: [option or environment name, question, default, secret]. */
+  static QUESTIONS = [
+    ['store', 'Bucket and folder to fill (s3://bucket/folder)', null, false],
+    ['address', 'Address to pack for (43 characters)', null, false],
+    ['partition', 'Partition number to fill', null, false],
+    ['VAST_API_KEY', 'Vast.ai API key', null, true],
+    ['AWS_ACCESS_KEY_ID', 'B2 application key id (a key for this bucket only)', null, true],
+    ['AWS_SECRET_ACCESS_KEY', 'B2 application key', null, true],
+    ['WEAVE_S3_ENDPOINT', 'Bucket endpoint', 'https://s3.us-east-005.backblazeb2.com', false],
+  ];
+
+  /**
+   * Fills in what `options` and `env` lack by asking at the terminal (keys typed unseen, so
+   * they are never in a command line or a history file); without a terminal, says what is
+   * missing. Resolves the environment to use (a copy of `env` with the answers).
+   */
+  static async complete(options, env, prompt) {
+    const filled = { ...env };
+    for (const [name, question, fallback, secret] of FillLauncherCommand.QUESTIONS) {
+      const holder = name in options ? options : filled;
+      if (holder[name]) continue;
+      if (!prompt.interactive) throw new Error(`${name in options ? `--${name}` : name} is needed`);
+      holder[name] = await prompt.ask(question, { fallback: fallback ?? '', secret });
+      if (!holder[name]) throw new Error(`${question}: nothing given`);
+    }
+    return filled;
+  }
 
   static parse(argv) {
     const options = { ...FillLauncherCommand.DEFAULTS };
@@ -159,7 +191,6 @@ export class FillLauncherCommand {
       if (typeof options[name] === 'boolean') options[name] = true;
       else options[name] = argv[++index];
     }
-    for (const required of ['store', 'address', 'partition']) if (!options[required]) throw new Error(`--${required} is required`);
     return options;
   }
 
@@ -173,9 +204,15 @@ export class FillLauncherCommand {
     };
   }
 
-  static async main(argv, env = process.env) {
+  /**
+   * Runs the command: asks for anything missing, shows the plan and the offers it would
+   * rent with their worst-case cost, and rents only after a yes (or --yes); --dry-run stops
+   * after showing them.
+   */
+  static async main(argv, processEnv = process.env, prompt = new TerminalPrompt()) {
     try {
       const options = FillLauncherCommand.parse(argv);
+      const env = await FillLauncherCommand.complete(options, processEnv, prompt);
       const [, bucketName, prefixPath = ''] = /^s3:\/\/([^/?]+)\/?([^?]*)/.exec(options.store) ?? [];
       if (!bucketName) throw new Error('--store must be s3://bucket/prefix');
       const prefix = prefixPath && !prefixPath.endsWith('/') ? `${prefixPath}/` : prefixPath;
@@ -189,17 +226,23 @@ export class FillLauncherCommand {
         scriptFor: (slice) => FillMachineScript.build({ repoUrl: options.repo, ref: options.ref, store: options.store, address: options.address, partition: plan.partition, slice, maxHours: Number(options.maxHours), env: bucketEnv, runBufferGib: options.runBuffer }),
       });
       console.log(`plan: ${plan.machines} machine(s) × ${plan.chunksPerMachine} chunks = ${(plan.totalBytes / 1e9).toFixed(2)} GB of partition ${plan.partition} into ${options.store}`);
+      const chosen = await launcher.chooseOffers();
+      const { offers, dollarsPerHour, dollarsCap } = chosen;
+      for (const offer of offers) console.log(`would rent offer ${offer.id}: $${offer.dph_total.toFixed(3)}/h, ${offer.cpu_cores_effective} cores, ${offer.inet_up}/${offer.inet_down} Mbps up/down, ${offer.geolocation ?? '?'}`);
+      console.log(`at most $${dollarsCap.toFixed(2)} ($${dollarsPerHour.toFixed(3)}/h for ${options.maxHours} h); cap $${options.maxDollars}.`);
       if (options.dryRun) {
-        const { offers, dollarsPerHour, dollarsCap } = await launcher.chooseOffers();
-        for (const offer of offers) console.log(`would rent offer ${offer.id}: $${offer.dph_total.toFixed(3)}/h, ${offer.cpu_cores_effective} cores, ${offer.inet_up}/${offer.inet_down} Mbps up/down, ${offer.geolocation ?? '?'}`);
-        console.log(`at most $${dollarsCap.toFixed(2)} ($${dollarsPerHour.toFixed(3)}/h for ${options.maxHours} h); cap $${options.maxDollars}. Nothing rented (--dry-run).`);
+        console.log('Nothing rented (--dry-run).');
+        return;
+      }
+      if (!options.yes && !(prompt.interactive && await prompt.confirm('Rent these now?'))) {
+        console.log('Nothing rented.');
         return;
       }
       process.once('SIGINT', () => {
         console.log('stopping: destroying every machine');
         launcher.destroyAll().finally(() => process.exit(130));
       });
-      const reports = await launcher.run();
+      const reports = await launcher.run(chosen);
       console.log(JSON.stringify(reports, null, 2));
     } catch (error) {
       console.error(`error: ${error.message}`);

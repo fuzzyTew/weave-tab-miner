@@ -2,7 +2,7 @@
 // clock: it refuses a plan over the money cap, rents one machine per slice, destroys a machine
 // once its report is in the bucket and one Vast.ai says will never run, destroys all at the time
 // cap, and its start script keeps keys out of the command line. Run: node test/fill-launcher.test.mjs
-import { FillLauncher, FillMachineScript, FillPlan } from '../apps/node/fill-launch.mjs';
+import { FillLauncher, FillLauncherCommand, FillMachineScript, FillPlan } from '../apps/node/fill-launch.mjs';
 import { TestCase } from './test-case.mjs';
 
 class StandInProvider {
@@ -72,6 +72,15 @@ class FillLauncherTest extends TestCase {
     this.report('the start script passes keys by environment, quoted, never as arguments', script.includes("export AWS_SECRET_ACCESS_KEY='se'\\''cret'") && !/miner\.mjs[^\n]*cret/.test(script));
     this.report('it fills its own slice under a time limit and destroys itself after', /timeout 7200 node apps\/node\/miner\.mjs .*--fill-start 0\.25 .*writer=fill-1/.test(script) && /DELETE .*CONTAINER_ID/.test(script));
     this.report('it fits Vast.ai\'s 4048-character limit', script.length < 4048, `${script.length} characters`);
+
+    // What is missing is asked for, secrets unseen; given options and environment are not asked again.
+    const asked = [];
+    const prompt = { interactive: true, ask: async (question, { fallback, secret }) => { asked.push(`${question}${secret ? ' (unseen)' : ''}`); return fallback || 'answer'; } };
+    const options = FillLauncherCommand.parse(['--address', 'A'.repeat(43)]);
+    const env = await FillLauncherCommand.complete(options, { VAST_API_KEY: 'given' }, prompt);
+    this.report('only what is missing is asked, keys unseen, the endpoint with its default', !asked.some((question) => /address|Vast/.test(question)) && asked.some((question) => /B2 application key \(unseen\)/.test(question)) && env.WEAVE_S3_ENDPOINT.includes('backblazeb2') && options.store === 'answer', asked.join('; '));
+    const piped = await FillLauncherCommand.complete(FillLauncherCommand.parse([]), {}, { interactive: false }).then(() => 'asked', (error) => error.message);
+    this.report('without a terminal it says what is missing instead of asking', /--store is needed/.test(piped), piped);
     this.finish();
   }
 }
