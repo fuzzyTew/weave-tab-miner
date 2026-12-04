@@ -13,6 +13,7 @@ Larger tasks, each opening to its steps. In order of what matters next:
 | Faster block replays | the account tree is about 300,000 small objects (some 370 MB live), so garbage collection takes half of mainnet-follow's 4 s; nodes kept in typed arrays (an arena) would cut that, and the page's memory too |
 | Reach networks that block Arweave | partly: gathered sources, seeds, a source test |
 | Hold more data | mostly done; storage, not memory, is the limit |
+| Find our own data without GraphQL | idea (the user's): GraphQL is each gateway's own index, often partial or down ("Tag filtering is temporarily unavailable"); account backups now join several gateways' answers. Sturdier: an ad-hoc structure with a tip index updated on every transaction, so the latest is found by following it rather than searching; may matter once more complex data is kept |
 | Host the page on Arweave | not started |
 | Install it like an app | a PWA (manifest, offline copy); F-Droid not started |
 | Be a light client | follows the chain, keeps its state between visits, publishes real solutions with pending transactions; a phone's first read left |
