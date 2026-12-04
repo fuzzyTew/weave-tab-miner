@@ -125,9 +125,8 @@ Rules that keep this from going wrong:
   healthy older keys may keep what they hold, so one committee vanishing strands only its
   part; a key at risk moves its balance to the healthiest key while it can still sign,
   never to one that is not healthy; past `maxCommittees` keys the oldest moves on, and
-  payouts come from a healthy key holding enough. The page keeps one committee holding
-  money for now (every older key moves its balance on) until withdrawals can be paid from
-  any healthy key.
+  payouts come from any healthy key: the one holding most that covers the withdrawal, or
+  in part from the one holding most when none covers it all (`PoolCommittees.payment`).
 - A holder that **vanished** (went quiet without `leaving` while its key was the pool's)
   is chosen for a committee only after every other ready member, for a week. It may still
   mine and earn; if everyone vanished (laptops asleep), a committee still forms from them.
@@ -190,7 +189,7 @@ week (the one asking always counts). So:
   returns it counts again and draws by the same rule, from what the pool then holds.
 
 To withdraw, a member names its payout wallet (`wallet`), then draws up a transfer from
-the pool key to that wallet, tagged `Weave-Member` with its id, and asks a holder to have
+a healthy pool key (`PoolCommittees.payment`; the ledger counts every key's balance) to that wallet, tagged `Weave-Member` with its id, and asks a holder to have
 it signed (`RemoteBlockKey.signTransaction`). **Each signing holder checks it against its
 own ledger** (`WithdrawalPolicy`): only to the registered wallet, no data, a bounded fee
 (the pool pays it), at least a minimum (so fees do not eat it), and at most what that

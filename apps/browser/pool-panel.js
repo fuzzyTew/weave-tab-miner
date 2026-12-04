@@ -80,12 +80,11 @@ export class PoolPanel {
   }
 
   /**
-   * The rules for money across committees. One committee holds money for now
-   * (maxCommittees 1: every older key moves its balance on), until withdrawals can be
-   * paid from any healthy key; PoolCommittees supports more.
+   * The rules for money across committees (PoolCommittees): healthy older keys keep their
+   * balance, up to its maxCommittees, and any healthy key pays withdrawals.
    */
   get poolCommittees() {
-    this.poolCommitteesState ??= new PoolCommittees({ formation: this.poolMember.formation, maxCommittees: 1 });
+    this.poolCommitteesState ??= new PoolCommittees({ formation: this.poolMember.formation });
     return this.poolCommitteesState;
   }
 
@@ -133,7 +132,9 @@ export class PoolPanel {
       await this.readPoolBalance().catch((error) => this.view.log(`the pool's balance could not be read: ${error.message}`, 'warn'));
     }
     this.showPayout();
-    for (const member of this.cloud.log.view().members) this.poolSigningService?.listen(member.id);
+    // Every key this tab holds a share of answers members asking it to sign (older keys pay withdrawals too).
+    const services = [this.poolSigningService, ...[...(this.olderKeySignings?.values() ?? [])].map((signing) => signing.service)].filter(Boolean);
+    for (const member of this.cloud.log.view().members) for (const service of services) service.listen(member.id);
     await this.followPoolKey();
   }
 
@@ -149,13 +150,41 @@ export class PoolPanel {
     const share = await this.poolMember.poolKeyShare();
     const { service, remoteKey } = await this.signingFor(key, share, {
       problemWith: (block) => this.poolBlockProblem(block),
-      // Withdrawals: checked against this holder's own ledger, read fresh each time.
-      transactionProblemWith: new WithdrawalPolicy({ ledger: { withdrawable: (member) => this.poolLedger().withdrawable(member) }, walletOf: (member) => this.poolLedger().walletOf(member) }).check,
-      beforeTransaction: () => this.readPoolBalance(),
-      onPaid: (record) => this.postCloudEvent('paid', record),
+      ...this.withdrawalSigning(),
     });
     this.poolSigningService = service;
     this.poolBlockKey = remoteKey;
+  }
+
+  /**
+   * The parts of signing that let a key pay withdrawals: each checked against this holder's
+   * own ledger, read fresh each time (WithdrawalPolicy), and recorded paid in the log.
+   * `otherwise` judges every other transaction.
+   */
+  withdrawalSigning(otherwise) {
+    return {
+      transactionProblemWith: new WithdrawalPolicy({ ledger: { withdrawable: (member) => this.poolLedger().withdrawable(member) }, walletOf: (member) => this.poolLedger().walletOf(member), ...(otherwise ? { otherwise } : {}) }).check,
+      beforeTransaction: () => this.readPoolBalance(),
+      onPaid: (record) => this.postCloudEvent('paid', record),
+    };
+  }
+
+  /**
+   * Signing with an older pool key (`key`), made once: as a holder, with this member's
+   * share, signing withdrawals and the key's sweep (PoolSweep) but no blocks; for any
+   * member, the RemoteBlockKey that asks its holders.
+   */
+  async olderKeySigning(key) {
+    this.olderKeySignings ??= new Map(); // formation id -> { service, remoteKey }
+    if (!this.olderKeySignings.has(key.formationId)) {
+      const share = key.members.includes(this.peerSession.selfId) ? await this.poolMember.keys.get(`share/${key.formationId}`) : null;
+      const sweep = new PoolSweep({ targetFor: (formationId) => this.poolCommittees.sweepTarget(this.cloud.log.events, this.poolMember.formation.keys(this.cloud.log.events).find((other) => other.formationId === formationId))?.address });
+      this.olderKeySignings.set(key.formationId, await this.signingFor(key, share ?? null, {
+        problemWith: () => 'an older pool key signs no blocks',
+        ...this.withdrawalSigning(sweep.check),
+      }));
+    }
+    return this.olderKeySignings.get(key.formationId);
   }
 
   /** Whether a member is reachable now: this tab, or one linked to it. */
@@ -177,7 +206,7 @@ export class PoolPanel {
     if (share?.founderSecretKey) {
       // A founder key, held whole here: signed locally, under the same checks a committee's would make.
       const party = new LocalKeyParty({ key: new Secp256k1Key(Bytes.fromHex(share.founderSecretKey)), guard: new DoubleSigningGuard({ storage: new BrowserItemStorage({ databaseName: 'weave-tab-miner.signed-blocks' }) }), problemWith, transactionProblemWith });
-      service = new PoolSigningService({ party, selfId, members: key.members, threshold: key.threshold, channels, isOnline, onStatus: (text) => this.showPoolStatus(text), beforeTransaction, onPaid });
+      service = new PoolSigningService({ party, keyAddress: key.address, selfId, members: key.members, threshold: key.threshold, channels, isOnline, onStatus: (text) => this.showPoolStatus(text), beforeTransaction, onPaid });
     } else if (share) {
       this.thresholdEngine ??= await this.engineLoader.engine();
       const party = new ThresholdBlockParty({
@@ -186,7 +215,7 @@ export class PoolPanel {
         guard: new DoubleSigningGuard({ storage: new BrowserItemStorage({ databaseName: 'weave-tab-miner.signed-blocks' }) }), problemWith, transactionProblemWith,
         timeoutMs: PoolPanel.SIGNING_TIMEOUT_MS,
       });
-      service = new PoolSigningService({ party, selfId, members: key.members, threshold: key.threshold, channels, isOnline, onStatus: (text) => this.showPoolStatus(text), beforeTransaction, onPaid });
+      service = new PoolSigningService({ party, keyAddress: key.address, selfId, members: key.members, threshold: key.threshold, channels, isOnline, onStatus: (text) => this.showPoolStatus(text), beforeTransaction, onPaid });
     }
     const remoteKey = new RemoteBlockKey({
       publicKey: Bytes.fromHex(key.publicKey), addressBytes: Bytes.fromBase64Url(key.address), selfId, channels, localService: service,
@@ -205,18 +234,10 @@ export class PoolPanel {
     const keys = this.poolMember?.formation.keys(this.cloud.log.events) ?? [];
     if (keys.length < 2) return;
     const selfId = this.peerSession.selfId;
-    this.olderKeySignings ??= new Map(); // formation id -> { service, remoteKey }
     this.sweepTriedAt ??= new Map(); // formation id -> when this tab last tried
     for (const key of keys.slice(0, -1)) {
       if (!key.members.includes(selfId)) continue;
-      if (!this.olderKeySignings.has(key.formationId)) {
-        const share = await this.poolMember.keys.get(`share/${key.formationId}`);
-        if (!share) continue;
-        this.olderKeySignings.set(key.formationId, await this.signingFor(key, share, {
-          problemWith: () => 'an older pool key signs no blocks',
-          transactionProblemWith: new PoolSweep({ targetFor: (formationId) => this.poolCommittees.sweepTarget(this.cloud.log.events, this.poolMember.formation.keys(this.cloud.log.events).find((other) => other.formationId === formationId))?.address }).check,
-        }));
-      }
+      if (!(await this.olderKeySigning(key)).service) continue; // its share is not on this device
       const target = this.poolCommittees.sweepTarget(this.cloud.log.events, key);
       if (!target) continue; // a healthy older key keeps its balance (PoolCommittees)
       if (PoolSweep.initiator(key.members, (member) => this.isMemberOnline(member)) !== selfId) continue;
@@ -238,10 +259,17 @@ export class PoolPanel {
     }
   }
 
-  /** The pool's balance, as the chain says now (each holder reads its own). */
+  /**
+   * The pool's balance, as the chain says now (each holder reads its own): every standing
+   * key's, kept by address in poolBalances, and their sum.
+   */
   async readPoolBalance() {
-    if (this.poolKeyAddress) this.poolBalanceWinston = await this.gateway.balanceWinston(this.poolKeyAddress);
-    return this.poolBalanceWinston ?? 0n;
+    const keys = this.poolMember?.formation.keys(this.cloud.log.events) ?? [];
+    if (!keys.length) return this.poolBalanceWinston ?? 0n;
+    const balances = await Promise.all(keys.map(async (key) => [key.address, await this.gateway.balanceWinston(key.address)]));
+    this.poolBalances = new Map(balances);
+    this.poolBalanceWinston = this.poolCommittees.totalBalance(this.cloud.log.events, this.poolBalances);
+    return this.poolBalanceWinston;
   }
 
   /**
@@ -269,7 +297,11 @@ export class PoolPanel {
     this.showPayout();
   }
 
-  /** Withdraws what this member may: drawn up here, signed by the pool key's holders (each checking its own ledger), posted to Arweave. */
+  /**
+   * Withdraws what this member may: drawn up here, paid by a healthy pool key that holds
+   * enough, or in part by the one holding most (PoolCommittees.payment), signed by that
+   * key's holders (each checking its own ledger), posted to Arweave.
+   */
   async withdrawEarnings() {
     const selfId = this.peerSession.selfId;
     const ledger = this.poolLedger();
@@ -281,10 +313,15 @@ export class PoolPanel {
       const fresh = this.poolLedger();
       const [anchor, fee] = await Promise.all([this.gateway.transactionAnchor(), this.gateway.priceWinston(0, wallet)]);
       // A little under the limit: holders read the balance a few blocks apart.
-      const winston = (fresh.withdrawable(selfId) * 99n) / 100n;
-      if (winston <= fee) throw new Error(`what you may withdraw now (${winston} winston) does not cover the network's fee`);
-      this.view.setText('payoutStatus', `Asking the pool key's holders to sign a withdrawal of ${EarningsEstimate.microAr(Number(winston)).toFixed(3)} µAR…`);
-      const signed = await this.poolBlockKey.signTransaction(PoolLedger.withdrawalTransaction({ memberId: selfId, wallet, winston, anchor, rewardWinston: fee }));
+      const wanted = (fresh.withdrawable(selfId) * 99n) / 100n;
+      if (wanted <= fee) throw new Error(`what you may withdraw now (${wanted} winston) does not cover the network's fee`);
+      const payment = this.poolCommittees.payment(this.cloud.log.events, wanted, this.poolBalances ?? new Map(), fee);
+      if (!payment || payment.winston <= 0n) throw new Error('no healthy pool key holds enough to pay a withdrawal yet');
+      const winston = payment.winston;
+      const signingKey = payment.key.formationId === this.poolMember.poolKey.formationId ? this.poolBlockKey : (await this.olderKeySigning(payment.key)).remoteKey;
+      const part = winston < wanted ? ` (part of ${EarningsEstimate.microAr(Number(wanted)).toFixed(3)} µAR: no one key holds it all; withdraw again for the rest)` : '';
+      this.view.setText('payoutStatus', `Asking the holders of pool key ${payment.key.address.slice(0, 8)}… to sign a withdrawal of ${EarningsEstimate.microAr(Number(winston)).toFixed(3)} µAR${part}…`);
+      const signed = await signingKey.signTransaction(PoolLedger.withdrawalTransaction({ memberId: selfId, wallet, winston, anchor, rewardWinston: fee }));
       await this.gateway.postTransaction(signed);
       this.view.setText('payoutStatus', `Sent ${EarningsEstimate.microAr(Number(winston)).toFixed(3)} µAR to ${wallet}: transaction ${signed.id}.`);
       this.view.log(`withdrew ${winston} winston to ${wallet} (transaction ${signed.id})`, 'good');
