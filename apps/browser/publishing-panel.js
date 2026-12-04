@@ -6,6 +6,7 @@ import { PublishingNode } from '../../src/network/publishing-node.js';
 import { ComputedVdfSteps, RecordedVdfSteps } from '../../src/blocks/vdf-info.js';
 import { PeerAccess } from '../../src/network/peers.js';
 import { BundledResources } from './resources.js';
+import { BrowserItemStorage } from '../../src/storage/browser-item-storage.js';
 
 export class PublishingPanel {
   /** The key blocks are signed with: this tab's wallet, or the cloud's pool key, signed by its holders (PoolPanel.poolBlockKey). */
@@ -14,11 +15,18 @@ export class PublishingPanel {
     return this.identity && this.identity.address === this.poolKeyAddress ? this.poolBlockKey ?? null : null;
   }
 
+  /** Where this browser's double-signing guards keep what each key signed (IndexedDB), shared by every guard in the tab. */
+  get signedBlocksStorage() {
+    this.signedBlocksStorageState ??= new BrowserItemStorage({ databaseName: 'weave-tab-miner.signed-blocks' });
+    return this.signedBlocksStorageState;
+  }
+
   /** The publishing half of this node, made once the gateway and stores exist. */
   get publishing() {
     this.publishingNode ??= new PublishingNode({
       gateway: this.gateway, chainStateStore: this.chainStateStore, rules: this.network.rules,
       log: (message, level) => this.view.log(message, level), onStatus: (text) => this.setPublishStatus(text),
+      signingGuardStorage: this.signedBlocksStorage,
     });
     return this.publishingNode;
   }

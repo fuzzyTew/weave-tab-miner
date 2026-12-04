@@ -11,8 +11,7 @@ import { ChainFollower } from '../blocks/chain-follower.js';
 import { BlockTimeHistory } from '../blocks/history.js';
 import { RewardHistory } from '../blocks/rewards.js';
 import { BlockSigner } from '../blocks/signer.js';
-import { DoubleSigningGuard } from '../blocks/signing-guard.js';
-import { BrowserItemStorage } from '../storage/browser-item-storage.js';
+import { DoubleSigningGuard, MemoryStorage } from '../blocks/signing-guard.js';
 import { TransactionPicker } from '../blocks/transaction-picker.js';
 import { NodeClient } from './node-client.js';
 import { PendingTransactionPool } from './pending-transactions.js';
@@ -31,7 +30,7 @@ export class PublishingNode {
    */
   constructor({
     gateway, chainStateStore = null, rules, log = () => {}, onStatus = () => {},
-    signingGuardStorage = new BrowserItemStorage({ databaseName: 'weave-tab-miner.signed-blocks' }),
+    signingGuardStorage = MemoryStorage.browserOrMemory(),
     postNodeCount = 8, maxCatchUpBlocks = 200, saveEveryBlocks = 10, maxCarriedTransactions = 300,
     accountReadTimeoutMs = 60_000, postTimeoutMs = 30_000,
   }) {
