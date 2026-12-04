@@ -209,10 +209,16 @@ class ServerMiner {
       save: this.store ? (entries) => this.store.save(this.options.address, entries) : undefined,
       runCollector: this.runCollector(),
       onPackProgress: (done, total) => process.stdout.write(`\rpacking: entropy ${done}/${total}`),
-      onSkip: (weaveByte, error) => console.error(`chunk at ${weaveByte} failed: ${error.message}`),
+      onSkip: (weaveByte, error) => {
+        this.skippedChunks = (this.skippedChunks ?? 0) + 1;
+        this.lastSkipReason = error.message.split('\n')[0].slice(0, 200);
+        console.error(`chunk at ${weaveByte} failed: ${error.message}`);
+      },
       onBatchHeld: ({ count, seconds }) => {
         this.packSeconds = (this.packSeconds ?? 0) + seconds;
+        this.heldSoFar = (this.heldSoFar ?? 0) + count;
         console.log(`\npacked and held ${count} chunks in ${seconds.toFixed(0)} s`);
+        this.reportFillProgress().catch((error) => console.error(`warn: progress not saved: ${error.message}`));
       },
     });
     if (this.options.sample) {
@@ -235,6 +241,18 @@ class ServerMiner {
     const started = performance.now();
     const { held } = await filler.fill({ partitionNumber: this.partitionNumber, partitionUpperBound: this.session.partitionUpperBound, wanted, randomFraction });
     this.fillSummary = { chunks: held, seconds: (performance.now() - started) / 1000, packSeconds: this.packSeconds ?? 0, randomFraction, partition: this.partitionNumber };
+  }
+
+  /**
+   * With --fill-only and a bucket, saves fill-reports/<writer>.progress.json after each batch:
+   * chunks held so far, packing seconds, chunks skipped and the last reason, so a launcher
+   * can show progress while the machine works (one small write a batch).
+   */
+  async reportFillProgress() {
+    const bucket = this.options.fillOnly ? this.store?.places.find((place) => place.kind === 's3') : null;
+    if (!bucket) return;
+    const progress = { chunks: this.heldSoFar ?? 0, packSeconds: this.packSeconds ?? 0, skipped: this.skippedChunks ?? 0, lastSkipReason: this.lastSkipReason ?? null, at: Date.now() };
+    await bucket.store.client.put(`${bucket.store.prefix}fill-reports/${bucket.store.writerId}.progress.json`, new TextEncoder().encode(JSON.stringify(progress)));
   }
 
   /**

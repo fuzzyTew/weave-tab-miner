@@ -250,7 +250,7 @@ export class FillLauncher {
         await this.hosts.check();
         if (this.now() - lastStatusAt >= this.statusEveryMs) {
           lastStatusAt = this.now();
-          this.log(`still filling: ${this.reports.size} of ${this.plan.machines} slices reported; stops by itself at ${this.maxHours} h`);
+          this.log(`still filling: ${this.reports.size} of ${this.plan.machines} slices reported; ${await this.progressSummary()}; stops by itself at ${this.maxHours} h`);
         }
       }
     } finally {
@@ -258,6 +258,24 @@ export class FillLauncher {
       this.log('every machine stopped');
     }
     return [...this.reports].map(([slice, report]) => ({ slice, ...report }));
+  }
+
+  /**
+   * What the machines' progress files (fill-reports/fill-<n>.progress.json, saved after each
+   * batch) say: chunks so far of those planned, and chunks no source had, with the latest
+   * reason; or that none has saved a batch yet (still starting, or failing before its first).
+   */
+  async progressSummary() {
+    const progress = [];
+    for (let slice = 0; slice < this.plan.machines; slice++) {
+      const body = await this.bucket.get(`${this.prefix}fill-reports/fill-${slice}.progress.json`).catch(() => null);
+      if (body) progress.push(JSON.parse(new TextDecoder().decode(body)));
+    }
+    if (!progress.length) return 'no machine has saved a batch yet';
+    const chunks = progress.reduce((total, entry) => total + entry.chunks, 0);
+    const skipped = progress.reduce((total, entry) => total + (entry.skipped ?? 0), 0);
+    const reason = progress.map((entry) => entry.lastSkipReason).find(Boolean);
+    return `${chunks.toLocaleString()} of ${(this.plan.machines * this.plan.chunksPerMachine).toLocaleString()} chunks so far${skipped ? `, ${skipped} not found (last: ${reason})` : ''}`;
   }
 
   async collectReports() {
