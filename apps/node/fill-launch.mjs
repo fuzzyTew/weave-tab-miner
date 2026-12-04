@@ -3,6 +3,7 @@
 import { S3Client } from '../../src/storage/s3-client.js';
 import { ConsensusConstants } from '../../src/core/constants.js';
 import { ArweaveGateway } from '../../src/network/gateway.js';
+import { ArweaveSources } from '../../src/network/arweave-sources.js';
 import { VastClient } from './vast-client.mjs';
 import { TerminalPrompt } from './terminal-prompt.mjs';
 import { AccountBackup } from '../../src/group/account-backup.js';
@@ -230,12 +231,12 @@ export class LauncherAccount {
    * The page's account (AccountBackup), opened from its passphrase, as the launcher's
    * memory: its buckets give the bucket, endpoint and keys, and its `fillLauncher` field
    * ({ hosts, address, vastApiKey }) what the launcher was told before. The page passes the
-   * field on unchanged when it backs the account up again. `backup` and `gateway` find and
-   * send it; `sharedWallet()` resolves the key that signs a new copy (any key may: the
+   * field on unchanged when it backs the account up again. `backup` and `sources`
+   * (ArweaveSources) find and send it; `sharedWallet()` resolves the key that signs a new copy (any key may: the
    * copy is sealed).
    */
-  constructor({ backup = new AccountBackup(), gateway, sharedWallet }) {
-    Object.assign(this, { backup, gateway, sharedWallet });
+  constructor({ backup = new AccountBackup(), sources, sharedWallet }) {
+    Object.assign(this, { backup, sources, sharedWallet });
     this.derived = null;
     this.account = null;
   }
@@ -246,7 +247,7 @@ export class LauncherAccount {
     if (!passphrase) return false;
     console.log('opening the account (a few seconds)…');
     this.derived = await this.backup.derive(passphrase);
-    this.account = (await this.backup.fetchNewest(this.derived, this.gateway)).account;
+    this.account = (await this.sources.request((gateway) => this.backup.fetchNewest(this.derived, gateway))).account;
     console.log(`opened: ${this.account.buckets?.length ?? 0} bucket(s)${this.account.fillLauncher ? ', and what this launcher was told before' : ''}`);
     return true;
   }
@@ -343,14 +344,24 @@ export class FillLauncherCommand {
    * random whole one, below the newest `recentPartitionsSkipped` (the newest is still
    * growing, and mining reads only below the partition upper bound, which trails the weave).
    */
-  static async choosePartition({ bucket, prefix, currentBlock, random = Math.random, recentPartitionsSkipped = 2 }) {
+  static async choosePartition({ bucket, prefix, currentBlock, knownWeaveSize = null, random = Math.random, recentPartitionsSkipped = 2, log = console.log }) {
     const { keys } = await bucket.list({ prefix: `${prefix}fill-reports/` }).catch(() => ({ keys: [] }));
     for (const key of keys) {
       const body = await bucket.get(key).catch(() => null);
       const partition = body ? JSON.parse(new TextDecoder().decode(body)).partition : undefined;
       if (Number.isSafeInteger(partition)) return { partition, why: 'the one this bucket\'s earlier fills used' };
     }
-    const wholePartitions = Number(BigInt((await currentBlock()).weave_size) / ConsensusConstants.PARTITION_SIZE) - recentPartitionsSkipped;
+    // The weave only grows, so when the current block cannot be had (a network that blocks
+    // it), a size it had once (`knownWeaveSize`, the saved sample block's) still bounds a choice.
+    let weaveSize;
+    try {
+      weaveSize = BigInt((await currentBlock()).weave_size);
+    } catch (error) {
+      if (knownWeaveSize === null) throw error;
+      log(`the current block could not be read (${error.message.split('\n').slice(1).join('; ')}); choosing among partitions the weave already had`);
+      weaveSize = BigInt(knownWeaveSize);
+    }
+    const wholePartitions = Number(weaveSize / ConsensusConstants.PARTITION_SIZE) - recentPartitionsSkipped;
     if (wholePartitions < 1) throw new Error('the weave is too small to pick a partition from');
     return { partition: Math.floor(random() * wholePartitions), why: `chosen at random among partitions 0 to ${wholePartitions - 1}` };
   }
@@ -391,7 +402,8 @@ export class FillLauncherCommand {
   static async main(argv, processEnv = process.env, prompt = new TerminalPrompt()) {
     try {
       const options = FillLauncherCommand.parse(argv);
-      const account = new LauncherAccount({ gateway: new ArweaveGateway(), sharedWallet: async () => ArweaveWallet.fromJwk(JSON.parse(await readFile(new URL('../../data/public-key.json', import.meta.url), 'utf8')).jwk) });
+      const sources = new ArweaveSources({ gateway: new ArweaveGateway(), log: (message) => console.log(`sources: ${message}`) });
+      const account = new LauncherAccount({ sources, sharedWallet: async () => ArweaveWallet.fromJwk(JSON.parse(await readFile(new URL('../../data/public-key.json', import.meta.url), 'utf8')).jwk) });
       const typed = { ...processEnv };
       if (prompt.interactive && await account.open(prompt)) await account.applyTo(options, typed, prompt);
       const env = await FillLauncherCommand.complete(options, typed, prompt);
@@ -403,7 +415,8 @@ export class FillLauncherCommand {
       for (const [name, value] of Object.entries(bucketEnv)) if (!value) throw new Error(`${name} must be set`);
       const bucket = new S3Client({ endpoint: env.WEAVE_S3_ENDPOINT, bucket: bucketName, region: bucketEnv.WEAVE_S3_REGION, accessKeyId: env.AWS_ACCESS_KEY_ID, secretAccessKey: env.AWS_SECRET_ACCESS_KEY });
       if (options.partition === null) {
-        const { partition, why } = await FillLauncherCommand.choosePartition({ bucket, prefix, currentBlock: () => new ArweaveGateway().currentBlock() });
+        const sample = JSON.parse(await readFile(new URL('../../data/sample-block.json', import.meta.url), 'utf8'));
+        const { partition, why } = await FillLauncherCommand.choosePartition({ bucket, prefix, currentBlock: () => sources.request((gateway) => gateway.currentBlock()), knownWeaveSize: sample.weave_size });
         options.partition = String(partition);
         console.log(`partition ${partition}: ${why} (give --partition to choose)`);
       }

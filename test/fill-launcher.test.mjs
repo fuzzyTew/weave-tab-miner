@@ -106,6 +106,8 @@ class FillLauncherTest extends TestCase {
     const again = await FillLauncherCommand.choosePartition({ bucket: filled, prefix: 'weave/', currentBlock: weave });
     this.report('a new bucket gets a random whole partition, never the newest two', fresh.partition === 7, fresh.why);
     this.report('a bucket filled before keeps its partition', again.partition === 3, again.why);
+    const blocked = await FillLauncherCommand.choosePartition({ bucket: empty, prefix: 'weave/', currentBlock: async () => { throw new Error('no gateway succeeded\nGET x: TypeError: fetch failed'); }, knownWeaveSize: String(5n * 3_600_000_000_000n), random: () => 0.999, log: () => {} });
+    this.report('when the current block cannot be read, a weave size known before still bounds the choice', blocked.partition === 2, blocked.why);
 
     // The page's account, opened by passphrase, fills in the bucket and keys, and keeps what was typed for next time.
     const backup = new AccountBackup({ iterations: 1000 }); // few rounds: the test is about the flow, not the strength
@@ -116,7 +118,7 @@ class FillLauncherTest extends TestCase {
     const onlyPages = { taggedIds: async () => ['backup-1'], dataBytesFromEach: async () => [{ gatewayUrl: 'https://one.test', bytes: new TextEncoder().encode('<html><body>blocked by a firewall</body></html>') }, { gatewayUrl: 'https://two.test', error: 'TypeError: fetch failed' }] };
     const why = await backup.fetchNewest(derived, onlyPages).then(() => 'opened', (error) => error.message);
     this.report('when no copy opens, it says what each gateway gave', /one\.test: \d+ bytes of text/.test(why) && /two\.test: TypeError/.test(why), why);
-    const account = new LauncherAccount({ backup, gateway, sharedWallet: async () => null });
+    const account = new LauncherAccount({ backup, sources: { request: (action) => action(gateway) }, sharedWallet: async () => null });
     const answers = ['test passphrase words', 'y'];
     const accountPrompt = { interactive: true, ask: async () => answers.shift() ?? '', confirm: async () => true };
     const quiet = console.log;
@@ -138,7 +140,7 @@ class FillLauncherTest extends TestCase {
     const nextEnv = {};
     await account.applyTo(nextTime, nextEnv, accountPrompt);
     this.report('next time it is filled in from the account', nextTime.hosts === 'vast' && nextEnv.VAST_API_KEY === 'vast-key');
-    const bare = new LauncherAccount({ backup, gateway, sharedWallet: async () => null });
+    const bare = new LauncherAccount({ backup, sources: { request: (action) => action(gateway) }, sharedWallet: async () => null });
     bare.account = { memberKey: 'b'.repeat(64), keyShares: {}, buckets: [] };
     const typedBucket = bare.wanted({ store: 's3://other/weave', hosts: 'akash', address: null }, { AWS_ACCESS_KEY_ID: 'k2', AWS_SECRET_ACCESS_KEY: 's2', WEAVE_S3_ENDPOINT: 'https://s3.us-east-005.backblazeb2.com' });
     this.report('a bucket typed in, that the account lacks, is kept in the page\'s shape, so the page connects it too', typedBucket.changed && typedBucket.buckets[0]?.bucket === 'other' && typedBucket.buckets[0].keyId === 'k2' && typedBucket.buckets[0].region === 'us-east-005' && typedBucket.buckets[0].rememberKey);
