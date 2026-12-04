@@ -1,7 +1,8 @@
 // apps/browser/threshold-engine-loader.js — fetches the threshold engine (vendor/threshold-
-// cggmp24, 3.2 MB of WebAssembly) only when this tab takes part in a pool key, and makes its
-// primes in a worker so the page stays responsive through minutes of work.
+// cggmp24, 3.2 MB of WebAssembly) only when this tab takes part in a pool key, and runs its
+// slow work (primes, key making, signing rounds) in workers so the page stays responsive.
 import { Cggmp24Engine } from '../../src/threshold/cggmp24-engine.js';
+import { WorkerSessionHost } from '../../src/threshold/session-hosts.js';
 
 export class ThresholdEngineLoader {
   /**
@@ -26,45 +27,57 @@ export class ThresholdEngineLoader {
     return location.protocol === 'file:' ? ThresholdEngineLoader.PUBLISHED_BASE : new URL('engine/', location.href).href;
   }
 
-  /** The engine on this thread (for key making and signing), loaded once. */
+  /**
+   * The engine, loaded once: on this thread for the quick calls, with its protocol
+   * sessions (key making and signing rounds) in a worker of their own.
+   */
   engine() {
     this.loading ??= (async () => {
       const glue = await import(new URL(ThresholdEngineLoader.GLUE, this.baseUrl).href);
       const response = await fetch(new URL(ThresholdEngineLoader.WASM, this.baseUrl));
       if (!response.ok) throw new Error(`the threshold engine could not be fetched from ${this.baseUrl}: HTTP ${response.status}`);
-      return Cggmp24Engine.fromModule(glue, new Uint8Array(await response.arrayBuffer()));
+      return Cggmp24Engine.fromModule(glue, new Uint8Array(await response.arrayBuffer()), { sessions: this.sessionHost() });
     })();
     this.loading.catch(() => { this.loading = null; }); // a later call tries again
     return this.loading;
   }
 
   /**
-   * Makes this member's primes in a worker of their own (a few minutes of one core), and
-   * resolves them as the engine's JSON text. The worker loads the engine itself, from the
-   * same place.
+   * A WorkerSessionHost over a new worker that loads the engine itself, from the same place
+   * (the browser's cache usually answers its fetch). The worker's code is
+   * WorkerSessionHost.workerMain's own text, since the single-file page serves no library
+   * files to import.
    */
-  makePrimes() {
+  sessionHost() {
+    const glueUrl = new URL(ThresholdEngineLoader.GLUE, this.baseUrl).href;
+    const wasmUrl = new URL(ThresholdEngineLoader.WASM, this.baseUrl).href;
     const source = `
-      const base = ${JSON.stringify(this.baseUrl)};
-      const glue = await import(new URL(${JSON.stringify(ThresholdEngineLoader.GLUE)}, base).href);
-      const response = await fetch(new URL(${JSON.stringify(ThresholdEngineLoader.WASM)}, base));
-      if (!response.ok) throw new Error('the threshold engine could not be fetched: HTTP ' + response.status);
-      glue.initSync({ module: new Uint8Array(await response.arrayBuffer()) });
-      postMessage({ primes: glue.generatePrimes() });
+      const workerMain = ${String(WorkerSessionHost.workerMain)};
+      workerMain((async () => {
+        const glue = await import(${JSON.stringify(glueUrl)});
+        const response = await fetch(${JSON.stringify(wasmUrl)});
+        if (!response.ok) throw new Error('the threshold engine could not be fetched: HTTP ' + response.status);
+        glue.initSync({ module: new Uint8Array(await response.arrayBuffer()) });
+        return glue;
+      })(), self);
     `;
     const url = URL.createObjectURL(new Blob([source], { type: 'text/javascript' }));
     const worker = new Worker(url, { type: 'module' });
-    return new Promise((resolve, reject) => {
-      worker.onmessage = ({ data }) => {
-        worker.terminate();
-        URL.revokeObjectURL(url);
-        resolve(data.primes);
-      };
-      worker.onerror = (event) => {
-        worker.terminate();
-        URL.revokeObjectURL(url);
-        reject(new Error(`the primes worker failed: ${event.message || 'no reason given'}`));
-      };
-    });
+    URL.revokeObjectURL(url);
+    return new WorkerSessionHost({ worker });
+  }
+
+  /**
+   * Makes this member's primes (a few minutes of one core) in a worker of its own, so
+   * key making and signing are not held up behind them, and resolves them as the
+   * engine's JSON text.
+   */
+  async makePrimes() {
+    const host = this.sessionHost();
+    try {
+      return await host.call('generatePrimes', []);
+    } finally {
+      host.terminate();
+    }
   }
 }

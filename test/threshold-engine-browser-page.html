@@ -1,10 +1,12 @@
 <!doctype html>
-<!-- test/threshold-engine-browser-page.html — loads the threshold engine through ThresholdEngineLoader, as a pool member's tab does, and reports the fixture key share's public key. -->
+<!-- test/threshold-engine-browser-page.html — loads the threshold engine through ThresholdEngineLoader, as a pool member's tab does, reports the fixture key share's public key, and runs key generation among three parties in the engine's worker. -->
 <meta charset="utf-8">
 <title>threshold engine in the browser</title>
 <script type="module">
   import { ThresholdEngineLoader } from '../apps/browser/threshold-engine-loader.js';
   import { Bytes } from '../src/core/bytes.js';
+  import { ProtocolDriver } from '../src/threshold/protocol-driver.js';
+  import { MemoryTransportHub } from '../src/threshold/transports.js';
 
   /** Loads the engine from the repository's vendor folder and reads one fixture share's key. */
   class EnginePage {
@@ -12,7 +14,23 @@
       const loader = new ThresholdEngineLoader({ baseUrl: new URL('../vendor/threshold-cggmp24/', location.href).href });
       const engine = await loader.engine();
       const fixtures = await (await fetch('fixtures/threshold-shares.json')).json();
-      window.result = { publicKey: Bytes.toHex(engine.publicKeyOf(fixtures.shares[0])), expected: fixtures.publicKey };
+      const keygen = await EnginePage.keygenInWorker(engine);
+      window.result = { publicKey: Bytes.toHex(engine.publicKeyOf(fixtures.shares[0])), expected: fixtures.publicKey, ...keygen };
+    }
+
+    /**
+     * Three parties' key generation (the part of key making after primes and auxiliary
+     * info, which need minutes of primes first), all through the engine's sessions;
+     * resolves how many gave an output and where the sessions ran.
+     */
+    static async keygenInWorker(engine) {
+      const hub = new MemoryTransportHub();
+      const id = new TextEncoder().encode(`/keygen/browser-test/${Date.now()}`);
+      const outputs = await Promise.all([0, 1, 2].map(async (partyIndex) => ProtocolDriver.run({
+        machine: await engine.sessions.machine('keygen', [id, partyIndex, 3, 2]),
+        transport: hub.connect(partyIndex), timeoutMs: 60_000,
+      })));
+      return { keygenOutputs: outputs.filter(Boolean).length, sessionHost: engine.sessions.constructor.name };
     }
   }
 
