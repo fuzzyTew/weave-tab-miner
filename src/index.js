@@ -113,6 +113,7 @@ export * from './storage/chunk-store-set.js';
 export * from './storage/memory-chunk-store.js';
 export * from './storage/run-collector.js';
 export * from './storage/s3-chunk-store.js';
+export * from './storage/slice-claims.js';
 export * from './storage/s3-client.js';
 export * from './storage/saved-chunk-index.js';
 export * from './storage/storage-allowance.js';

@@ -5,7 +5,7 @@
 //                       [--vdf server|local|replay] [--sample data/sample-block.json]
 //                       [--stub-randomx] [--test-ease 1000000000] [--aim-at-held]
 //                       [--store /path/to/folder | s3://bucket/prefix]... [--run-buffer GiB] [--medium nvme|hard-drive|usb-flash|disc-library]
-//                       [--fill-only] [--fill-start 0.25]
+//                       [--fill-only] [--fill-start 0.25 | --fill-slices 8]
 //
 // --keyfile is an Arweave wallet (JWK JSON): it mines for the wallet's address and, with live
 // VDF steps and no test options, turns each solution into a block, signs it and posts it to
@@ -30,7 +30,9 @@
 // seconds, rates, the bucket's upload rate), and exits without mining: one machine of a fill
 // launcher (fill-launcher.mjs). --fill-start (0 to 1) is where in the partition's buckets
 // the fill begins, so machines given different starts fill different slices; without it a
-// random start.
+// random start. --fill-slices N instead claims a free slice of N through the bucket
+// (SliceClaims), and writes as fill-<slice>: identical machines (copies of one container) then
+// fill different slices with nothing set apart; with every slice done or held it fills nothing.
 // --store keeps packed chunks in that folder (FileChunkStore), so they outlast the run and
 // can live on any drive; without it they are held in memory for this run only. An s3://
 // store keeps them in an S3-compatible bucket (S3ChunkStore: AWS, Backblaze B2, R2). Give
@@ -45,11 +47,12 @@
 // --medium plans reads for that kind of drive (StorageMedium presets, positions in weave
 // order as the store keeps them); without it, read times are measured as mining goes.
 import { readFileSync } from 'node:fs';
-import { homedir } from 'node:os';
+import { homedir, hostname } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Bytes } from '../../src/core/bytes.js';
 import { ConsensusConstants } from '../../src/core/constants.js';
+import { SliceClaims } from '../../src/storage/slice-claims.js';
 import { Replica29Layout, StubEntropySource } from '../../src/mining/packing.js';
 import { MiningIdentity } from '../../src/mining/identity.js';
 import { StubH0Hasher } from '../../src/mining/mining-math.js';
@@ -82,7 +85,7 @@ class CommandLineOptions {
   /**
    * `--name value` pairs and bare `--flag`s, with defaults.
    */
-  static DEFAULTS = { partition: null, chunks: '8', vdf: 'server', sample: null, testEase: '1', aimAtHeld: false, stubRandomx: false, address: null, keyfile: null, localnet: null, readBudget: null, state: join(homedir(), '.weave-tab-miner'), store: [], medium: null, runBuffer: '0', fillOnly: false, fillStart: null };
+  static DEFAULTS = { partition: null, chunks: '8', vdf: 'server', sample: null, testEase: '1', aimAtHeld: false, stubRandomx: false, address: null, keyfile: null, localnet: null, readBudget: null, state: join(homedir(), '.weave-tab-miner'), store: [], medium: null, runBuffer: '0', fillOnly: false, fillStart: null, fillSlices: null };
 
   static parse(argv) {
     const options = { ...CommandLineOptions.DEFAULTS };
@@ -178,7 +181,28 @@ class ServerMiner {
     if (this.storage.chunkCount) console.log(`restored ${this.storage.chunkCount} packed chunks from ${this.store.places.map((place) => place.name).join(', ')}`);
   }
 
+  /**
+   * With --fill-slices, claims a free slice through the bucket and takes its start and
+   * writer name; resolves false when every slice is done or held (nothing to fill).
+   */
+  async claimSlice() {
+    if (this.options.fillSlices === null) return true;
+    const bucket = this.store?.places.find((place) => place.kind === 's3');
+    if (!bucket) throw new Error('--fill-slices needs a bucket among the stores');
+    const sliceCount = Number(this.options.fillSlices);
+    const slice = await new SliceClaims({ bucket: bucket.store.client, prefix: bucket.store.prefix, sliceCount }).claim(hostname());
+    if (slice === null) {
+      console.log(`every one of the ${sliceCount} slices is done or held by another machine: nothing to fill`);
+      return false;
+    }
+    bucket.store.useWriter(`fill-${slice}`);
+    this.options.fillStart = String(slice / sliceCount);
+    console.log(`claimed slice ${slice} of ${sliceCount}`);
+    return true;
+  }
+
   async holdChunks() {
+    if (!(await this.claimSlice())) return;
     await this.restoreChunks();
     const filler = new ChunkFiller({
       gateway: this.gateway, network: this.network, identity: this.identity, entropySource: this.entropySource, storage: this.storage,
@@ -220,7 +244,8 @@ class ServerMiner {
    * without needing the machine's log.
    */
   async reportFill() {
-    const summary = this.fillSummary ?? { chunks: 0, seconds: 0, packSeconds: 0 };
+    if (!this.fillSummary) return; // nothing was filled (every slice taken, or a sample block)
+    const summary = this.fillSummary;
     const mebibytes = (summary.chunks * ConsensusConstants.DATA_CHUNK_SIZE) / 2 ** 20;
     const bucket = this.store?.places.find((place) => place.kind === 's3');
     const upload = bucket?.store.client.transfers.summary('up') ?? null;

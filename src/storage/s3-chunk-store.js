@@ -31,9 +31,15 @@ export class S3ChunkStore extends BucketedChunkStore {
    */
   constructor({ client, prefix = '', concurrency = 8, runBuckets = 64, writerId = 'main', log = () => {} }) {
     super({ log });
-    if (!/^[A-Za-z0-9_-]+$/.test(writerId)) throw new Error(`a writer id is letters, digits, _ and -, not ${JSON.stringify(writerId)}`);
-    Object.assign(this, { client, prefix: S3ChunkStore.folder(prefix), concurrency, runBuckets, writerId });
+    Object.assign(this, { client, prefix: S3ChunkStore.folder(prefix), concurrency, runBuckets });
+    this.useWriter(writerId);
     this.runIndexes = new Map(); // address -> BucketSet of run numbers written whole
+  }
+
+  /** Writes this store's index pages as `writerId` from now on (a machine that learns its name late: SliceClaims). */
+  useWriter(writerId) {
+    if (!/^[A-Za-z0-9_-]+$/.test(writerId)) throw new Error(`a writer id is letters, digits, _ and -, not ${JSON.stringify(writerId)}`);
+    this.writerId = writerId;
   }
 
   /** A prefix as a folder: "weave" and "weave/" are one folder (so the page and the Node miner find each other's chunks); "" is the bucket's top. */
