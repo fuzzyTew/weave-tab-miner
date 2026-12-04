@@ -5,6 +5,7 @@
 //                       [--vdf server|local|replay] [--sample data/sample-block.json]
 //                       [--stub-randomx] [--test-ease 1000000000] [--aim-at-held]
 //                       [--store /path/to/folder | s3://bucket/prefix]... [--run-buffer GiB] [--medium nvme|hard-drive|usb-flash|disc-library]
+//                       [--fill-only] [--fill-start 0.25]
 //
 // --keyfile is an Arweave wallet (JWK JSON): it mines for the wallet's address and, with live
 // VDF steps and no test options, turns each solution into a block, signs it and posts it to
@@ -25,6 +26,11 @@
 // --run-buffer GiB holds packed chunks in memory until each run of consecutive chunks is
 // whole, so a bucket store writes it in one request (B2 throttles many small writes); a whole
 // partition takes 16 GiB, less lets some runs go as single chunks. Default 0: off.
+// --fill-only fetches, packs and saves --chunks, prints a FILL-SUMMARY line of JSON (chunks,
+// seconds, rates, the bucket's upload rate), and exits without mining: one machine of a fill
+// launcher (fill-launcher.mjs). --fill-start (0 to 1) is where in the partition's buckets
+// the fill begins, so machines given different starts fill different slices; without it a
+// random start.
 // --store keeps packed chunks in that folder (FileChunkStore), so they outlast the run and
 // can live on any drive; without it they are held in memory for this run only. An s3://
 // store keeps them in an S3-compatible bucket (S3ChunkStore: AWS, Backblaze B2, R2). Give
@@ -76,7 +82,7 @@ class CommandLineOptions {
   /**
    * `--name value` pairs and bare `--flag`s, with defaults.
    */
-  static DEFAULTS = { partition: null, chunks: '8', vdf: 'server', sample: null, testEase: '1', aimAtHeld: false, stubRandomx: false, address: null, keyfile: null, localnet: null, readBudget: null, state: join(homedir(), '.weave-tab-miner'), store: [], medium: null, runBuffer: '0' };
+  static DEFAULTS = { partition: null, chunks: '8', vdf: 'server', sample: null, testEase: '1', aimAtHeld: false, stubRandomx: false, address: null, keyfile: null, localnet: null, readBudget: null, state: join(homedir(), '.weave-tab-miner'), store: [], medium: null, runBuffer: '0', fillOnly: false, fillStart: null };
 
   static parse(argv) {
     const options = { ...CommandLineOptions.DEFAULTS };
@@ -180,7 +186,10 @@ class ServerMiner {
       runCollector: this.runCollector(),
       onPackProgress: (done, total) => process.stdout.write(`\rpacking: entropy ${done}/${total}`),
       onSkip: (weaveByte, error) => console.error(`chunk at ${weaveByte} failed: ${error.message}`),
-      onBatchHeld: ({ count, seconds }) => console.log(`\npacked and held ${count} chunks in ${seconds.toFixed(0)} s`),
+      onBatchHeld: ({ count, seconds }) => {
+        this.packSeconds = (this.packSeconds ?? 0) + seconds;
+        console.log(`\npacked and held ${count} chunks in ${seconds.toFixed(0)} s`);
+      },
     });
     if (this.options.sample) {
       // The saved block's two chunks, from its own proofs, unless the store has them already.
@@ -198,7 +207,22 @@ class ServerMiner {
       console.log('every --store is at its ?target=; nothing more to fetch');
       return;
     }
-    await filler.fill({ partitionNumber: this.partitionNumber, partitionUpperBound: this.session.partitionUpperBound, wanted });
+    const randomFraction = this.options.fillStart === null ? Math.random() : Number(this.options.fillStart);
+    const started = performance.now();
+    const { held } = await filler.fill({ partitionNumber: this.partitionNumber, partitionUpperBound: this.session.partitionUpperBound, wanted, randomFraction });
+    this.fillSummary = { chunks: held, seconds: (performance.now() - started) / 1000, packSeconds: this.packSeconds ?? 0, randomFraction, partition: this.partitionNumber };
+  }
+
+  /**
+   * One JSON line a launcher can read from a machine's log: chunks filled, wall and packing
+   * seconds, MiB a second overall, and the bucket's recent upload rate (TransferStats).
+   */
+  printFillSummary() {
+    const summary = this.fillSummary ?? { chunks: 0, seconds: 0, packSeconds: 0 };
+    const mebibytes = (summary.chunks * ConsensusConstants.DATA_CHUNK_SIZE) / 2 ** 20;
+    const bucket = this.store?.places.find((place) => place.kind === 's3');
+    const upload = bucket?.store.client.transfers.summary('up') ?? null;
+    console.log(`FILL-SUMMARY ${JSON.stringify({ ...summary, mebibytesPerSecond: summary.seconds ? mebibytes / summary.seconds : 0, bucketUploadBytesPerSecond: upload?.bytesPerSecond ?? null, bucketUploadFailures: upload?.failures ?? null })}`);
   }
 
   makeMiner() {
@@ -343,6 +367,10 @@ class ServerMiner {
   async run() {
     await this.loadBlock();
     await this.holdChunks();
+    if (this.options.fillOnly) {
+      this.printFillSummary();
+      return;
+    }
     const seconds = SolutionOdds.expectedSecondsPerSolution({ storage: this.storage, partitionNumbers: this.storage.partitionsToMine(this.partitionNumber), session: this.session });
     console.log(`block ${this.session.height}; holding ${this.storage.byteCount} bytes for ${this.identity.address}; expected wait ${(seconds / 31_557_600).toExponential(2)} years`);
     const blocker = this.publishBlocker();
