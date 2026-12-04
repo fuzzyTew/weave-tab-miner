@@ -136,34 +136,36 @@ export class DataItem {
 
 export class UploadBudget {
   /**
-   * Bytes a device may send in each rolling day, counted in `storage` (getItem/setItem,
-   * kept across visits), so uploads stay far under a provider's limit even when a page is
-   * reopened many times. Turbo now blocks an uploader for good past its free tier's limit
-   * (about 10 MB, as the user found), so the default is a tenth of that.
+   * Bytes a device may send to a provider, counted in `storage` (getItem/setItem, kept
+   * across visits). Turbo's free tier now blocks an uploader for good past a limit of about
+   * 10 MB in all (as the user found), so by default this counts every upload ever, not per
+   * day, and allows a tenth of that: room for account backups (a few KiB, renewed only when
+   * new key shares arrive) and small records. `windowMs` (Infinity: forever) lets a
+   * provider with a rolling limit count only recent uploads.
    */
-  constructor({ storage, bytesPerDay = 1024 * 1024, now = () => Date.now(), key = 'weave-tab-miner.upload-budget' }) {
-    Object.assign(this, { storage, bytesPerDay, now, key });
+  constructor({ storage, bytesAllowed = 1024 * 1024, windowMs = Infinity, now = () => Date.now(), key = 'weave-tab-miner.upload-budget' }) {
+    Object.assign(this, { storage, bytesAllowed, windowMs, now, key });
   }
 
-  /** The uploads within the last day: [{ at, bytes }]. */
-  recent() {
+  /** The uploads counted: [{ at, bytes }]. */
+  counted() {
     try {
-      return JSON.parse(this.storage.getItem(this.key) ?? '[]').filter(({ at }) => this.now() - at < 86_400_000);
+      return JSON.parse(this.storage.getItem(this.key) ?? '[]').filter(({ at }) => this.now() - at < this.windowMs);
     } catch {
       return [];
     }
   }
 
-  /** Bytes still allowed today. */
+  /** Bytes still allowed. */
   remaining() {
-    return this.bytesPerDay - this.recent().reduce((total, { bytes }) => total + bytes, 0);
+    return this.bytesAllowed - this.counted().reduce((total, { bytes }) => total + bytes, 0);
   }
 
-  /** Counts `bytes` against today's budget, or throws (sending nothing) when they do not fit. */
+  /** Counts `bytes` against the budget, or throws (sending nothing) when they do not fit. */
   spend(bytes) {
     const left = this.remaining();
-    if (bytes > left) throw new Error(`not sent: ${bytes} bytes would pass this device's upload budget (${left} of ${this.bytesPerDay} bytes left today), kept far under the provider's limit`);
-    this.storage.setItem(this.key, JSON.stringify([...this.recent(), { at: this.now(), bytes }]));
+    if (bytes > left) throw new Error(`not sent: ${bytes} bytes would pass this device's upload budget (${left} of ${this.bytesAllowed} bytes left), kept far under the provider's limit`);
+    this.storage.setItem(this.key, JSON.stringify([...this.counted(), { at: this.now(), bytes }]));
   }
 }
 
