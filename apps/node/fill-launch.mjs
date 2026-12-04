@@ -179,6 +179,35 @@ export class AkashHosts {
   }
 }
 
+export class BillingClock {
+  /**
+   * Stamps each line of a billed run with the local time, how long it has run, and about
+   * what it has cost at `dollarsPerHour` (null when the hosts bill in another currency):
+   * "16:15:02 (up 12m 03s, about $0.04) …". `now` is the clock.
+   */
+  constructor({ dollarsPerHour = null, now = () => Date.now() } = {}) {
+    Object.assign(this, { dollarsPerHour, now });
+    this.startedAt = now();
+  }
+
+  /** Milliseconds since the run started. */
+  get elapsedMs() {
+    return this.now() - this.startedAt;
+  }
+
+  static duration(milliseconds) {
+    const seconds = Math.floor(milliseconds / 1000);
+    const [hours, minutes] = [Math.floor(seconds / 3600), Math.floor((seconds % 3600) / 60)];
+    return `${hours ? `${hours}h ` : ''}${hours || minutes ? `${minutes}m ` : ''}${String(seconds % 60).padStart(2, '0')}s`;
+  }
+
+  stamp(message) {
+    const time = new Date(this.now()).toTimeString().slice(0, 8);
+    const cost = this.dollarsPerHour === null ? '' : `, about $${((this.dollarsPerHour * this.elapsedMs) / 3_600_000).toFixed(2)}`;
+    return `${time} (up ${BillingClock.duration(this.elapsedMs)}${cost}) ${message}`;
+  }
+}
+
 export class FillLauncher {
   /**
    * Fills `plan` with machines from `hosts` (VastHosts, AkashHosts: offer, start, check,
@@ -187,29 +216,46 @@ export class FillLauncher {
    * `maxHours` pass; then stops every machine. Refuses to start when the hosts' worst case
    * passes `maxDollars` (hosts that price in another currency cap spending themselves).
    * `pollMs` paces the watching; `now` and `sleep` are the clock (tests scale time down).
+   * Every line is stamped by a BillingClock (time, time up, cost so far), and a line every
+   * `statusEveryMs` says it is still waiting, since the machines bill by time.
    */
-  constructor({ hosts, bucket, prefix, plan, script, maxDollars, maxHours, pollMs = 15_000, now = () => Date.now(), sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)), log = console.log }) {
-    Object.assign(this, { hosts, bucket, prefix, plan, script, maxDollars, maxHours, pollMs, now, sleep, log });
+  constructor({ hosts, bucket, prefix, plan, script, maxDollars, maxHours, pollMs = 15_000, statusEveryMs = 5 * 60_000, now = () => Date.now(), sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)), log = console.log }) {
+    Object.assign(this, { hosts, bucket, prefix, plan, script, maxDollars, maxHours, pollMs, statusEveryMs, now, sleep });
+    this.print = log;
+    this.clock = new BillingClock({ now });
     this.reports = new Map(); // slice -> report
+  }
+
+  /** A line, stamped with the time, time up and cost so far. */
+  log(message) {
+    this.print(this.clock.stamp(message));
   }
 
   /** Starts the machines (after `offered`, the hosts' offer the person approved), watches, stops them all; resolves the reports by slice. */
   async run(offered) {
     if (offered.dollarsCap !== null && offered.dollarsCap > this.maxDollars) throw new Error(`the worst case, $${offered.dollarsCap.toFixed(2)}, passes the cap of $${this.maxDollars}`);
-    const startedAt = this.now();
+    this.clock = new BillingClock({ dollarsPerHour: offered.dollarsPerHour, now: this.now });
+    // The hosts' own lines (rented, destroyed, failed) are stamped the same way.
+    this.hosts.log = (message) => this.log(message);
+    let lastStatusAt = this.now();
     try {
       await this.hosts.start(this.plan, this.script);
       while (this.reports.size < this.plan.machines) {
-        if (this.now() - startedAt > this.maxHours * 3_600_000) {
+        if (this.clock.elapsedMs > this.maxHours * 3_600_000) {
           this.log(`the ${this.maxHours} h limit is reached with ${this.reports.size} of ${this.plan.machines} slices filled`);
           break;
         }
         await this.sleep(this.pollMs);
         await this.collectReports();
         await this.hosts.check();
+        if (this.now() - lastStatusAt >= this.statusEveryMs) {
+          lastStatusAt = this.now();
+          this.log(`still filling: ${this.reports.size} of ${this.plan.machines} slices reported; stops by itself at ${this.maxHours} h`);
+        }
       }
     } finally {
       await this.hosts.stopAll();
+      this.log('every machine stopped');
     }
     return [...this.reports].map(([slice, report]) => ({ slice, ...report }));
   }

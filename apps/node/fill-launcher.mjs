@@ -2,7 +2,8 @@
 // (rented here through its API) or Akash Network (a deployment file to deploy in Akash Console):
 // every machine runs one script and claims its own slice of the partition through the bucket;
 // the launcher watches their reports there and stops every machine when all are in, or when
-// the time cap is reached.
+// the time cap is reached. Each line it prints carries the time, how long the machines have
+// run, and about what they have cost so far.
 //
 //   VAST_API_KEY=… AWS_ACCESS_KEY_ID=… AWS_SECRET_ACCESS_KEY=… WEAVE_S3_ENDPOINT=https://s3.<region>.backblazeb2.com \
 //   node apps/node/fill-launcher.mjs --store s3://bucket/weave --address <43 chars> [--partition N] \

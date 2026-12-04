@@ -70,6 +70,11 @@ class FillLauncherTest extends TestCase {
     const reports = await mixed.launcher.run(mixedOffer);
     this.report('the cheapest offers are rented, one per machine', mixed.hosts.machines.map((machine) => machine.offer.id).join() === '101,102,100');
     this.report('a report in the bucket counts its slice; the time cap ends the wait for the rest', reports.length === 1 && reports[0].slice === 0 && reports[0].chunks === 4000);
+    const lines = [];
+    const stamped = FillLauncherTest.launcher({ prices: [0.6], behaviour: () => 'hang', machines: 1, maxDollars: 2, maxHours: 0.5 });
+    stamped.launcher.print = (line) => lines.push(line);
+    await stamped.launcher.run(await stamped.hosts.offer(stamped.launcher.plan, 0.5));
+    this.report('lines carry the time up and the cost so far, and a status line comes every few minutes', lines.some((line) => /\(up 5m 00s, about \$0\.05\) still filling: 0 of 1/.test(line)) && /\(up 31m 00s, about \$0\.31\) every machine stopped/.test(lines.at(-1)), lines.at(-1));
     this.report('a crashed machine is destroyed at once, and the hanging one at the end', mixed.client.destroyed.length === 2 && mixed.client.instances.size === 0, mixed.client.destroyed.join());
 
     const plan = new FillPlan({ machines: 4, chunksPerMachine: 1000, partition: 62 });
