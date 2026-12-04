@@ -155,7 +155,8 @@ export class ArweaveGateway {
    * Ids of transactions and bundled items tagged `name`: `value`, newest first, as GraphQL
    * answers, asked of up to `sources` gateways and joined. GraphQL indexes are each
    * gateway's own and often partial or down ("Tag filtering is temporarily unavailable"),
-   * so one gateway finding nothing proves little. Throws, with each one's reason, only when
+   * so one gateway finding nothing proves little. Arweave nodes (the peers) have no
+   * GraphQL, so only gateways are asked. Throws, with each one's reason, only when
    * none answered at all.
    */
   async taggedIds(name, value, count = 20, { sources = 4 } = {}) {
@@ -164,7 +165,8 @@ export class ArweaveGateway {
     const ids = new Set();
     const failures = [];
     let answered = 0;
-    for (const gatewayUrl of this.gatewayUrls.slice(0, sources)) {
+    const peers = new Set(this.peerUrls);
+    for (const gatewayUrl of this.gatewayUrls.filter((url) => !peers.has(url)).slice(0, sources)) {
       try {
         const response = await fetch(`${gatewayUrl}/graphql`, { method: 'POST', headers: { 'content-type': 'application/json' }, body, signal: AbortSignal.timeout(this.timeoutMs) });
         if (!response.ok) throw new Error(`HTTP ${response.status}`);

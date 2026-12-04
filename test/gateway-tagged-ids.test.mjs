@@ -22,7 +22,11 @@ class GatewayTaggedIdsTest extends TestCase {
       globalThis.fetch = GatewayTaggedIdsTest.fetchFor({ 'down.test': 'down', 'partial.test': ['b'], 'full.test': ['a', 'b'] });
       const ids = await gateway.taggedIds('Weave-Account', 'x');
       this.report('ids found by any gateway are joined, past one whose index is down', ids.sort().join() === 'a,b' && gateway.lastTaggedSearch.answered === 2, ids.join());
-      globalThis.fetch = GatewayTaggedIdsTest.fetchFor({ 'down.test': 'down', 'partial.test': 'refused', 'full.test': 'down' });
+      gateway.preferPeers(['http://node.test:1984']); // a node has no GraphQL: asking it would only spend a try
+      globalThis.fetch = GatewayTaggedIdsTest.fetchFor({ 'down.test': 'down', 'partial.test': ['b'], 'full.test': ['a'], 'node.test:1984': 'refused' });
+      const pastPeers = await gateway.taggedIds('Weave-Account', 'x');
+      this.report('nodes preferred for other requests are not asked for GraphQL', pastPeers.sort().join() === 'a,b' && !gateway.lastTaggedSearch.failures.some((failure) => /node\.test/.test(failure)), JSON.stringify(gateway.lastTaggedSearch.failures));
+      globalThis.fetch = GatewayTaggedIdsTest.fetchFor({ 'down.test': 'down', 'partial.test': 'refused', 'full.test': 'down', 'node.test:1984': 'refused' });
       const failed = await gateway.taggedIds('Weave-Account', 'x').then(() => 'answered', (error) => error.message);
       this.report('with none answering, it fails with each one\'s reason', /temporarily unavailable/.test(failed) && /fetch failed/.test(failed), failed.split('\n')[0]);
     } finally {
