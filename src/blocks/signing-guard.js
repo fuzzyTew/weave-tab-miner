@@ -41,8 +41,11 @@ export class MemoryStorage {
 
 export class DoubleSigningGuard {
   /**
-   * `storage` is anything with getItem/setItem (localStorage in a page, MemoryStorage
-   * elsewhere). Records are kept per address, newest last, up to `keepRecords`.
+   * `storage` is anything with getItem/setItem, plain or returning promises (a
+   * BrowserItemStorage in a page, a FileStringStorage in Node, a MemoryStorage in tests).
+   * Records are kept per address, newest last, up to `keepRecords`. Tabs of one browser
+   * check and record under one Web Lock per address, so two tabs sharing a key cannot both
+   * pass the check for rival blocks.
    */
   static STORAGE_PREFIX = 'weave-tab-miner.signed-blocks.';
 
@@ -55,9 +58,9 @@ export class DoubleSigningGuard {
       || (first.cumulativeDiff > second.previousCumulativeDiff && second.cumulativeDiff > first.previousCumulativeDiff);
   }
 
-  records(address) {
+  async records(address) {
     try {
-      return JSON.parse(this.storage.getItem(DoubleSigningGuard.STORAGE_PREFIX + address) ?? '[]')
+      return JSON.parse((await this.storage.getItem(DoubleSigningGuard.STORAGE_PREFIX + address)) ?? '[]')
         .map((record) => ({ ...record, cumulativeDiff: BigInt(record.cumulativeDiff), previousCumulativeDiff: BigInt(record.previousCumulativeDiff) }));
     } catch {
       // Unreadable records: treat as none, but the caller is told nothing is remembered.
@@ -70,8 +73,8 @@ export class DoubleSigningGuard {
    * is safe by this key's records, or the earlier record it would conflict with. Signing
    * the very same block again (same hash) is allowed: it is one block, not two.
    */
-  conflictFor(address, candidate) {
-    return this.records(address).find((record) => record.blockHash !== candidate.blockHash && DoubleSigningGuard.conflicts(record, candidate)) ?? null;
+  async conflictFor(address, candidate) {
+    return (await this.records(address)).find((record) => record.blockHash !== candidate.blockHash && DoubleSigningGuard.conflicts(record, candidate)) ?? null;
   }
 
   /**
@@ -79,14 +82,39 @@ export class DoubleSigningGuard {
    * Any other child of that parent would conflict with it (siblings share a cumulative
    * difficulty), so a caller can skip building one at all.
    */
-  signedChildOf(address, parentCumulativeDiff) {
-    return this.records(address).find((record) => record.previousCumulativeDiff === BigInt(parentCumulativeDiff)) ?? null;
+  async signedChildOf(address, parentCumulativeDiff) {
+    return (await this.records(address)).find((record) => record.previousCumulativeDiff === BigInt(parentCumulativeDiff)) ?? null;
   }
 
   /** Remembers a signature. Call only after conflictFor returned null. */
-  record(address, { height, cumulativeDiff, previousCumulativeDiff, blockHash }) {
-    const kept = [...this.records(address), { height, cumulativeDiff, previousCumulativeDiff, blockHash }].slice(-this.keepRecords);
-    this.storage.setItem(DoubleSigningGuard.STORAGE_PREFIX + address,
+  async record(address, { height, cumulativeDiff, previousCumulativeDiff, blockHash }) {
+    const kept = [...(await this.records(address)), { height, cumulativeDiff, previousCumulativeDiff, blockHash }].slice(-this.keepRecords);
+    await this.storage.setItem(DoubleSigningGuard.STORAGE_PREFIX + address,
       JSON.stringify(kept.map((entry) => ({ ...entry, cumulativeDiff: entry.cumulativeDiff.toString(), previousCumulativeDiff: entry.previousCumulativeDiff.toString() }))));
+  }
+
+  /**
+   * Checks `candidate` and, if it is safe, records it, as one step no other tab or caller
+   * can split. Returns null when the caller may sign, else the conflicting earlier record.
+   */
+  async claim(address, candidate) {
+    return this.locked(address, async () => {
+      const conflict = await this.conflictFor(address, candidate);
+      if (!conflict) await this.record(address, candidate);
+      return conflict;
+    });
+  }
+
+  /**
+   * Runs `action` holding this address's lock: a Web Lock shared by the browser's tabs
+   * where there is one, else a queue within this object (Node keeps one process per state
+   * folder, so that is enough there).
+   */
+  locked(address, action) {
+    const locks = globalThis.navigator?.locks;
+    if (locks) return locks.request(DoubleSigningGuard.STORAGE_PREFIX + address, action);
+    const run = (this.queue ?? Promise.resolve()).then(action, action);
+    this.queue = run.catch(() => {});
+    return run;
   }
 }

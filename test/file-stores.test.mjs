@@ -20,9 +20,9 @@ class FileStoresTest extends TestCase {
 
       const path = join(directory, 'signed.json');
       const guard = new DoubleSigningGuard({ storage: new FileStringStorage({ path }) });
-      guard.record('addr', { height: 5, cumulativeDiff: 50n, previousCumulativeDiff: 40n, blockHash: 'h1' });
+      await guard.record('addr', { height: 5, cumulativeDiff: 50n, previousCumulativeDiff: 40n, blockHash: 'h1' });
       const restarted = new DoubleSigningGuard({ storage: new FileStringStorage({ path }) });
-      const conflict = restarted.conflictFor('addr', { height: 5, cumulativeDiff: 50n, previousCumulativeDiff: 40n, blockHash: 'h2' });
+      const conflict = (await restarted.conflictFor('addr', { height: 5, cumulativeDiff: 50n, previousCumulativeDiff: 40n, blockHash: 'h2' }));
       this.report('a signature recorded before a restart still blocks a second block at that height', conflict?.blockHash === 'h1');
 
       writeFileSync(path, '{not json');

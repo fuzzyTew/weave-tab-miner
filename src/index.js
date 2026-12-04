@@ -102,6 +102,7 @@ export * from './peers/trystero-mesh.js';
 export * from './peers/webrtc-invite.js';
 export * from './peers/webrtc-mesh.js';
 export * from './storage/browser-object-store.js';
+export * from './storage/browser-item-storage.js';
 export * from './storage/bucketed-chunk-store.js';
 export * from './storage/chain-state-store.js';
 export * from './storage/chunk-share.js';

@@ -11,7 +11,8 @@ import { ChainFollower } from '../blocks/chain-follower.js';
 import { BlockTimeHistory } from '../blocks/history.js';
 import { RewardHistory } from '../blocks/rewards.js';
 import { BlockSigner } from '../blocks/signer.js';
-import { DoubleSigningGuard, MemoryStorage } from '../blocks/signing-guard.js';
+import { DoubleSigningGuard } from '../blocks/signing-guard.js';
+import { BrowserItemStorage } from '../storage/browser-item-storage.js';
 import { TransactionPicker } from '../blocks/transaction-picker.js';
 import { NodeClient } from './node-client.js';
 import { PendingTransactionPool } from './pending-transactions.js';
@@ -30,7 +31,7 @@ export class PublishingNode {
    */
   constructor({
     gateway, chainStateStore = null, rules, log = () => {}, onStatus = () => {},
-    signingGuardStorage = MemoryStorage.browserOrMemory(),
+    signingGuardStorage = new BrowserItemStorage({ databaseName: 'weave-tab-miner.signed-blocks' }),
     postNodeCount = 8, maxCatchUpBlocks = 200, saveEveryBlocks = 10, maxCarriedTransactions = 300,
     accountReadTimeoutMs = 60_000, postTimeoutMs = 30_000,
   }) {
@@ -274,7 +275,7 @@ export class PublishingNode {
     }
     const parent = this.follower.state.block;
     const signer = this.signerFor(key);
-    const earlier = signer.guard.signedChildOf(address, parent.cumulative_diff);
+    const earlier = await signer.guard.signedChildOf(address, parent.cumulative_diff);
     if (earlier) {
       // A second block on this parent would be a double signature; only a newer tip helps.
       this.onStatus(`Waiting for the chain to pass height ${earlier.height}: this key already signed a block there (signed hash ${earlier.blockHash.slice(0, 12)}…), so the solution at step ${report.stepNumber.toLocaleString()} is skipped.`);

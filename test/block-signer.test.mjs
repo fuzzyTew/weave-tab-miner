@@ -44,8 +44,8 @@ class BlockSignerTest extends TestCase {
     this.report('the next block, built on it, is allowed', onTop === 'signed', onTop);
     const guard = signer.guard;
     this.report('the guard names the block signed on a parent, so a sibling need not be built',
-      guard.signedChildOf(wallet.address, BigInt(signed.previous_cumulative_diff))?.height === signed.height
-      && guard.signedChildOf(wallet.address, BigInt(signed.previous_cumulative_diff) + 12345n) === null);
+      (await guard.signedChildOf(wallet.address, BigInt(signed.previous_cumulative_diff)))?.height === signed.height
+      && (await guard.signedChildOf(wallet.address, BigInt(signed.previous_cumulative_diff) + 12345n)) === null);
     this.finish();
   }
 }

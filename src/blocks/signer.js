@@ -28,10 +28,10 @@ export class BlockSigner {
       height: signed.height, cumulativeDiff: BigInt(signed.cumulative_diff),
       previousCumulativeDiff: BigInt(signed.previous_cumulative_diff), blockHash,
     };
-    const conflict = this.guard.conflictFor(this.key.address, candidate);
+    // Checked and recorded in one step before signing, so a crash in between can never
+    // leave an unrecorded signature, and two tabs cannot both pass the check.
+    const conflict = await this.guard.claim(this.key.address, candidate);
     if (conflict) throw new Error(`refusing to sign: this key already signed a competing block at height ${conflict.height} (signed hash ${conflict.blockHash.slice(0, 12)}…), and a second signature would get the address banned; mining resumes once the chain moves past that height`);
-    // Recorded before signing, so a crash in between can never leave an unrecorded signature.
-    this.guard.record(this.key.address, candidate);
     // A key held elsewhere in shares (RemoteBlockKey) signs the whole block, so its holders can check what they sign.
     signed.signature = this.key.signBlock ? await this.key.signBlock(signed) : Bytes.toBase64Url(await this.key.sign(BlockHash.signaturePreimage(signed)));
     signed.indep_hash = Bytes.toBase64Url(await BlockHash.indepHash(signed));

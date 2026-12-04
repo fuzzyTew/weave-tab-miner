@@ -1,7 +1,8 @@
 // apps/browser/pool-panel.js — this tab's part in its cloud's pool key: offering to hold a
 // share, following the key's forming, and mining for the key's address once it exists. Its
 // methods are mixed into BrowserNodeApp (see app.js), so `this` is the app.
-import { DoubleSigningGuard, MemoryStorage } from '../../src/blocks/signing-guard.js';
+import { DoubleSigningGuard } from '../../src/blocks/signing-guard.js';
+import { BrowserItemStorage } from '../../src/storage/browser-item-storage.js';
 import { BlockSolutionCheck } from '../../src/blocks/solution-check.js';
 import { Bytes } from '../../src/core/bytes.js';
 import { PoolMember } from '../../src/group/pool-member.js';
@@ -175,14 +176,14 @@ export class PoolPanel {
     let service = null;
     if (share?.founderSecretKey) {
       // A founder key, held whole here: signed locally, under the same checks a committee's would make.
-      const party = new LocalKeyParty({ key: new Secp256k1Key(Bytes.fromHex(share.founderSecretKey)), guard: new DoubleSigningGuard({ storage: MemoryStorage.browserOrMemory() }), problemWith, transactionProblemWith });
+      const party = new LocalKeyParty({ key: new Secp256k1Key(Bytes.fromHex(share.founderSecretKey)), guard: new DoubleSigningGuard({ storage: new BrowserItemStorage({ databaseName: 'weave-tab-miner.signed-blocks' }) }), problemWith, transactionProblemWith });
       service = new PoolSigningService({ party, selfId, members: key.members, threshold: key.threshold, channels, isOnline, onStatus: (text) => this.showPoolStatus(text), beforeTransaction, onPaid });
     } else if (share) {
       this.thresholdEngine ??= await this.engineLoader.engine();
       const party = new ThresholdBlockParty({
         engine: this.thresholdEngine, keyShare: share, partyIndex: key.members.indexOf(selfId),
         requests: channels.transport(`pool/requests/${key.formationId}`, key.members), transportFor: channels.transportFor(key.members),
-        guard: new DoubleSigningGuard({ storage: MemoryStorage.browserOrMemory() }), problemWith, transactionProblemWith,
+        guard: new DoubleSigningGuard({ storage: new BrowserItemStorage({ databaseName: 'weave-tab-miner.signed-blocks' }) }), problemWith, transactionProblemWith,
         timeoutMs: PoolPanel.SIGNING_TIMEOUT_MS,
       });
       service = new PoolSigningService({ party, selfId, members: key.members, threshold: key.threshold, channels, isOnline, onStatus: (text) => this.showPoolStatus(text), beforeTransaction, onPaid });

@@ -10,17 +10,25 @@ import { TestCase } from './test-case.mjs';
 
 class GuardAndRepackTest extends TestCase {
 
-  checkGuard() {
+  async checkGuard() {
     const guard = new DoubleSigningGuard({ storage: new MemoryStorage() });
     const address = 'shared-key-address';
     const first = { height: 10, cumulativeDiff: 1000n, previousCumulativeDiff: 900n, blockHash: 'a' };
-    this.report('first block is allowed', guard.conflictFor(address, first) === null);
-    guard.record(address, first);
-    this.report('the same block again is allowed', guard.conflictFor(address, first) === null);
-    this.report('a rival at the same cumulative difficulty is refused', guard.conflictFor(address, { height: 10, cumulativeDiff: 1000n, previousCumulativeDiff: 900n, blockHash: 'b' }) !== null);
-    this.report('a rival overlapping it is refused', guard.conflictFor(address, { height: 10, cumulativeDiff: 1050n, previousCumulativeDiff: 950n, blockHash: 'c' }) !== null);
-    this.report('the next block, built on it, is allowed', guard.conflictFor(address, { height: 11, cumulativeDiff: 1100n, previousCumulativeDiff: 1000n, blockHash: 'd' }) === null);
-    this.report('another address is unaffected', guard.conflictFor('other', { height: 10, cumulativeDiff: 1000n, previousCumulativeDiff: 900n, blockHash: 'b' }) === null);
+    this.report('first block is allowed', (await guard.conflictFor(address, first)) === null);
+    await guard.record(address, first);
+    this.report('the same block again is allowed', (await guard.conflictFor(address, first)) === null);
+    this.report('a rival at the same cumulative difficulty is refused', (await guard.conflictFor(address, { height: 10, cumulativeDiff: 1000n, previousCumulativeDiff: 900n, blockHash: 'b' })) !== null);
+    this.report('a rival overlapping it is refused', (await guard.conflictFor(address, { height: 10, cumulativeDiff: 1050n, previousCumulativeDiff: 950n, blockHash: 'c' })) !== null);
+    this.report('the next block, built on it, is allowed', (await guard.conflictFor(address, { height: 11, cumulativeDiff: 1100n, previousCumulativeDiff: 1000n, blockHash: 'd' })) === null);
+    this.report('another address is unaffected', (await guard.conflictFor('other', { height: 10, cumulativeDiff: 1000n, previousCumulativeDiff: 900n, blockHash: 'b' })) === null);
+
+    // Two rivals claimed at once, over a storage that answers slowly: exactly one may sign.
+    const slowStorage = new MemoryStorage();
+    const plainGet = slowStorage.getItem.bind(slowStorage);
+    slowStorage.getItem = async (key) => { await new Promise((resolve) => setTimeout(resolve, 2)); return plainGet(key); };
+    const racing = new DoubleSigningGuard({ storage: slowStorage });
+    const claims = await Promise.all(['x', 'y'].map((blockHash) => racing.claim(address, { height: 10, cumulativeDiff: 1000n, previousCumulativeDiff: 900n, blockHash })));
+    this.report('of two rivals claimed at once, exactly one is allowed', claims.filter((conflict) => conflict === null).length === 1);
   }
 
   async checkRepack() {
@@ -36,7 +44,7 @@ class GuardAndRepackTest extends TestCase {
   }
 
   async run() {
-    this.checkGuard();
+    await this.checkGuard();
     await this.checkRepack();
     this.finish();
   }
