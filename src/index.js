@@ -80,6 +80,7 @@ export * from './network/chunk-fetcher.js';
 export * from './network/chunk-filler.js';
 export * from './network/erlang-term.js';
 export * from './network/gateway.js';
+export * from './network/arweave-sources.js';
 export * from './network/network-target.js';
 export * from './network/node-client.js';
 export * from './network/peers.js';

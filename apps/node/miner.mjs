@@ -69,7 +69,7 @@ import { ArweaveWallet } from '../../src/wallet/wallet.js';
 import { ChainStateStore } from '../../src/storage/chain-state-store.js';
 import { ComputedVdfSteps, RecordedVdfSteps } from '../../src/blocks/vdf-info.js';
 import { NetworkTarget } from '../../src/network/network-target.js';
-import { GatewayDirectory, PeerDirectory } from '../../src/network/peers.js';
+import { ArweaveSources } from '../../src/network/arweave-sources.js';
 import { PublishingNode } from '../../src/network/publishing-node.js';
 import { TipFollower } from '../../src/network/tip-follower.js';
 import { StorageMedium } from '../../src/mining/storage-medium.js';
@@ -168,7 +168,7 @@ class ServerMiner {
   }
 
   async loadBlock() {
-    this.block = this.options.sample ? JSON.parse(readFileSync(this.options.sample, 'utf8')) : await this.gateway.currentBlock();
+    this.block = this.options.sample ? JSON.parse(readFileSync(this.options.sample, 'utf8')) : await this.sources.request((gateway) => gateway.currentBlock());
     this.session = VdfSession.fromBlock(this.block);
     this.partitionNumber = Number(this.options.partition ?? this.block.partition_number ?? 0);
   }
@@ -296,29 +296,21 @@ class ServerMiner {
     if (this.network.nodeUrls) {
       this.nodeUrls = this.network.nodeUrls;
     } else {
-      await this.findNodes(log);
+      await this.findNodes();
     }
     this.publishing.prepare(this.block, this.nodeUrls); // in the background: tens of seconds, the first time
   }
 
-  /** Arweave nodes to read state from and post to: those gateways' peers that answer, then the gathered list. */
-  async findNodes(log) {
+  /** Arweave nodes to read state from and post to: those gateways' peers that answer, then the gathered list (ArweaveSources). */
+  async findNodes() {
+    this.nodeUrls = await this.sources.widen();
+  }
+
+  /** How this miner reaches Arweave: its gateway, widened to ar.io's gateways and their peers when needed. */
+  get sources() {
     const gathered = JSON.parse(readFileSync(join(dirname(fileURLToPath(import.meta.url)), '../../data/sources.json'), 'utf8')).nodes?.map((entry) => entry.url) ?? [];
-    let listed = [];
-    try {
-      const found = await new GatewayDirectory({ log }).discover();
-      this.gateway.addGateways(found.gatewayUrls);
-      listed = found.nodeUrls;
-    } catch (error) {
-      log(`could not get ar.io's gateway list: ${error.message.split('\n')[0]}`, 'warn');
-    }
-    const answered = await new PeerDirectory({ gateway: this.gateway, log }).discover(listed).catch((error) => {
-      log(`no peers from gateways: ${error.message.split('\n')[0]}`, 'warn');
-      return [];
-    });
-    this.gateway.preferPeers(answered);
-    this.nodeUrls = [...new Set([...answered, ...gathered])];
-    log(`${answered.length} nodes answered; ${this.nodeUrls.length} to read state from and post to`);
+    this.sourcesState ??= new ArweaveSources({ gateway: this.gateway, gatheredNodeUrls: gathered, log: (message) => console.error(`warn: ${message}`) });
+    return this.sourcesState;
   }
 
   /** A new tip: the session moves onto it (keeping the VDF server's newest seeds), and so does the publishing state. */
