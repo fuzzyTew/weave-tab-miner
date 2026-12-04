@@ -214,15 +214,19 @@ class ServerMiner {
   }
 
   /**
-   * One JSON line a launcher can read from a machine's log: chunks filled, wall and packing
-   * seconds, MiB a second overall, and the bucket's recent upload rate (TransferStats).
+   * One JSON line a launcher can read: chunks filled, wall and packing seconds, MiB a second
+   * overall, and the bucket's recent upload rate (TransferStats). Printed, and with a bucket
+   * also saved in it as fill-reports/<writer>.json beside the chunks, which a launcher reads
+   * without needing the machine's log.
    */
-  printFillSummary() {
+  async reportFill() {
     const summary = this.fillSummary ?? { chunks: 0, seconds: 0, packSeconds: 0 };
     const mebibytes = (summary.chunks * ConsensusConstants.DATA_CHUNK_SIZE) / 2 ** 20;
     const bucket = this.store?.places.find((place) => place.kind === 's3');
     const upload = bucket?.store.client.transfers.summary('up') ?? null;
-    console.log(`FILL-SUMMARY ${JSON.stringify({ ...summary, mebibytesPerSecond: summary.seconds ? mebibytes / summary.seconds : 0, bucketUploadBytesPerSecond: upload?.bytesPerSecond ?? null, bucketUploadFailures: upload?.failures ?? null })}`);
+    const report = { ...summary, mebibytesPerSecond: summary.seconds ? mebibytes / summary.seconds : 0, bucketUploadBytesPerSecond: upload?.bytesPerSecond ?? null, bucketUploadFailures: upload?.failures ?? null };
+    console.log(`FILL-SUMMARY ${JSON.stringify(report)}`);
+    if (bucket) await bucket.store.client.put(`${bucket.store.prefix}fill-reports/${bucket.store.writerId}.json`, new TextEncoder().encode(JSON.stringify(report)));
   }
 
   makeMiner() {
@@ -368,7 +372,7 @@ class ServerMiner {
     await this.loadBlock();
     await this.holdChunks();
     if (this.options.fillOnly) {
-      this.printFillSummary();
+      await this.reportFill();
       return;
     }
     const seconds = SolutionOdds.expectedSecondsPerSolution({ storage: this.storage, partitionNumbers: this.storage.partitionsToMine(this.partitionNumber), session: this.session });

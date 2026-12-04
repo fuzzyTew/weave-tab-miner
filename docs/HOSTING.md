@@ -128,6 +128,23 @@ node apps/node/miner.mjs --address <pool or your address> --partition <N> --chun
 Give each machine a different `--partition` (and a different `writer=`). Arweave nodes
 limit each address separately, so many machines also fetch faster than one.
 
+**Or let the launcher rent them** (`apps/node/fill-launcher.mjs`, Vast.ai): it splits one
+partition into slices, rents the cheapest machines with enough cores and bandwidth, and
+each runs `miner.mjs --fill-only` for its slice, saves a report beside the chunks
+(`fill-reports/<writer>.json`) and destroys itself. The launcher watches the reports,
+destroys any machine that finishes, crashes, or outlives `--max-hours`, and refuses a plan
+whose worst case passes `--max-dollars`. Start with one machine and `--dry-run`, then a
+small real run, to measure what one machine does before renting many:
+
+```sh
+export VAST_API_KEY=… AWS_ACCESS_KEY_ID=… AWS_SECRET_ACCESS_KEY=… WEAVE_S3_ENDPOINT=https://s3.<region>.backblazeb2.com
+node apps/node/fill-launcher.mjs --store s3://<bucket>/weave --address <address> --partition <N> \
+  --machines 1 --chunks 4000 --max-dollars 1 --max-hours 1 --dry-run
+```
+
+The bucket key travels in each machine's start script, which its host can read: use a key
+limited to this one bucket. 4000 chunks is about 1 GB, inside B2's free 10 GB.
+
 **Then compact once**, from any machine: `node apps/node/bucket-compact.mjs
 "s3://<bucket>/weave"` turns runs of 64 consecutive chunks into one object each, so mining
 reads a recall range in one request (two a step per partition) instead of ten.
