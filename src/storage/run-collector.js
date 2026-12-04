@@ -1,0 +1,63 @@
+// src/storage/run-collector.js — holds packed chunks back until whole runs of consecutive buckets
+// are complete, so a store keeping runs together (S3ChunkStore) writes each run as one object.
+import { HeldStorage } from '../mining/held-storage.js';
+
+export class RunCollector {
+  /**
+   * The filler packs one bucket position in every sector, then the next position: so each
+   * sector's chunks arrive in bucket order, a run of `runBuckets` complete after that many
+   * positions. add() returns what is ready to save: whole runs, and chunks off the bucket
+   * grid (below the strict data split threshold), which never form runs. The rest waits.
+   *
+   * Waiting costs memory: runBuckets positions × sectors chunks (64 × 1024 × 256 KiB =
+   * 16 GiB for a whole partition), so at most `maxHeldChunks` wait; past that the
+   * longest-waiting runs are let go as single chunks (bucket-compact can join them later).
+   */
+  constructor({ runBuckets = 64, maxHeldChunks = 16_384 }) {
+    Object.assign(this, { runBuckets, maxHeldChunks });
+    this.waiting = new Map(); // run number -> Map(bucket -> entry), in the order runs began
+    this.heldCount = 0;
+  }
+
+  runOf(bucket) {
+    return Math.floor(bucket / this.runBuckets);
+  }
+
+  /** Takes packed entries ([[endOffset, chunk]]); returns those ready to save now. */
+  add(entries) {
+    const ready = [];
+    for (const entry of entries) {
+      const bucket = HeldStorage.bucketNumber(BigInt(entry[0]));
+      if (bucket === null) {
+        ready.push(entry);
+        continue;
+      }
+      const run = this.runOf(bucket);
+      if (!this.waiting.has(run)) this.waiting.set(run, new Map());
+      const chunks = this.waiting.get(run);
+      if (!chunks.has(bucket)) this.heldCount++;
+      chunks.set(bucket, entry);
+      if (chunks.size === this.runBuckets) {
+        ready.push(...this.release(run));
+      }
+    }
+    // Over the memory allowed: the runs waiting longest go as they are.
+    for (const run of this.waiting.keys()) {
+      if (this.heldCount <= this.maxHeldChunks) break;
+      ready.push(...this.release(run));
+    }
+    return ready;
+  }
+
+  release(run) {
+    const chunks = [...this.waiting.get(run).values()];
+    this.waiting.delete(run);
+    this.heldCount -= chunks.length;
+    return chunks;
+  }
+
+  /** Everything still waiting (at the end of a fill), as single chunks. */
+  flush() {
+    return [...this.waiting.keys()].flatMap((run) => this.release(run));
+  }
+}

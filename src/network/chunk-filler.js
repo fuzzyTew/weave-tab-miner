@@ -21,15 +21,17 @@ export class ChunkFiller {
    * for entropies; `onBatchHeld({ count, seconds })` after each batch is packed and saved.
    * `entropyCacheEntries`: packing entropies kept between batches (EntropyCache): 32 (256
    * MiB) packs a position set's 1024 chunks with 32 entropies instead of 256; 0 for devices
-   * short of memory. The slower of fetching and packing sets the pace: a batch is fetched while the last
-   * packs, and no further ahead.
+   * short of memory. `runCollector` (RunCollector), where the store keeps runs of
+   * consecutive chunks together: chunks wait until their run is whole, so each run is
+   * written in one request. The slower of fetching and packing sets the pace: a batch is
+   * fetched while the last packs, and no further ahead.
    */
   constructor({
     gateway, network = NetworkTarget.MAINNET, identity, entropySource, storage, save = async () => false,
-    concurrency = ChunkFiller.CONCURRENCY, batchSize = ChunkFiller.BATCH_SIZE, entropyCacheEntries = 32,
+    concurrency = ChunkFiller.CONCURRENCY, batchSize = ChunkFiller.BATCH_SIZE, entropyCacheEntries = 32, runCollector = null,
     onProgress = () => {}, onSkip = () => {}, onPackProgress = () => {}, onBatchHeld = () => {},
   }) {
-    Object.assign(this, { gateway, network, identity, storage, save, concurrency, batchSize, onProgress, onSkip, onPackProgress, onBatchHeld });
+    Object.assign(this, { gateway, network, identity, storage, save, concurrency, batchSize, runCollector, onProgress, onSkip, onPackProgress, onBatchHeld });
     this.entropySource = new EntropyCache({ source: entropySource, maxEntries: entropyCacheEntries });
   }
 
@@ -41,11 +43,13 @@ export class ChunkFiller {
   /**
    * The positions to fetch in a partition: chunks at one bucket position in successive
    * sectors share all 32 entropies, so the run starts at a random bucket of the first
-   * sector (`randomFraction` in [0, 1)) and walks sectors before buckets.
+   * sector (`randomFraction` in [0, 1)) and walks sectors before buckets. With a
+   * runCollector the start is a run's first bucket, so runs complete as positions pass.
    */
   positions(partitionNumber, partitionUpperBound, randomFraction) {
     const partitionStart = BigInt(partitionNumber) * ConsensusConstants.PARTITION_SIZE;
-    const firstByte = partitionStart + BigInt(Math.floor(randomFraction * Number(ConsensusConstants.entropySectorSize)));
+    const step = (this.runCollector?.runBuckets ?? 1) * ConsensusConstants.DATA_CHUNK_SIZE;
+    const firstByte = partitionStart + BigInt(Math.floor(randomFraction * Number(ConsensusConstants.entropySectorSize) / step) * step);
     return this.network.chunkPositions(partitionStart, Replica29Layout.entropySharingPositions(firstByte, partitionUpperBound), ConsensusConstants.DATA_CHUNK_SIZE);
   }
 
@@ -76,6 +80,7 @@ export class ChunkFiller {
       });
     }
     await packing;
+    if (this.runCollector) await this.saveEntries(this.runCollector.flush());
     return { held, aborted: signal.aborted, lastProgress };
   }
 
@@ -85,7 +90,12 @@ export class ChunkFiller {
     const packed = await new ChunkPacker(this.identity, this.entropySource).packChunks(chunks, this.onPackProgress);
     const entries = packed.map((packedChunk, index) => [chunks[index].endOffset, packedChunk]);
     for (const [endOffset, packedChunk] of entries) this.storage.add(endOffset, packedChunk);
-    if (await this.save(entries)) this.storage.markReloadable(entries.map(([endOffset]) => endOffset));
+    // With a runCollector, chunks wait until their run is whole, then save as one object.
+    await this.saveEntries(this.runCollector ? this.runCollector.add(entries) : entries);
     this.onBatchHeld({ count: chunks.length, seconds: (performance.now() - started) / 1000 });
+  }
+
+  async saveEntries(entries) {
+    if (entries.length && (await this.save(entries))) this.storage.markReloadable(entries.map(([endOffset]) => endOffset));
   }
 }
