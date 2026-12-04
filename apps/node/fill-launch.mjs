@@ -247,8 +247,7 @@ export class LauncherAccount {
     if (!passphrase) return false;
     console.log('opening the account (a few seconds)…');
     this.derived = await this.backup.derive(passphrase);
-    // The ID's start is public (backups are tagged with it) and the same each time the same passphrase is typed: a typo shows as a different one.
-    console.log(`passphrase check: ${this.derived.id.slice(0, 6)} (the same passphrase always shows the same)`);
+    console.log(`passphrase check: ${AccountBackup.checkOf(this.derived)} (the same passphrase always shows the same, here and in the page)`);
     this.account = (await this.sources.request((gateway) => this.backup.fetchNewest(this.derived, gateway))).account;
     console.log(`opened: ${this.account.buckets?.length ?? 0} bucket(s)${this.account.fillLauncher ? ', and what this launcher was told before' : ''}`);
     return true;

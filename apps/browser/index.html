@@ -418,6 +418,7 @@
         <div class="row"><button id="makePassphraseButton" type="button">Make one for me</button> <button id="backUpAccountButton" type="button">Back up on Arweave</button> <button id="saveAccountFileButton" type="button">Save account file</button></div>
         <div class="row"><button id="restoreAccountButton" type="button">Restore from passphrase</button> <label class="button-link" for="restoreAccountFileInput">Restore from file<input id="restoreAccountFileInput" type="file" accept=".json,application/json" hidden></label></div>
         <p class="stage-note" id="accountStatus"></p>
+        <p class="stage-note" id="accountCheck"></p>
         <p class="stage-note">Members of a cloud find each other through public Nostr relays (Trystero) and link directly, with no server of ours. The cloud's name is also its password: only those who know it can see who is in it. Each member keeps a copy of the cloud's record.</p>
         <label for="cloudName">Cloud name
           <input id="cloudName" type="text" value="public" autocomplete="off">

@@ -78,13 +78,22 @@ export class AccountBackup {
   }
 
   /**
+   * A short check of the passphrase that derived `derived`: the start of its backup ID. The
+   * ID is public (backups are tagged with it), and the same passphrase always gives the
+   * same check, so a person can compare it between devices to catch a typo.
+   */
+  static checkOf(derived) {
+    return derived.id.slice(0, 6);
+  }
+
+  /**
    * The newest backup under `derived`'s ID that opens, fetched from Arweave through
    * `gateway` (ArweaveGateway: taggedIds, dataBytes): { sealedAt, account }. Throws, saying
    * which, when none is found or none opens.
    */
   async fetchNewest(derived, gateway) {
     const ids = await gateway.taggedIds(AccountBackup.TAG, derived.id);
-    if (!ids.length) throw new Error(`no backup is found under this passphrase's ID (${derived.id.slice(0, 6)}…) by ${gateway.lastTaggedSearch?.answered ?? 'the'} gateway(s) asked: a typo, or a new backup not shown yet`);
+    if (!ids.length) throw new Error(`no backup is found under this passphrase's ID (check ${AccountBackup.checkOf(derived)}) by ${gateway.lastTaggedSearch?.answered ?? 'the'} gateway(s) asked: a typo, or a new backup not shown yet`);
     const candidates = [];
     const findings = [];
     for (const id of ids) {

@@ -31,6 +31,7 @@ export class AccountPanel {
     elements.accountPassphraseInput.addEventListener('input', () => this.showPassphraseStrength());
     elements.showPassphraseInput.addEventListener('change', (event) => { elements.accountPassphraseInput.type = event.target.checked ? 'text' : 'password'; });
     elements.restoreAccountFileInput.addEventListener('change', (event) => this.restoreAccountFromFile(event.target.files[0]));
+    this.showKeptBackupCheck();
   }
 
   setAccountStatus(text) {
@@ -79,7 +80,15 @@ export class AccountPanel {
       return null;
     }
     this.setAccountStatus('Working out the passphrase\'s key (a moment, on purpose: it slows guessing)…');
-    return this.accountBackup.derive(passphrase);
+    const derived = await this.accountBackup.derive(passphrase);
+    this.view.setText('accountCheck', `Passphrase check: ${AccountBackup.checkOf(derived)} (the same passphrase always shows the same, here and in the fill launcher).`);
+    return derived;
+  }
+
+  /** Shows the passphrase check of the backup this browser keeps renewing, if any, so it can be compared elsewhere. */
+  async showKeptBackupCheck() {
+    const kept = await this.poolSecrets.get(AccountPanel.BACKUP_KEY).catch(() => null);
+    if (kept?.id) this.view.setText('accountCheck', `This browser's backup: passphrase check ${AccountBackup.checkOf(kept)}.`);
   }
 
   /** "Back up on Arweave": sealed under the passphrase, signed and sent to Turbo's free tier; renewed by itself after. */

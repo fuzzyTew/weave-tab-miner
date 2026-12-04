@@ -85,6 +85,9 @@ class AccountBrowserTest extends TestCase {
       await page.click('#backUpAccountButton');
       await page.waitForFunction(() => /^(Backed up|Not backed up)/.test(document.getElementById('accountStatus').textContent), null, { timeout: 30_000 }).catch(() => {});
       this.report('backing up sends one sealed item, tagged with the passphrase\'s ID', /^Backed up/.test(await page.textContent('#accountStatus')) && items.length === 1 && items[0].valid && items[0].tags.some(([name]) => name === 'Weave-Account'), await page.textContent('#accountStatus'));
+      const tagged = items[0]?.tags.find(([name]) => name === 'Weave-Account')?.[1] ?? '';
+      const check = await page.textContent('#accountCheck');
+      this.report('the page shows the passphrase check: the start of the ID the backup is tagged with', tagged.length > 6 && check.includes(`check: ${tagged.slice(0, 6)}`), check);
       const original = await memberKey();
       this.report('the item does not show the member key', original && !Buffer.from(items[0].data).toString('latin1').includes(original));
 
