@@ -73,7 +73,8 @@ export class ArweaveGateway {
         return answer;
       } catch (error) {
         sourceRecord?.record(gatewayUrl, false);
-        const reason = `${method} ${url}: ${error.name}: ${error.message}`;
+        // fetch's own message ("fetch failed") hides why; the cause says (refused, reset, DNS, certificate).
+        const reason = `${method} ${url}: ${error.name}: ${error.message}${error.cause ? ` (${error.cause.code ?? ''}${error.cause.code ? ' ' : ''}${error.cause.message ?? error.cause})` : ''}`;
         failures.push(reason);
         this.log(`request failed — ${reason}`);
       }
