@@ -80,6 +80,13 @@ claim = { address, height, step, partition, nonce, kind: "H1" | "H2",
   itself (`Miner.hashesAt`, the same code that mines). A claim that passes everything a
   member could check is **verified** there; one it could only partly check is counted as
   **unverified**. Each member shows both counts.
+- **Audits** (`ShareAudit`). The chunks a claim names are public, so a member can check any
+  claim by fetching them from a gateway and packing them for the pool's address itself
+  (seconds of work). Each member audits a sample of others' unverified shares (one in 20 by
+  default). One that fails is announced (`audit` `{ share, problem }`), but an accusation
+  alone changes nothing: each member audits that share itself and, if it agrees, **refutes**
+  the author: every share of theirs, past and future, counts for nothing there, and they
+  are shown as caught. A chunk no gateway serves leaves an audit undecided, never failed.
 
 ## 4. The pool key: who holds the money
 

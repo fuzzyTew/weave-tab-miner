@@ -7,6 +7,9 @@ import { CloudLog } from '../../src/group/cloud-log.js';
 import { BrowserObjectStore } from '../../src/storage/browser-object-store.js';
 import { EarningsEstimate } from '../../src/mining/earnings-estimate.js';
 import { CloudShare } from '../../src/group/cloud-share.js';
+import { ShareAudit } from '../../src/group/share-audit.js';
+import { ChunkPacker, Replica29Layout } from '../../src/mining/packing.js';
+import { MiningIdentity } from '../../src/mining/identity.js';
 import { CloudLogSync } from '../../src/group/cloud-log-sync.js';
 import { PeerSession } from '../../src/peers/peer-session.js';
 import { TrysteroMesh } from '../../src/peers/trystero-mesh.js';
@@ -224,7 +227,7 @@ export class GroupPanel {
         rtcConfig: info.iceServers?.length ? { iceServers: info.iceServers } : undefined, selfId: Bytes.toHex(this.memberKey.ownerBytes),
       });
       const session = this.makePeerSession({ links: room, relayUrl: serverUrl || null, openToAll: true });
-      this.cloud = { name, serverUrl, log: new CloudLog({ checkShare: (event) => this.checkCloudShare(event) }), seenOnServer: 0 };
+      this.cloud = { name, serverUrl, log: new CloudLog({ checkShare: (event) => this.checkCloudShare(event), onAdded: (entry) => this.auditIfDue(entry) }), seenOnServer: 0 };
       const storageKey = `${GroupPanel.CLOUD_LOG}.${name}`;
       await this.moveCloudLogToIndexedDb(storageKey);
       this.cloud.sync = new CloudLogSync({ log: this.cloud.log, session, objects: this.cloudRecords, storageKey, onChange: () => { this.showCloud(); this.stepPool(); } });
@@ -294,6 +297,54 @@ export class GroupPanel {
   }
 
   /** Checks another member's share with what this tab knows: its VDF steps, its block, and the chunks it holds (CloudShare.check). */
+  /**
+   * Audits shares this tab could not check (ShareAudit): a sample of other members'
+   * unverified shares, and any share another member says failed its audit (believed only
+   * once this tab's own audit agrees). One audit runs at a time.
+   */
+  auditIfDue(entry) {
+    const selfId = this.peerSessionMade?.selfId;
+    const { kind, author, data } = entry.claims;
+    if (author === selfId) return;
+    let share = null;
+    if (kind === 'share' && !entry.verified && !entry.refuted && this.shareAudit.shouldAudit()) share = entry;
+    if (kind === 'audit') share = this.cloud?.log.entry(data.share);
+    if (!share || share.refuted) return;
+    const announce = kind === 'share';
+    this.auditQueue = (this.auditQueue ?? Promise.resolve()).then(() => this.auditShare(share, announce));
+  }
+
+  /** The page's ShareAudit: each claim's chunks fetched from a gateway and packed for the pool's address here. */
+  get shareAudit() {
+    this.shareAuditState ??= new ShareAudit({ h0Hasher: { hash: (preimage) => this.h0Hasher.hash(preimage) }, chunkFor: (weaveByte) => this.packedPoolChunk(weaveByte) });
+    return this.shareAuditState;
+  }
+
+  /** The chunk holding `weaveByte`, from a gateway, packed for the pool's address. */
+  async packedPoolChunk(weaveByte) {
+    if (!this.entropySource || !this.poolAddress) throw new Error('this tab cannot pack chunks yet');
+    const reply = await this.gateway.chunkJson(weaveByte + 1n);
+    const packer = new ChunkPacker(MiningIdentity.fromAddress(this.poolAddress), this.entropySource);
+    return packer.packChunk(Bytes.fromBase64Url(reply.chunk), Replica29Layout.storedEndOffset(reply, weaveByte));
+  }
+
+  /** Audits one share entry; a made-up one refutes its author here, and, when this tab found it, is announced. */
+  async auditShare(share, announce) {
+    // Only real hashes and entropy can judge a share: a stand-in would fail honest ones.
+    if (!this.usingRealRandomx) return;
+    const { problem, unavailable } = await this.shareAudit.audit(share.claims.data);
+    const key = `${share.claims.author}/${share.claims.seq}`;
+    if (unavailable !== undefined) {
+      this.view.log(`could not audit share ${key.slice(0, 12)}…: ${unavailable}`, 'warn');
+      return;
+    }
+    if (!problem) return;
+    this.cloud.log.refute(share.claims.author);
+    this.view.log(`member ${share.claims.author.slice(0, 8)}… sent a share whose hash ${problem}: its shares no longer count here`, 'error');
+    if (announce) await this.postCloudEvent('audit', { share: key, problem });
+    this.showCloud();
+  }
+
   checkCloudShare(event) {
     this.cloudShares ??= new CloudShare();
     const claim = JSON.parse(event.signed).data;
@@ -331,14 +382,14 @@ export class GroupPanel {
     const direct = new Set(this.peerSession.directMembers());
     const tally = CloudShare.tally(this.cloud.log.events);
     const total = [...tally.values()].reduce((sum, entry) => sum + entry.verifiedWinston + entry.unverifiedWinston, 0);
-    this.view.setText('cloudMembers', `${members.length} member(s), ${events} log events. Held data and mining are as each member reports; shares are checked by this tab where it can (it holds the same chunks, or knows the step). Owed is each member's work at its expected value, ${EarningsEstimate.microAr(total).toFixed(3)} µAR in all: recorded, not yet paid out, while the cloud mines to the shared key.`);
+    this.view.setText('cloudMembers', `${members.length} member(s), ${events} log events. Held data and mining are as each member reports; shares are checked by this tab where it can (it holds the same chunks, or knows the step), and a sample of the rest is audited by packing their chunks here. Owed is each member's work at its expected value, ${EarningsEstimate.microAr(total).toFixed(3)} µAR in all: recorded, not yet paid out, while the cloud mines to the shared key.`);
     const rows = members.map((member) => {
       const link = member.id === this.peerSession.selfId ? 'this tab' : !linked.has(member.id) ? 'not linked' : direct.has(member.id) ? 'direct' : 'by relay';
       const cells = [
         member.name ?? GroupPanel.shortId(member.id), link,
         member.status ? `${member.status.chunksHeld.toLocaleString()} chunks` : 'no report yet',
         member.status ? (member.status.mining ? 'yes' : 'no') : '—',
-        `${tally.get(member.id)?.verified ?? 0} + ${tally.get(member.id)?.unverified ?? 0}`,
+        member.caught ? 'caught making up a share: none count' : `${tally.get(member.id)?.verified ?? 0} + ${tally.get(member.id)?.unverified ?? 0}`,
         `${EarningsEstimate.microAr((tally.get(member.id)?.verifiedWinston ?? 0) + (tally.get(member.id)?.unverifiedWinston ?? 0)).toFixed(6)} µAR`,
         new Date(member.lastAt).toLocaleTimeString(),
       ];
