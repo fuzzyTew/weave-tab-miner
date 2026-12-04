@@ -3,6 +3,7 @@
 import { Bytes } from '../core/bytes.js';
 import { Sha256 } from '../core/sha256.js';
 import { ProtocolDriver } from './protocol-driver.js';
+import { LocalSessionHost } from './session-hosts.js';
 
 export class Cggmp24Engine {
   /**
@@ -14,41 +15,40 @@ export class Cggmp24Engine {
    * Making a key takes three protocols in turn: auxiliary info (each party's Paillier
    * keys: an encryption whose ciphertexts can be added and scaled without decrypting,
    * which lets parties multiply their secret shares without showing them; its primes
-   * take a minute or so per party, so make them ahead with makePrimes), key generation,
+   * take a minute or so per party, so make them ahead with makePrimes, in a worker of
+   * their own in a page), key generation,
    * and completing each party's share from the two. Signing takes `threshold`
    * of the parties, each running sign with its own share.
    *
    * Key shares are secret: whoever holds `threshold` of them can sign as the key. Keep each
    * on its own device. Execution ids must never repeat for different runs: they keep one
    * run's messages from being replayed into another.
+   *
+   * `sessions` runs the protocols' sessions (LocalSessionHost on this thread by default; a
+   * WorkerSessionHost keeps a page responsive through key making and signing); the quick
+   * calls (public keys, partial signatures) stay on this thread.
    */
-  constructor(bindings) {
+  constructor(bindings, { sessions = new LocalSessionHost(bindings) } = {}) {
     this.bindings = bindings;
+    this.sessions = sessions;
   }
 
   /**
    * Loads the wasm-bindgen module (`glue`, the --target web JavaScript) from the
    * WebAssembly bytes it was built with, synchronously: both come from one build.
    */
-  static fromModule(glue, wasmBytes) {
+  static fromModule(glue, wasmBytes, options = {}) {
     glue.initSync({ module: wasmBytes });
-    return new Cggmp24Engine(glue);
-  }
-
-  /** A session as a ProtocolDriver machine: steps and payloads as JSON values. */
-  static machine(session) {
-    return {
-      proceed: () => JSON.parse(session.proceed()),
-      receive: ({ from, payload }) => session.receive(from, JSON.stringify(payload)),
-    };
+    return new Cggmp24Engine(glue, options);
   }
 
   /**
    * Safe primes for one party's auxiliary info (primes p with (p − 1)/2 also prime, from
-   * which its Paillier key is made), as JSON text. Slow: a minute or so.
+   * which its Paillier key is made), resolving as JSON text. Slow: a minute or so, in
+   * `sessions` (so a WorkerSessionHost's other sessions wait behind it).
    */
   makePrimes() {
-    return this.bindings.generatePrimes();
+    return this.sessions.call('generatePrimes', []);
   }
 
   /**
@@ -59,14 +59,14 @@ export class Cggmp24Engine {
   async makeKeyShare({ executionId, partyIndex, partyCount, threshold, primes, transport, timeoutMs }) {
     const id = Cggmp24Engine.idBytes(executionId);
     const aux = await ProtocolDriver.run({
-      machine: Cggmp24Engine.machine(this.bindings.ThresholdSession.auxInfo(Bytes.concat(id, new TextEncoder().encode('/aux')), partyIndex, partyCount, primes)),
+      machine: await this.sessions.machine('auxInfo', [Bytes.concat(id, new TextEncoder().encode('/aux')), partyIndex, partyCount, primes]),
       transport, timeoutMs,
     });
     const incomplete = await ProtocolDriver.run({
-      machine: Cggmp24Engine.machine(this.bindings.ThresholdSession.keygen(Bytes.concat(id, new TextEncoder().encode('/keygen')), partyIndex, partyCount, threshold)),
+      machine: await this.sessions.machine('keygen', [Bytes.concat(id, new TextEncoder().encode('/keygen')), partyIndex, partyCount, threshold]),
       transport, timeoutMs,
     });
-    return this.bindings.completeKeyShare(JSON.stringify(incomplete), JSON.stringify(aux));
+    return this.sessions.call('completeKeyShare', [JSON.stringify(incomplete), JSON.stringify(aux)]);
   }
 
   /** The shared public key of a key share: 33 bytes, compressed. */
@@ -98,7 +98,7 @@ export class Cggmp24Engine {
         const transport = transportFor(Bytes.toHex(executionId), position, signers);
         try {
           const { r, s } = await ProtocolDriver.run({
-            machine: Cggmp24Engine.machine(engine.bindings.ThresholdSession.sign(executionId, position, Uint16Array.from(signers), keyShare, digest)),
+            machine: await engine.sessions.machine('sign', [executionId, position, Uint16Array.from(signers), keyShare, digest]),
             transport, timeoutMs, signal,
           });
           return { r: Bytes.fromHex(r), s: Bytes.fromHex(s) };
@@ -121,7 +121,7 @@ export class Cggmp24Engine {
     const position = Cggmp24Engine.positionOf(partyIndex, signers);
     const executionId = new TextEncoder().encode(`/presign/${presignatureId}`);
     const presignature = await ProtocolDriver.run({
-      machine: Cggmp24Engine.machine(this.bindings.ThresholdSession.presign(executionId, position, Uint16Array.from(signers), keyShare)),
+      machine: await this.sessions.machine('presign', [executionId, position, Uint16Array.from(signers), keyShare]),
       transport, timeoutMs, signal, dutyCycle,
     });
     return JSON.stringify(presignature);

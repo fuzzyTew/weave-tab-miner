@@ -120,6 +120,7 @@ export * from './storage/transfer-stats.js';
 export * from './threshold/cggmp24-engine.js';
 export * from './threshold/presignature-store.js';
 export * from './threshold/protocol-driver.js';
+export * from './threshold/session-hosts.js';
 export * from './threshold/threshold-key.js';
 export * from './threshold/transports.js';
 export * from './wallet/bundle.js';

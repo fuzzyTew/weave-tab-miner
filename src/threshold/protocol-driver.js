@@ -7,7 +7,8 @@ export class ProtocolDriver {
    * library gives cggmp21's protocols, and any other can take): `proceed()` answers
    * { send: { to, payload } } (a message to send, then proceed again), { wait: true }
    * (it needs a message first), { output } (finished) or { error }; `receive({ from,
-   * payload })` hands it a message. The driver keeps messages that arrive before they
+   * payload })` hands it a message. Either may return a promise (a machine run in a
+   * worker, WorkerSessionHost), which the driver awaits. The driver keeps messages that arrive before they
    * are wanted, and fails after `timeoutMs` without one (a party gone, or a lost message),
    * or as soon as `signal` (an AbortSignal) aborts, with its reason: another party
    * refusing, say, so nobody waits out the timeout.
@@ -42,13 +43,13 @@ export class ProtocolDriver {
       for (;;) {
         this.signal?.throwIfAborted();
         const started = performance.now();
-        const step = this.machine.proceed();
+        const step = await this.machine.proceed();
         this.workMs += performance.now() - started;
         if (step.error) throw new Error(`threshold protocol failed: ${step.error}`);
         if ('output' in step) return step.output;
         if (step.yield) await this.rest();
         else if (step.send) this.transport.send(step.send);
-        else this.machine.receive(await this.nextMessage());
+        else await this.machine.receive(await this.nextMessage());
       }
     } finally {
       this.signal?.removeEventListener('abort', onAbort);
