@@ -20,7 +20,7 @@ export class NodeStoragePlaces {
       if (endpoint || region || writerId) throw new Error(`a folder takes no &endpoint=, &region= or &writer= (in ${spec})`);
       return new StoragePlace({ name: location, kind: 'folder', store: new FileChunkStore({ directory: location, log }), targetBytes, readBudget: ownBudget ?? readBudget ?? 'unlimited' });
     }
-    const settings = { endpoint: endpoint ?? environment.WEAVE_S3_ENDPOINT, region: region ?? environment.WEAVE_S3_REGION, accessKeyId: environment.AWS_ACCESS_KEY_ID, secretAccessKey: environment.AWS_SECRET_ACCESS_KEY };
+    const settings = { endpoint: endpoint ?? environment.WEAVE_S3_ENDPOINT, region: region ?? environment.WEAVE_S3_REGION ?? (environment.WEAVE_S3_ENDPOINT || endpoint ? S3Client.regionOf(endpoint ?? environment.WEAVE_S3_ENDPOINT) : undefined), accessKeyId: environment.AWS_ACCESS_KEY_ID, secretAccessKey: environment.AWS_SECRET_ACCESS_KEY };
     const missing = Object.entries({ WEAVE_S3_ENDPOINT: settings.endpoint, WEAVE_S3_REGION: settings.region, AWS_ACCESS_KEY_ID: settings.accessKeyId, AWS_SECRET_ACCESS_KEY: settings.secretAccessKey }).filter(([, value]) => !value).map(([name]) => name);
     if (missing.length) throw new Error(`an s3:// store needs ${missing.join(', ')} in the environment (or &endpoint= and &region= in the store for those two)`);
     const client = new S3Client({ ...settings, bucket: s3[1] });

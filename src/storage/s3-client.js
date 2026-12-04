@@ -133,6 +133,14 @@ export class S3Client {
    * offsets, both inclusive), only that part, in one request (an HTTP Range read), which is
    * how a run of chunks stored together is read for the cost of one.
    */
+  /**
+   * The region an endpoint's host names (B2's s3.<region>.backblazeb2.com, AWS's
+   * s3.<region>.amazonaws.com), or "auto" (Cloudflare R2's, and what most others accept).
+   */
+  static regionOf(endpoint) {
+    return /^(?:https?:\/\/)?s3[.-]([a-z0-9-]+)\.(?:backblazeb2|amazonaws)\.com/i.exec(endpoint ?? '')?.[1] ?? 'auto';
+  }
+
   async get(key, range = null) {
     const startedAt = this.transfers.now();
     try {
