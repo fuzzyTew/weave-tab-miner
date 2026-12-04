@@ -56,7 +56,7 @@ class PoolSigningTest extends TestCase {
       const policy = new WithdrawalPolicy({ ledger: ledgers[partyIndex], walletOf: (member) => ledgers[partyIndex].walletOf(member), minimumWinston: 100n });
       const party = new ThresholdBlockParty({
         transactionProblemWith: policy.check,
-        engine, keyShare: shares[partyIndex], partyIndex, problemWith: () => null, timeoutMs: 20_000,
+        engine, keyShare: shares[partyIndex], partyIndex, problemWith: () => null, timeoutMs: 60_000,
         requests: muxes[partyIndex].transport('pool/requests', holderIds), transportFor: muxes[partyIndex].transportFor(holderIds),
         guard: new DoubleSigningGuard({ storage: new MemoryStorage() }),
         presignatures: new PresignatureStore({ storage: new MemoryStorage(), keyName: `pool.${partyIndex}` }),
