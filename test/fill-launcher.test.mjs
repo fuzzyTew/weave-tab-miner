@@ -111,7 +111,11 @@ class FillLauncherTest extends TestCase {
     const backup = new AccountBackup({ iterations: 1000 }); // few rounds: the test is about the flow, not the strength
     const derived = await backup.derive('test passphrase words');
     const { sealed } = await backup.seal(derived, { memberKey: 'a'.repeat(64), keyShares: {}, buckets: [{ bucket: 'my-bucket', prefix: 'weave', endpoint: 'https://s3.us-east-005.backblazeb2.com', keyId: 'kid', secret: 'ksecret' }] });
-    const gateway = { taggedIds: async () => ['backup-1'], dataBytes: async () => sealed };
+    // One gateway answers with an error page, the other with the backup: the backup still opens.
+    const gateway = { taggedIds: async () => ['backup-1'], dataBytesFromEach: async () => [{ gatewayUrl: 'https://one.test', bytes: new TextEncoder().encode('<html>blocked</html>') }, { gatewayUrl: 'https://two.test', bytes: sealed }] };
+    const onlyPages = { taggedIds: async () => ['backup-1'], dataBytesFromEach: async () => [{ gatewayUrl: 'https://one.test', bytes: new TextEncoder().encode('<html><body>blocked by a firewall</body></html>') }, { gatewayUrl: 'https://two.test', error: 'TypeError: fetch failed' }] };
+    const why = await backup.fetchNewest(derived, onlyPages).then(() => 'opened', (error) => error.message);
+    this.report('when no copy opens, it says what each gateway gave', /one\.test: \d+ bytes of text/.test(why) && /two\.test: TypeError/.test(why), why);
     const account = new LauncherAccount({ backup, gateway, sharedWallet: async () => null });
     const answers = ['test passphrase words', 'y'];
     const accountPrompt = { interactive: true, ask: async () => answers.shift() ?? '', confirm: async () => true };

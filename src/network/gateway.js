@@ -169,6 +169,24 @@ export class ArweaveGateway {
     return this.request(`/${id}`, { readAs: 'bytes' });
   }
 
+  /**
+   * A data item's bytes from every gateway, not just the first that answers: [{ gatewayUrl,
+   * bytes } or { gatewayUrl, error }]. For data that must be exactly right (a sealed
+   * backup), where one gateway may answer with something else (an error page, or a copy
+   * not yet indexed) and another with the data.
+   */
+  async dataBytesFromEach(id) {
+    return Promise.all(this.gatewayUrls.map(async (gatewayUrl) => {
+      try {
+        const response = await fetch(`${gatewayUrl}/${id}`, { signal: AbortSignal.timeout(this.timeoutMs) });
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        return { gatewayUrl, bytes: new Uint8Array(await response.arrayBuffer()) };
+      } catch (error) {
+        return { gatewayUrl, error: `${error.name}: ${error.message}${error.cause ? ` (${error.cause.message ?? error.cause})` : ''}` };
+      }
+    }));
+  }
+
   // ---- transactions ----
 
   /** A recent block or transaction id that new transactions must reference. */

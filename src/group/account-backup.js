@@ -86,10 +86,36 @@ export class AccountBackup {
     const ids = await gateway.taggedIds(AccountBackup.TAG, derived.id);
     if (!ids.length) throw new Error('no backup is found under this passphrase (a new one can take a few minutes to show)');
     const candidates = [];
-    for (const id of ids) candidates.push(await gateway.dataBytes(id).catch(() => new Uint8Array(0)));
+    const findings = [];
+    for (const id of ids) {
+      // Every gateway's copy: one may answer with an error page or nothing yet, another with the data.
+      for (const answer of await gateway.dataBytesFromEach(id)) {
+        const host = answer.gatewayUrl.replace(/^https?:\/\//, '');
+        if (answer.error) {
+          findings.push(`${id.slice(0, 8)}… from ${host}: ${answer.error}`);
+          continue;
+        }
+        candidates.push(answer.bytes);
+        findings.push(`${id.slice(0, 8)}… from ${host}: ${await this.explain(derived, answer.bytes)}`);
+      }
+    }
     const newest = await this.newest(derived, candidates);
-    if (!newest) throw new Error('backups were found under this passphrase\'s ID, but none opens with it');
+    if (!newest) throw new Error(`backups were found under this passphrase's ID, but none opens with it:\n  ${findings.join('\n  ')}`);
     return newest;
+  }
+
+  /** Why `sealed` does or does not open with `derived`, in a few words (for a person finding out why a backup will not open). */
+  async explain(derived, sealed) {
+    if (sealed.length < 12 + 16) return `${sealed.length} bytes: too short to be a sealed backup`;
+    const start = new TextDecoder().decode(sealed.subarray(0, 40));
+    if (/^\s*[<{[]/.test(start)) return `${sealed.length} bytes of text, not a sealed backup: ${JSON.stringify(start.slice(0, 30))}…`;
+    try {
+      const plain = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: sealed.subarray(0, 12), additionalData: new TextEncoder().encode(derived.id) }, derived.key, sealed.subarray(12));
+      const { version } = JSON.parse(new TextDecoder().decode(plain));
+      return version === AccountBackup.VERSION ? 'opens' : `opens, but is version ${version} (this reads ${AccountBackup.VERSION})`;
+    } catch (error) {
+      return `${sealed.length} bytes that do not decrypt with this passphrase (${error.name})`;
+    }
   }
 
   /**
