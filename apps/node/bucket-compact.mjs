@@ -8,6 +8,7 @@
 import { NodeStoragePlaces } from './storage-places.mjs';
 
 class BucketCompact {
+  /** The command: compacts the addresses named (or all) in the bucket a --store value names, saying how many runs each got. */
   static async main(argv) {
     try {
       if (!argv[0]?.startsWith('s3://')) throw new Error('usage: bucket-compact.mjs "s3://bucket/prefix" [address…]');
