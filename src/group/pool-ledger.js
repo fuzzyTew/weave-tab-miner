@@ -56,10 +56,11 @@ export class PoolLedger {
   static fromLog(logEvents, { countedAddresses, holderIds, payableShare = 0.5, balanceWinston = 0n, activeWindowMs, now }) {
     const ledger = new PoolLedger({ payableShare, balanceWinston, activeWindowMs, now });
     const ordered = [...logEvents].sort((a, b) => a.claims.at - b.claims.at || (a.claims.author < b.claims.author ? -1 : a.claims.author > b.claims.author ? 1 : a.claims.seq - b.claims.seq));
-    for (const { claims } of ordered) {
+    for (const { claims, refuted } of ordered) {
       const { kind, author, data } = claims;
       ledger.lastSeen.set(author, Math.max(ledger.lastSeen.get(author) ?? 0, claims.at));
-      if (kind === 'share' && countedAddresses.has(data.address)) ledger.earned.set(author, (ledger.earned.get(author) ?? 0) + CloudShare.valueWinston(data));
+      // A refuted share (its author caught making one up, CloudLog.refute) earns nothing.
+      if (kind === 'share' && !refuted && countedAddresses.has(data.address)) ledger.earned.set(author, (ledger.earned.get(author) ?? 0) + CloudShare.valueWinston(data));
       else if (kind === 'wallet' && /^[A-Za-z0-9_-]{43}$/.test(data.address ?? '')) ledger.wallets.set(author, data.address);
       else if (kind === 'paid' && holderIds.has(author)) ledger.recordPaid(data);
     }

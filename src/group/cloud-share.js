@@ -118,12 +118,13 @@ export class CloudShare {
   /**
    * Each member's shares in a CloudLog's events: author → { verified, unverified,
    * verifiedWinston, unverifiedWinston }. Events whose check refused them are never in
-   * the log, so every share here passed what its holder could check.
+   * the log, so every share here passed what its holder could check; shares of a member
+   * caught making one up (refuted, CloudLog.refute) count for nothing.
    */
   static tally(logEvents) {
     const byAuthor = new Map();
-    for (const { claims, verified } of logEvents) {
-      if (claims.kind !== 'share') continue;
+    for (const { claims, verified, refuted } of logEvents) {
+      if (claims.kind !== 'share' || refuted) continue;
       const entry = byAuthor.get(claims.author) ?? { verified: 0, unverified: 0, verifiedWinston: 0, unverifiedWinston: 0 };
       const value = CloudShare.valueWinston(claims.data);
       if (verified) {

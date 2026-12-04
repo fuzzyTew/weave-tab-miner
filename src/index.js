@@ -41,6 +41,7 @@ export * from './group/cloud-log-sync.js';
 export * from './group/account-backup.js';
 export * from './group/cloud-log.js';
 export * from './group/cloud-share.js';
+export * from './group/share-audit.js';
 export * from './group/pool-formation.js';
 export * from './group/pool-member.js';
 export * from './group/pool-signing.js';

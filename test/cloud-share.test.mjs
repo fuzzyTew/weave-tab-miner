@@ -6,6 +6,7 @@ import { Bytes } from '../src/core/bytes.js';
 import { ConsensusConstants } from '../src/core/constants.js';
 import { CloudLog } from '../src/group/cloud-log.js';
 import { CloudShare } from '../src/group/cloud-share.js';
+import { ShareAudit } from '../src/group/share-audit.js';
 import { Secp256k1Key } from '../src/wallet/secp256k1-key.js';
 import { Difficulty } from '../src/mining/difficulty.js';
 import { HeldStorage } from '../src/mining/held-storage.js';
@@ -78,6 +79,23 @@ class CloudShareTest extends TestCase {
     const refused = await log.add(await CloudLog.sign(member, { seq: 2, kind: 'share', data: { ...claims[1], address: 'elsewhere' } }));
     const counted = log.view().members[0];
     this.report('the cloud log holds a share it cannot fully check as unverified, and refuses a bad one', accepted === null && /another address/.test(refused) && counted.unverifiedShares === 1 && counted.shares === 0, `${refused}`);
+
+    // Audits: a member without the chunks fetches and packs them itself (here: reads the held ones).
+    const audit = new ShareAudit({ h0Hasher, chunkFor: async (weaveByte) => { await storage.ensureLoaded([weaveByte]); return storage.chunkForByte(weaveByte); } });
+    this.report('an audit passes a genuine share', (await audit.audit(claims[0])).problem === null);
+    const madeUp = { ...claims[0], hash: Bytes.toHex(new Uint8Array(32)) };
+    this.report('an audit catches a made-up hash, which only a holder of the chunks could check before', /does not match/.test((await audit.audit(madeUp)).problem ?? ''));
+    const nowhere = new ShareAudit({ h0Hasher, chunkFor: async () => null });
+    this.report('a chunk no one serves leaves the audit unavailable, not failed', (await nowhere.audit(claims[0])).unavailable !== undefined);
+
+    const heard = [];
+    const auditedLog = new CloudLog({ checkShare: async (event) => shares.check(JSON.parse(event.signed).data, { poolAddress, latestStep: 505 }), onAdded: (entry) => heard.push(entry.claims.kind) });
+    const cheat = Secp256k1Key.generate();
+    await auditedLog.add(await CloudLog.sign(cheat, { seq: 1, kind: 'share', data: claims[0] }));
+    auditedLog.refute(Bytes.toHex(cheat.ownerBytes));
+    await auditedLog.add(await CloudLog.sign(cheat, { seq: 2, kind: 'share', data: claims[1] }));
+    const caught = auditedLog.view().members[0];
+    this.report('a refuted member is shown caught, and its shares before and after count for nothing', caught.caught && caught.shares + caught.unverifiedShares === 0 && CloudShare.tally(auditedLog.events).size === 0 && heard.join() === 'share,share');
     this.report('the tally counts verified and unverified shares and their value apart', tally.verified === 1 && tally.unverified === 1 && tally.verifiedWinston === CloudShare.valueWinston(claims[0]));
     this.finish();
   }

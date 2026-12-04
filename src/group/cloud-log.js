@@ -19,16 +19,34 @@ export class CloudLog {
    *            or { verified }: true when every part was checked, false when this
    *            member could not check some part (it is counted, as unverified). With no
    *            checkShare, shares are held unverified.
+   *   audit    a member found a share's hash does not match its chunks (ShareAudit):
+   *            { share: "<author>/<seq>", problem }. An accusation only: each member
+   *            audits that share itself before believing it (refute).
+   * A member whose made-up share was caught is **refuted**: its shares, before and after,
+   * count for nothing in this member's view, and it is shown as caught. `onAdded(entry)`
+   * hears each event this log takes.
    * `seq` only grows per author, so a replayed event is a duplicate. Events over
    * `maxEventChars` are refused, so a log stays small enough to keep everywhere.
    */
   // The pool's kinds are its rules' own (PoolFormation, PoolLedger), so a new one is added in one place.
-  static KINDS = ['joined', 'status', 'share', ...PoolFormation.KINDS, ...PoolLedger.KINDS];
+  static KINDS = ['joined', 'status', 'share', 'audit', ...PoolFormation.KINDS, ...PoolLedger.KINDS];
 
-  constructor({ checkShare = null, maxEventChars = 8192 } = {}) {
-    Object.assign(this, { checkShare, maxEventChars });
-    this.events = []; // { claims, event, verified }, in the order added
+  constructor({ checkShare = null, maxEventChars = 8192, onAdded = () => {} } = {}) {
+    Object.assign(this, { checkShare, maxEventChars, onAdded });
+    this.events = []; // { claims, event, verified, refuted }, in the order added
     this.keys = new Set(); // "<author>/<seq>" of every event held
+    this.refutedAuthors = new Set();
+  }
+
+  /** The held event `key` ("<author>/<seq>") names, or null. */
+  entry(key) {
+    return this.events.find(({ claims }) => `${claims.author}/${claims.seq}` === key) ?? null;
+  }
+
+  /** Counts every share of `author`, past and future, for nothing: a made-up share of theirs was caught. */
+  refute(author) {
+    this.refutedAuthors.add(author);
+    for (const entry of this.events) if (entry.claims.author === author && entry.claims.kind === 'share') entry.refuted = true;
   }
 
   /** A signed event by `identity` (a Secp256k1Key). */
@@ -59,7 +77,9 @@ export class CloudLog {
       verified = outcome.verified;
     }
     this.keys.add(key);
-    this.events.push({ claims, event, verified });
+    const entry = { claims, event, verified, refuted: claims.kind === 'share' && this.refutedAuthors.has(claims.author) };
+    this.events.push(entry);
+    this.onAdded(entry);
     return null;
   }
 
@@ -70,17 +90,17 @@ export class CloudLog {
 
   /**
    * What the log says, for a dashboard: members (first and latest event, latest status,
-   * verified and unverified shares), most recently active first, and totals.
+   * verified and unverified shares, whether caught), most recently active first, and totals.
    */
   view() {
     const members = new Map();
-    for (const { claims, verified } of this.events) {
-      const member = members.get(claims.author) ?? { id: claims.author, name: null, firstAt: claims.at, lastAt: claims.at, status: null, statusAt: null, shares: 0, unverifiedShares: 0 };
+    for (const { claims, verified, refuted } of this.events) {
+      const member = members.get(claims.author) ?? { id: claims.author, name: null, firstAt: claims.at, lastAt: claims.at, status: null, statusAt: null, shares: 0, unverifiedShares: 0, caught: this.refutedAuthors.has(claims.author) };
       member.firstAt = Math.min(member.firstAt, claims.at);
       member.lastAt = Math.max(member.lastAt, claims.at);
       if (claims.kind === 'joined' && typeof claims.data?.name === 'string') member.name = claims.data.name.slice(0, 40);
       if (claims.kind === 'status' && claims.at >= (member.statusAt ?? 0)) Object.assign(member, { status: claims.data, statusAt: claims.at });
-      if (claims.kind === 'share') verified ? member.shares++ : member.unverifiedShares++;
+      if (claims.kind === 'share' && !refuted) verified ? member.shares++ : member.unverifiedShares++;
       members.set(claims.author, member);
     }
     const list = [...members.values()].sort((left, right) => right.lastAt - left.lastAt);
