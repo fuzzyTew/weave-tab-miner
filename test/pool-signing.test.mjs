@@ -51,6 +51,7 @@ class PoolSigningTest extends TestCase {
       ledger.wallets.set(finderId, wallet);
       return ledger;
     });
+    const poolAddress = Bytes.toBase64Url(Sha256.hash(Bytes.fromHex(publicKey)));
     const services = holderIds.map((selfId, partyIndex) => {
       const policy = new WithdrawalPolicy({ ledger: ledgers[partyIndex], walletOf: (member) => ledgers[partyIndex].walletOf(member), minimumWinston: 100n });
       const party = new ThresholdBlockParty({
@@ -64,7 +65,7 @@ class PoolSigningTest extends TestCase {
       if (position >= 0) party.presignatures.add({ id: 'fixture-0', signers: presigners, presignature: JSON.stringify(presignatures[position]) });
       // Every holder learns of a payment from the log (here: at once), whoever signed it.
       const onPaid = async (record) => { paid.push(record); for (const ledger of ledgers) ledger.recordPaid(record); };
-      const service = new PoolSigningService({ party, selfId, members: holderIds, threshold, channels: muxes[partyIndex], isOnline: (member) => online.has(member), onPaid });
+      const service = new PoolSigningService({ party, keyAddress: poolAddress, selfId, members: holderIds, threshold, channels: muxes[partyIndex], isOnline: (member) => online.has(member), onPaid });
       service.listen(finderId);
       return service;
     });

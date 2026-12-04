@@ -6,11 +6,12 @@ import { WithdrawalPolicy } from './withdrawal-policy.js';
 
 export class PoolSigningService {
   /**
-   * A key holder's side. `party` is its ThresholdBlockParty for the pool key, `members`
-   * the key's holders by key index (member ids) and `threshold` how many sign. Finders ask
-   * on channel `pool/ask/<finder id>` of `channels` (the session's ChannelMux), as party 1
-   * of [this holder, the finder]; listen(finderId) opens that channel, so call it for each
-   * cloud member as they appear. `isOnline(memberId)` says which holders to ask to sign
+   * A key holder's side. `party` is its ThresholdBlockParty for the pool key at
+   * `keyAddress`, `members` the key's holders by key index (member ids) and `threshold`
+   * how many sign. Finders ask on channel PoolSigningService.askChannel(keyAddress, finder
+   * id) of `channels` (the session's ChannelMux), as party 1 of [this holder, the finder]:
+   * one channel per key, since a holder of several keys answers for each.
+   * listen(finderId) opens it, so call it for each cloud member as they appear. `isOnline(memberId)` says which holders to ask to sign
    * with it: the first `threshold` online, this one included.
    *
    * Transactions: a member asks for a transfer from the key (a withdrawal to its wallet,
@@ -20,14 +21,19 @@ export class PoolSigningService {
    * chain), and `onPaid({ memberId, winston, transactionId })` records a signed withdrawal
    * in the log, so no holder signs the same money twice.
    */
-  constructor({ party, selfId, members, threshold, channels, isOnline = () => true, onStatus = () => {}, beforeTransaction = async () => {}, onPaid = async () => {} }) {
-    Object.assign(this, { party, selfId, members, threshold, channels, isOnline, onStatus, beforeTransaction, onPaid });
+  constructor({ party, keyAddress, selfId, members, threshold, channels, isOnline = () => true, onStatus = () => {}, beforeTransaction = async () => {}, onPaid = async () => {} }) {
+    Object.assign(this, { party, keyAddress, selfId, members, threshold, channels, isOnline, onStatus, beforeTransaction, onPaid });
     this.listening = new Map(); // finder id -> transport
+  }
+
+  /** The channel on which `finderId` asks the holders of the key at `keyAddress`. */
+  static askChannel(keyAddress, finderId) {
+    return `pool/ask/${keyAddress}/${finderId}`;
   }
 
   listen(finderId) {
     if (finderId === this.selfId || this.listening.has(finderId)) return;
-    const transport = this.channels.transport(`pool/ask/${finderId}`, [this.selfId, finderId]);
+    const transport = this.channels.transport(PoolSigningService.askChannel(this.keyAddress, finderId), [this.selfId, finderId]);
     transport.onMessage(({ payload }) => this.answer(transport, payload));
     this.listening.set(finderId, transport);
   }
@@ -120,7 +126,7 @@ export class RemoteBlockKey {
 
   askHolder(holderId, request) {
     const requestId = `${this.selfId.slice(0, 8)}/${this.nextRequestId++}`;
-    const transport = this.channels.transport(`pool/ask/${this.selfId}`, [holderId, this.selfId]);
+    const transport = this.channels.transport(PoolSigningService.askChannel(this.address, this.selfId), [holderId, this.selfId]);
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => reject(new Error(`no answer within ${this.timeoutMs / 1000} s`)), this.timeoutMs);
       transport.onMessage(({ payload }) => {
