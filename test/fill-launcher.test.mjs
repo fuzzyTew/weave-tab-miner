@@ -1,12 +1,12 @@
-// test/fill-launcher.test.mjs — FillLauncher against a stand-in provider and bucket, on a scaled
-// clock: it refuses a plan over the money cap, rents one machine per slice, destroys a machine
-// once its report is in the bucket and one Vast.ai says will never run, destroys all at the time
-// cap, and its start script keeps keys out of the command line. Run: node test/fill-launcher.test.mjs
-import { FillLauncher, FillLauncherCommand, FillMachineScript, FillPlan } from '../apps/node/fill-launch.mjs';
+// test/fill-launcher.test.mjs — FillLauncher with VastHosts over a stand-in Vast.ai and bucket, on a
+// scaled clock: it refuses a plan over the money cap, rents the cheapest offers, counts slices by
+// their reports, destroys a machine Vast.ai says will never run and the rest at the time cap; the
+// script keeps keys out of the command line; AkashHosts writes one deployment for every machine. Run: node test/fill-launcher.test.mjs
+import { AkashHosts, FillLauncher, FillLauncherCommand, FillMachineScript, FillPlan, VastHosts } from '../apps/node/fill-launch.mjs';
 import { TestCase } from './test-case.mjs';
 
-class StandInProvider {
-  /** Offers at the given prices; each instance runs as `behaviour(index)` says: 'report' after two looks, 'crash', or 'hang'. */
+class StandInVast {
+  /** Vast.ai's calls in memory: offers at `prices`; each instance as `behaviour(index)` says: 'report' (writes its slice's report, then destroys itself), 'crash', or 'hang'. */
   constructor({ prices, behaviour, bucket }) {
     Object.assign(this, { behaviour, bucket });
     this.offers = prices.map((price, index) => ({ id: 100 + index, dph_total: price, cpu_cores_effective: 16, inet_up: 1000, inet_down: 1000 }));
@@ -18,9 +18,9 @@ class StandInProvider {
     return this.offers;
   }
 
-  async createInstance(offerId, { onstart, label }) {
+  async createInstance(offerId, { onstart }) {
     const id = 9000 + this.instances.size;
-    this.instances.set(id, { label, onstart, looks: 0, index: this.instances.size });
+    this.instances.set(id, { onstart, looks: 0, index: this.instances.size });
     return id;
   }
 
@@ -30,7 +30,11 @@ class StandInProvider {
     machine.looks++;
     const kind = this.behaviour(machine.index);
     if (kind === 'crash') return { actual_status: 'exited' };
-    if (kind === 'report' && machine.looks >= 2) this.bucket.objects.set(`weave/fill-reports/${machine.label.replace('weave-', '')}.json`, new TextEncoder().encode(JSON.stringify({ chunks: 4000, seconds: 600, packSeconds: 400, mebibytesPerSecond: 1.7 })));
+    if (kind === 'report' && machine.looks >= 2) {
+      this.bucket.objects.set(`weave/fill-reports/fill-${machine.index}.json`, new TextEncoder().encode(JSON.stringify({ chunks: 4000, seconds: 600, packSeconds: 400, mebibytesPerSecond: 1.7 })));
+      this.instances.delete(id); // it destroys itself after its report
+      return null;
+    }
     return { actual_status: 'running' };
   }
 
@@ -43,43 +47,53 @@ class StandInProvider {
 class FillLauncherTest extends TestCase {
   static launcher({ prices, behaviour, machines, maxDollars = 5, maxHours = 1 }) {
     const bucket = { objects: new Map(), get: async (key) => bucket.objects.get(key) ?? null };
-    const provider = new StandInProvider({ prices, behaviour, bucket });
+    const client = new StandInVast({ prices, behaviour, bucket });
     let clock = 0;
+    const hosts = new VastHosts({ client, offerFilter: {}, log: () => {} });
     const launcher = new FillLauncher({
-      provider, bucket, prefix: 'weave/', plan: new FillPlan({ machines, chunksPerMachine: 4000, partition: 62 }), offerFilter: {},
-      scriptFor: (slice) => `fill ${slice.writer} from ${slice.fillStart}`, maxDollars, maxHours, pollMs: 60_000,
+      hosts, bucket, prefix: 'weave/', plan: new FillPlan({ machines, chunksPerMachine: 4000, partition: 62 }), script: 'fill', maxDollars, maxHours, pollMs: 60_000,
       now: () => clock, sleep: async (ms) => { clock += ms; }, log: () => {},
     });
-    return { launcher, provider };
+    return { launcher, hosts, client };
   }
 
   async run() {
     const tooDear = FillLauncherTest.launcher({ prices: [0.5, 0.6], behaviour: () => 'report', machines: 2, maxDollars: 1 });
-    const refused = await tooDear.launcher.run().then(() => 'ran', (error) => error.message);
-    this.report('a plan whose worst case passes the money cap rents nothing', /over the cap/.test(refused) && tooDear.provider.instances.size === 0, refused);
+    const offered = await tooDear.hosts.offer(tooDear.launcher.plan, 1);
+    const refused = await tooDear.launcher.run(offered).then(() => 'ran', (error) => error.message);
+    this.report('a plan whose worst case passes the money cap starts nothing', /passes the cap/.test(refused) && tooDear.client.instances.size === 0, refused);
 
     const mixed = FillLauncherTest.launcher({ prices: [0.3, 0.1, 0.2, 0.9], behaviour: (index) => ['report', 'crash', 'hang'][index], machines: 3, maxDollars: 2 });
-    const reports = await mixed.launcher.run();
-    const states = reports.map((report) => report.state).join();
-    this.report('the cheapest offers are rented, one per slice', [...mixed.launcher.machines].map((machine) => machine.offer.id).join() === '101,102,100');
-    this.report('a machine is done when its report is in the bucket; one that crashed failed; one that hangs is stopped at the time cap', states === 'done,failed,stopped', states);
-    this.report('every rented machine is destroyed', mixed.provider.destroyed.length === 3 && mixed.provider.instances.size === 0);
-    this.report('the report is read back', reports[0].report?.chunks === 4000);
+    const mixedOffer = await mixed.hosts.offer(mixed.launcher.plan, 1);
+    const reports = await mixed.launcher.run(mixedOffer);
+    this.report('the cheapest offers are rented, one per machine', mixed.hosts.machines.map((machine) => machine.offer.id).join() === '101,102,100');
+    this.report('a report in the bucket counts its slice; the time cap ends the wait for the rest', reports.length === 1 && reports[0].slice === 0 && reports[0].chunks === 4000);
+    this.report('a crashed machine is destroyed at once, and the hanging one at the end', mixed.client.destroyed.length === 2 && mixed.client.instances.size === 0, mixed.client.destroyed.join());
 
     const plan = new FillPlan({ machines: 4, chunksPerMachine: 1000, partition: 62 });
-    this.report('slices start evenly across the partition, each with its own writer', plan.slices().map((slice) => `${slice.writer}@${slice.fillStart}`).join() === 'fill-0@0,fill-1@0.25,fill-2@0.5,fill-3@0.75');
-    const script = FillMachineScript.build({ repoUrl: 'https://example.test/repo', ref: 'abc123', store: 's3://bucket/weave', address: 'A'.repeat(43), partition: 62, slice: plan.slices()[1], maxHours: 2, env: { AWS_SECRET_ACCESS_KEY: "se'cret" }, runBufferGib: 2 });
-    this.report('the start script passes keys by environment, quoted, never as arguments', script.includes("export AWS_SECRET_ACCESS_KEY='se'\\''cret'") && !/miner\.mjs[^\n]*cret/.test(script));
-    this.report('it fills its own slice under a time limit and destroys itself after', /timeout 7200 node apps\/node\/miner\.mjs .*--fill-start 0\.25 .*writer=fill-1/.test(script) && /DELETE .*CONTAINER_ID/.test(script));
+    const script = FillMachineScript.build({ repoUrl: 'https://example.test/repo', ref: 'abc123', store: 's3://bucket/weave', address: 'A'.repeat(43), plan, maxHours: 2, env: { AWS_SECRET_ACCESS_KEY: "se'cret" }, runBufferGib: 2, afterwards: 'sleep infinity' });
+    this.report('the script passes keys by environment, quoted, never as arguments', script.includes("export AWS_SECRET_ACCESS_KEY='se'\\''cret'") && !/miner\.mjs[^\n]*cret/.test(script));
+    this.report('every machine runs the same script, claiming one of the slices, under a time limit, then the hosts\' last step', /timeout 7200 node apps\/node\/miner\.mjs .*--fill-slices 4 /.test(script) && script.endsWith('sleep infinity'));
     this.report('it fits Vast.ai\'s 4048-character limit', script.length < 4048, `${script.length} characters`);
+
+    const written = new Map();
+    const akash = new AkashHosts({ path: '/tmp/deploy.yaml', cpu: 8, maxUaktPerBlock: 1000, log: () => {}, writeFile: async (path, text) => written.set(path, text) });
+    const akashOffer = await akash.offer(plan, 2);
+    await akash.start(plan, script);
+    const sdl = written.get('/tmp/deploy.yaml') ?? '';
+    this.report('for Akash, one deployment asks for a copy per machine, running the script as one quoted argument', /count: 4/.test(sdl) && sdl.includes(JSON.stringify(script)) && /cpu: \{ units: 8 \}/.test(sdl));
+    this.report('its cap is in AKT, not dollars, and the escrow deposit bounds it', akashOffer.dollarsCap === null && /2\.40 AKT\/h, 4\.80 AKT over 2 h/.test(akashOffer.lines[0]), akashOffer.lines[0]);
 
     // What is missing is asked for, secrets unseen; given options and environment are not asked again.
     const asked = [];
     const prompt = { interactive: true, ask: async (question, { fallback, secret }) => { asked.push(`${question}${secret ? ' (unseen)' : ''}`); return fallback || 'answer'; } };
-    const options = FillLauncherCommand.parse(['--address', 'A'.repeat(43)]);
+    const options = FillLauncherCommand.parse(['--address', 'A'.repeat(43), '--hosts', 'vast']);
     const env = await FillLauncherCommand.complete(options, { VAST_API_KEY: 'given' }, prompt);
     this.report('only what is missing is asked, keys unseen, the endpoint with its default', !asked.some((question) => /address|Vast/.test(question)) && asked.some((question) => /B2 application key \(unseen\)/.test(question)) && env.WEAVE_S3_ENDPOINT.includes('backblazeb2') && options.store === 'answer', asked.join('; '));
-    const piped = await FillLauncherCommand.complete(FillLauncherCommand.parse([]), {}, { interactive: false }).then(() => 'asked', (error) => error.message);
+    const akashAsked = [];
+    await FillLauncherCommand.complete(FillLauncherCommand.parse(['--hosts', 'akash']), {}, { interactive: true, ask: async (question) => { akashAsked.push(question); return 'answer'; } });
+    this.report('for Akash no Vast.ai key is asked', !akashAsked.some((question) => /Vast/.test(question)));
+    const piped = await FillLauncherCommand.complete(FillLauncherCommand.parse(['--hosts', 'vast']), {}, { interactive: false }).then(() => 'asked', (error) => error.message);
     this.report('without a terminal it says what is missing instead of asking', /--store is needed/.test(piped), piped);
 
     // With no --partition: the bucket's earlier one, else a random whole one below the newest two.

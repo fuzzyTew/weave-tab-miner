@@ -1,11 +1,13 @@
-// apps/node/fill-launcher.mjs — fills a bucket from many rented machines at once: plans a slice
-// of the partition for each, rents them, watches their reports in the bucket, and destroys every
-// one when it is done, stalls, or the time or money cap is reached.
+// apps/node/fill-launcher.mjs — fills a bucket from many rented machines at once, from Vast.ai
+// (rented here through its API) or Akash Network (a deployment file to deploy in Akash Console):
+// every machine runs one script and claims its own slice of the partition through the bucket;
+// the launcher watches their reports there and stops every machine when all are in, or when
+// the time cap is reached.
 //
 //   VAST_API_KEY=… AWS_ACCESS_KEY_ID=… AWS_SECRET_ACCESS_KEY=… WEAVE_S3_ENDPOINT=https://s3.<region>.backblazeb2.com \
 //   node apps/node/fill-launcher.mjs --store s3://bucket/weave --address <43 chars> [--partition N] \
 //        [--machines 1] [--chunks 4000] [--max-dollars 2] [--max-hours 2] [--max-dollars-per-hour 0.3]
-//        [--min-cores 8] [--min-mbps 500] [--ref <commit>] [--dry-run]
+//        [--min-cores 8] [--min-mbps 500] [--ref <commit>] [--dry-run] [--hosts vast|akash] [--akash-max-uakt-per-block 1000]
 //
 // Without --partition it continues the partition this bucket's earlier fills used, else picks
 // a random whole one. Anything else not given is asked for at the terminal, keys typed unseen. It then shows the plan,

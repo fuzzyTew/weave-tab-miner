@@ -128,10 +128,14 @@ node apps/node/miner.mjs --address <pool or your address> --partition <N> --chun
 Give each machine a different `--partition` (and a different `writer=`). Arweave nodes
 limit each address separately, so many machines also fetch faster than one.
 
-**Or let the launcher rent them** (`apps/node/fill-launcher.mjs`, Vast.ai): it splits one
-partition into slices, rents the cheapest machines with enough cores and bandwidth, and
-each runs `miner.mjs --fill-only` for its slice, saves a report beside the chunks
-(`fill-reports/<writer>.json`) and destroys itself. The launcher watches the reports,
+**Or let the launcher start them** (`apps/node/fill-launcher.mjs`): every machine runs one
+script, `miner.mjs --fill-only --fill-slices N`, which claims a free slice of the partition
+through the bucket (`claims/slice-<n>.json`), fills it, and saves a report beside the chunks
+(`fill-reports/fill-<n>.json`). With `--hosts vast` it rents the cheapest Vast.ai machines
+with enough cores and bandwidth, and each destroys itself when done. With `--hosts akash`
+it writes an Akash Network deployment file asking for N copies of the container, to deploy
+in Akash Console with a wallet; the escrow deposit made there is the most it can spend, and
+the launcher says when to close the deployment. The launcher watches the reports,
 destroys any machine that finishes, crashes, or outlives `--max-hours`, and refuses a plan
 whose worst case passes `--max-dollars`. Start with one machine and `--dry-run`, then a
 small real run, to measure what one machine does before renting many:
