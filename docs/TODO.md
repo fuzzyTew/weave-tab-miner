@@ -271,8 +271,9 @@ A malicious node could feed the page a fake block, wrong chunks, wrong VDF steps
 - [ ] A field for a VDF server address, remembered, and finding more: VDF servers are
       ordinary nodes configured to serve; ask peers, and record any found in the
       gathered sources.
-- [ ] Later, with p2p (below): tabs that can reach a server relay steps to those that
-      cannot.
+- [x] Tabs in a cloud that reach a server relay its updates to those that cannot
+      (`VdfRelay`): GET /vdf's own bytes over the cloud's channels, each member one more
+      source of the pool, spot-checked like a server. Only a tab that is mining shares.
 
 </details>
 

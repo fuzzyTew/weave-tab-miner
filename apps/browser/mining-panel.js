@@ -10,6 +10,7 @@ import { SolutionOdds } from '../../src/mining/odds.js';
 import { StorageSizing } from '../../src/mining/storage-sizing.js';
 import { PeerAccess } from '../../src/network/peers.js';
 import { VdfServerClient, VdfServerPool } from '../../src/network/vdf-client.js';
+import { VdfRelay } from '../../src/network/vdf-relay.js';
 import { ReplayStepSource, ServerStepSource, ComputedStepSource, StepMiningLoop } from '../../src/mining/step-sources.js';
 import { VdfSpotCheck } from '../../src/network/vdf-spot-check.js';
 import { VdfWorkerClient } from '../../src/mining/vdf-worker-client.js';
@@ -204,23 +205,46 @@ export class MiningPanel {
   }
 
   /**
-   * Steps from public VDF servers (a VdfServerPool): the only way to keep the network's
-   * pace without computing the VDF here. Resolves null, with what to try, when none answers.
+   * In a cloud, the VdfRelay through which its tabs share VDF server updates: this tab's
+   * servers' steps go to the members, and members' steps reach this tab when its network
+   * reaches no server. Null outside a cloud.
+   */
+  get vdfRelay() {
+    if (!this.cloud || !this.peerSessionMade) return null;
+    this.vdfRelayState ??= new VdfRelay({
+      channels: this.peerSessionMade.channels, selfId: this.peerSessionMade.selfId,
+      members: () => this.cloud.log.view().members.map((member) => member.id),
+      sessionBody: async () => this.vdfPool?.serverSessionBody() ?? null,
+    });
+    return this.vdfRelayState;
+  }
+
+  /**
+   * Steps from public VDF servers (a VdfServerPool), and in a cloud from members that reach
+   * one (VdfRelay): the only ways to keep the network's pace without computing the VDF
+   * here. Resolves null, with what to try, when no server answers and there is no cloud.
    */
   async serverStepSource() {
     const candidates = this.vdfServerCandidates();
     this.view.setText('vdfStatus', `Looking for VDF servers among ${candidates.length} candidates…`);
-    const { pool, failures } = await VdfServerPool.connect(candidates, { record: this.vdfSteps, log: (message) => this.view.log(message, 'warn') });
+    const relay = this.vdfRelay;
+    const { pool, failures } = await VdfServerPool.connect(candidates, { record: this.vdfSteps, relay, log: (message) => this.view.log(message, 'warn') });
     if (!pool) {
       this.showVdfTroubleshooting(failures);
       this.stop();
       return null;
     }
-    this.view.setText('vdfStatus', `Getting VDF steps from ${pool.clients.length} server${pool.clients.length === 1 ? '' : 's'}: ${pool.serverUrls.join(', ')}.`);
+    if (!pool.clients.length) {
+      this.showVdfTroubleshooting(failures);
+      this.view.elements.vdfStatus.prepend('Waiting for steps relayed by cloud members that reach a VDF server. ');
+    } else {
+      this.view.setText('vdfStatus', `Getting VDF steps from ${pool.clients.length} server${pool.clients.length === 1 ? '' : 's'}: ${pool.clients.map((client) => client.serverUrl).join(', ')}${relay ? ', and sharing them with the cloud' : ''}.`);
+    }
     this.vdfPool = pool;
     return new ServerStepSource({
       pool, lastMinedStep: () => this.lastMinedStep, pollIntervalMs: VdfServerClient.POLL_INTERVAL_MS, maxBacklog: MiningPanel.MAX_STEP_BACKLOG,
       onPoll: ({ newest, newestFrom, gapFilled, missing, skipped, pollMs }) => {
+        if (newestFrom.startsWith(VdfRelay.PREFIX) && !pool.clients.length) this.view.setText('vdfStatus', `Getting VDF steps relayed by cloud member ${newestFrom.slice(VdfRelay.PREFIX.length, VdfRelay.PREFIX.length + 8)}…, since no server answers here.`);
         this.pollMs.push(pollMs);
         if (this.pollMs.length > 20) this.pollMs.shift();
         this.latestVdfUpdate = newest;
@@ -288,8 +312,8 @@ export class MiningPanel {
       const result = await this.vdfSpotCheck.check(update, [this.session.vdfDifficulty, update.nextVdfDifficulty]);
       if (!result.checked || result.matches) return;
       const problem = `VDF server ${serverUrl} sent step ${result.stepNumber} with a checkpoint (${result.index + 1} of 25) that does not follow`;
-      // The last server is kept (mining would stop), but flagged: its steps may be worthless.
-      if (pool.clients.length === 1) {
+      // The last source is kept (mining would stop), but flagged: its steps may be worthless.
+      if (pool.clientsNow().length === 1) {
         this.view.log(`${problem}; it is the only server answering, so it is kept, but solutions on its steps may be worthless`, 'error');
         return;
       }
