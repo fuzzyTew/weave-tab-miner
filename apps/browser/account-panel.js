@@ -96,7 +96,7 @@ export class AccountPanel {
       const wallet = this.identity?.wallet ?? await ArweaveWallet.fromJwk(BundledResources.publicKey().jwk);
       const item = await new DataItem({ data: sealed, tags: [['Content-Type', 'application/octet-stream'], ['App-Name', 'Weave-Tab-Miner'], [AccountBackup.TAG, derived.id]] }).sign(wallet);
       this.setAccountStatus('Sending the sealed account to Arweave (through Turbo)…');
-      const receipt = await new TurboUploader().upload(item);
+      const receipt = await new TurboUploader({ budget: this.uploadBudget }).upload(item);
       if (receipt.id !== item.id) throw new Error(`Turbo answered for a different id, ${receipt.id}`);
       await this.poolSecrets.put(AccountPanel.BACKUP_KEY, { id: derived.id, key: derived.key, shareCount: Object.keys(account.keyShares).length });
       this.setAccountStatus(`Backed up, sealed, as ${item.id}. Your passphrase alone brings it back on any device ("Restore from passphrase"). It is renewed by itself when you come to hold a new share.`);

@@ -134,21 +134,56 @@ export class DataItem {
   }
 }
 
+export class UploadBudget {
+  /**
+   * Bytes a device may send in each rolling day, counted in `storage` (getItem/setItem,
+   * kept across visits), so uploads stay far under a provider's limit even when a page is
+   * reopened many times. Turbo now blocks an uploader for good past its free tier's limit
+   * (about 10 MB, as the user found), so the default is a tenth of that.
+   */
+  constructor({ storage, bytesPerDay = 1024 * 1024, now = () => Date.now(), key = 'weave-tab-miner.upload-budget' }) {
+    Object.assign(this, { storage, bytesPerDay, now, key });
+  }
+
+  /** The uploads within the last day: [{ at, bytes }]. */
+  recent() {
+    try {
+      return JSON.parse(this.storage.getItem(this.key) ?? '[]').filter(({ at }) => this.now() - at < 86_400_000);
+    } catch {
+      return [];
+    }
+  }
+
+  /** Bytes still allowed today. */
+  remaining() {
+    return this.bytesPerDay - this.recent().reduce((total, { bytes }) => total + bytes, 0);
+  }
+
+  /** Counts `bytes` against today's budget, or throws (sending nothing) when they do not fit. */
+  spend(bytes) {
+    const left = this.remaining();
+    if (bytes > left) throw new Error(`not sent: ${bytes} bytes would pass this device's upload budget (${left} of ${this.bytesPerDay} bytes left today), kept far under the provider's limit`);
+    this.storage.setItem(this.key, JSON.stringify([...this.recent(), { at: this.now(), bytes }]));
+  }
+}
+
 export class TurboUploader {
   /**
    * Sends signed data items to ArDrive's Turbo bundler. Items up to FREE_BYTES are stored
    * without payment (docs.ar.io, "Upload Data"); larger ones need Turbo credits, which this
    * does not handle. The receipt Turbo returns is signed by Turbo; status can be polled.
+   * Every upload is counted against `budget` (an UploadBudget) first.
    */
   static UPLOAD_URL = 'https://upload.ardrive.io';
   static FREE_BYTES = 100 * 1024;
 
-  constructor({ uploadUrl = TurboUploader.UPLOAD_URL, timeoutMs = 60000 } = {}) {
-    Object.assign(this, { uploadUrl, timeoutMs });
+  constructor({ budget, uploadUrl = TurboUploader.UPLOAD_URL, timeoutMs = 60000 }) {
+    Object.assign(this, { budget, uploadUrl, timeoutMs });
   }
 
   async upload(dataItem) {
     const bytes = dataItem.toBytes();
+    this.budget.spend(bytes.length);
     const response = await fetch(`${this.uploadUrl}/v1/tx`, {
       method: 'POST', headers: { 'content-type': 'application/octet-stream' }, body: bytes, signal: AbortSignal.timeout(this.timeoutMs),
     });

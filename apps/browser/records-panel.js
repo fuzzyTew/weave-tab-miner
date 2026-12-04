@@ -1,10 +1,17 @@
 // apps/browser/records-panel.js — A wallet's balance and history, and storing a record.
 // Its methods are mixed into BrowserNodeApp (see app.js), so `this` is the app.
 import { DataTransaction } from '../../src/wallet/transaction.js';
-import { DataItem, TurboUploader } from '../../src/wallet/bundle.js';
+import { DataItem, TurboUploader, UploadBudget } from '../../src/wallet/bundle.js';
+import { MemoryStorage } from '../../src/blocks/signing-guard.js';
 import { PageView } from './page-view.js';
 
 export class RecordsPanel {
+  /** This device's budget for uploads to Turbo (UploadBudget), shared by every panel that uploads. */
+  get uploadBudget() {
+    this.uploadBudgetState ??= new UploadBudget({ storage: MemoryStorage.browserOrMemory() });
+    return this.uploadBudgetState;
+  }
+
   /**
    * A wallet's balance and history, and storing a record: signed and sent from a keyfile,
    * or free through a bundler. Methods mixed into the app.
@@ -113,7 +120,7 @@ export class RecordsPanel {
     try {
       const item = await new DataItem({ data, tags: [['Content-Type', 'text/plain; charset=utf-8'], ['App-Name', 'Weave-Tab-Miner']] }).sign(wallet);
       this.view.setText('recordStatus', `Signed item ${item.id}. Sending to Turbo…`);
-      const receipt = await new TurboUploader().upload(item);
+      const receipt = await new TurboUploader({ budget: this.uploadBudget }).upload(item);
       if (receipt.id !== item.id) throw new Error(`Turbo answered for a different id, ${receipt.id}`);
       this.view.setText('recordStatus', `Turbo accepted ${item.id}${receipt.winc === '0' ? ' for free' : ` and charged ${receipt.winc} winc`}. It should be readable at arweave.net/${item.id} soon, and in a block once Turbo bundles it.`);
       this.view.elements.recordLink.href = `https://arweave.net/${item.id}`;
