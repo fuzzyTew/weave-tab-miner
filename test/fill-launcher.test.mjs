@@ -81,6 +81,15 @@ class FillLauncherTest extends TestCase {
     this.report('only what is missing is asked, keys unseen, the endpoint with its default', !asked.some((question) => /address|Vast/.test(question)) && asked.some((question) => /B2 application key \(unseen\)/.test(question)) && env.WEAVE_S3_ENDPOINT.includes('backblazeb2') && options.store === 'answer', asked.join('; '));
     const piped = await FillLauncherCommand.complete(FillLauncherCommand.parse([]), {}, { interactive: false }).then(() => 'asked', (error) => error.message);
     this.report('without a terminal it says what is missing instead of asking', /--store is needed/.test(piped), piped);
+
+    // With no --partition: the bucket's earlier one, else a random whole one below the newest two.
+    const weave = async () => ({ weave_size: String(10n * 3_600_000_000_000n + 5n) });
+    const empty = { list: async () => ({ keys: [] }), get: async () => null };
+    const fresh = await FillLauncherCommand.choosePartition({ bucket: empty, prefix: 'weave/', currentBlock: weave, random: () => 0.999 });
+    const filled = { list: async () => ({ keys: ['weave/fill-reports/fill-0.json'] }), get: async () => new TextEncoder().encode(JSON.stringify({ partition: 3 })) };
+    const again = await FillLauncherCommand.choosePartition({ bucket: filled, prefix: 'weave/', currentBlock: weave });
+    this.report('a new bucket gets a random whole partition, never the newest two', fresh.partition === 7, fresh.why);
+    this.report('a bucket filled before keeps its partition', again.partition === 3, again.why);
     this.finish();
   }
 }

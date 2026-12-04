@@ -2,6 +2,7 @@
 // FillLauncherCommand); fill-launcher.mjs is the command that runs them.
 import { S3Client } from '../../src/storage/s3-client.js';
 import { ConsensusConstants } from '../../src/core/constants.js';
+import { ArweaveGateway } from '../../src/network/gateway.js';
 import { VastClient } from './vast-client.mjs';
 import { TerminalPrompt } from './terminal-prompt.mjs';
 
@@ -159,7 +160,6 @@ export class FillLauncherCommand {
   static QUESTIONS = [
     ['store', 'Bucket and folder to fill (s3://bucket/folder)', null, false],
     ['address', 'Address to pack for (43 characters)', null, false],
-    ['partition', 'Partition number to fill', null, false],
     ['VAST_API_KEY', 'Vast.ai API key', null, true],
     ['AWS_ACCESS_KEY_ID', 'B2 application key id (a key for this bucket only)', null, true],
     ['AWS_SECRET_ACCESS_KEY', 'B2 application key', null, true],
@@ -181,6 +181,24 @@ export class FillLauncherCommand {
       if (!holder[name]) throw new Error(`${question}: nothing given`);
     }
     return filled;
+  }
+
+  /**
+   * The partition to fill when none is given: the one this bucket's earlier fills used (its
+   * fill reports name it), so launches add to one partition rather than scattering; else a
+   * random whole one, below the newest `recentPartitionsSkipped` (the newest is still
+   * growing, and mining reads only below the partition upper bound, which trails the weave).
+   */
+  static async choosePartition({ bucket, prefix, currentBlock, random = Math.random, recentPartitionsSkipped = 2 }) {
+    const { keys } = await bucket.list({ prefix: `${prefix}fill-reports/` }).catch(() => ({ keys: [] }));
+    for (const key of keys) {
+      const body = await bucket.get(key).catch(() => null);
+      const partition = body ? JSON.parse(new TextDecoder().decode(body)).partition : undefined;
+      if (Number.isSafeInteger(partition)) return { partition, why: 'the one this bucket\'s earlier fills used' };
+    }
+    const wholePartitions = Number(BigInt((await currentBlock()).weave_size) / ConsensusConstants.PARTITION_SIZE) - recentPartitionsSkipped;
+    if (wholePartitions < 1) throw new Error('the weave is too small to pick a partition from');
+    return { partition: Math.floor(random() * wholePartitions), why: `chosen at random among partitions 0 to ${wholePartitions - 1}` };
   }
 
   static parse(argv) {
@@ -219,6 +237,11 @@ export class FillLauncherCommand {
       const bucketEnv = { AWS_ACCESS_KEY_ID: env.AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY: env.AWS_SECRET_ACCESS_KEY, WEAVE_S3_ENDPOINT: env.WEAVE_S3_ENDPOINT };
       for (const [name, value] of Object.entries(bucketEnv)) if (!value) throw new Error(`${name} must be set`);
       const bucket = new S3Client({ endpoint: env.WEAVE_S3_ENDPOINT, bucket: bucketName, region: env.WEAVE_S3_REGION ?? 'us-east-1', accessKeyId: env.AWS_ACCESS_KEY_ID, secretAccessKey: env.AWS_SECRET_ACCESS_KEY });
+      if (options.partition === null) {
+        const { partition, why } = await FillLauncherCommand.choosePartition({ bucket, prefix, currentBlock: () => new ArweaveGateway().currentBlock() });
+        options.partition = String(partition);
+        console.log(`partition ${partition}: ${why} (give --partition to choose)`);
+      }
       const plan = new FillPlan({ machines: Number(options.machines), chunksPerMachine: Number(options.chunks), partition: Number(options.partition) });
       const launcher = new FillLauncher({
         provider: new VastClient({ apiKey: env.VAST_API_KEY }), bucket, prefix, plan, offerFilter: FillLauncherCommand.offerFilter(options),
