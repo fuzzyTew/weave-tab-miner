@@ -241,9 +241,12 @@ export class LauncherAccount {
     this.account = null;
   }
 
-  /** Asks for the passphrase (Enter skips) and opens the newest backup; resolves whether one opened. */
-  async open(prompt) {
-    const passphrase = await prompt.ask('Account passphrase, as in the page (Enter to skip)', { secret: true });
+  /**
+   * Asks for the passphrase (Enter skips; shown as typed with `show`, for typing it
+   * carefully where no one is looking) and opens the newest backup; resolves whether one opened.
+   */
+  async open(prompt, { show = false } = {}) {
+    const passphrase = await prompt.ask(`Account passphrase, as in the page (Enter to skip${show ? '' : '; --show-passphrase shows it as you type'})`, { secret: !show });
     if (!passphrase) return false;
     console.log('opening the account (a few seconds)…');
     this.derived = await this.backup.derive(passphrase);
@@ -309,7 +312,7 @@ export class LauncherAccount {
 
 export class FillLauncherCommand {
   /** The command line: options as in the file's header, keys from the environment. */
-  static DEFAULTS = { store: null, address: null, partition: null, machines: '1', chunks: '4000', maxDollars: '2', maxHours: '2', maxDollarsPerHour: '0.3', minCores: '8', minMbps: '500', ref: 'main', repo: 'https://github.com/fuzzyTew/weave-tab-miner', runBuffer: '2', dryRun: false, yes: false, hosts: null, akashMaxUaktPerBlock: '1000' };
+  static DEFAULTS = { store: null, address: null, partition: null, machines: '1', chunks: '4000', maxDollars: '2', maxHours: '2', maxDollarsPerHour: '0.3', minCores: '8', minMbps: '500', ref: 'main', repo: 'https://github.com/fuzzyTew/weave-tab-miner', runBuffer: '2', dryRun: false, yes: false, hosts: null, akashMaxUaktPerBlock: '1000', showPassphrase: false };
 
   /** What the command asks for when it is not given: [option or environment name, question, default, secret]. */
   static QUESTIONS = [
@@ -406,7 +409,7 @@ export class FillLauncherCommand {
       const sources = new ArweaveSources({ gateway: new ArweaveGateway(), log: (message) => console.log(`sources: ${message}`) });
       const account = new LauncherAccount({ sources, sharedWallet: async () => ArweaveWallet.fromJwk(JSON.parse(await readFile(new URL('../../data/public-key.json', import.meta.url), 'utf8')).jwk) });
       const typed = { ...processEnv };
-      if (prompt.interactive && await account.open(prompt)) await account.applyTo(options, typed, prompt);
+      if (prompt.interactive && await account.open(prompt, { show: options.showPassphrase })) await account.applyTo(options, typed, prompt);
       const env = await FillLauncherCommand.complete(options, typed, prompt);
       await account.offerToSave(options, env, prompt);
       const [, bucketName, prefixPath = ''] = /^s3:\/\/([^/?]+)\/?([^?]*)/.exec(options.store) ?? [];

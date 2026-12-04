@@ -7,7 +7,7 @@
 //   VAST_API_KEY=… AWS_ACCESS_KEY_ID=… AWS_SECRET_ACCESS_KEY=… WEAVE_S3_ENDPOINT=https://s3.<region>.backblazeb2.com \
 //   node apps/node/fill-launcher.mjs --store s3://bucket/weave --address <43 chars> [--partition N] \
 //        [--machines 1] [--chunks 4000] [--max-dollars 2] [--max-hours 2] [--max-dollars-per-hour 0.3]
-//        [--min-cores 8] [--min-mbps 500] [--ref <commit>] [--dry-run] [--hosts vast|akash] [--akash-max-uakt-per-block 1000]
+//        [--min-cores 8] [--min-mbps 500] [--ref <commit>] [--dry-run] [--hosts vast|akash] [--akash-max-uakt-per-block 1000] [--show-passphrase]
 //
 // It first asks for the page's account passphrase (Enter skips): the account gives the bucket and
 // its keys, and what was typed before, and can keep what is typed now, sealed, for next time.
