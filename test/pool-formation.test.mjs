@@ -135,6 +135,9 @@ class PoolFormationTest extends TestCase {
     const nobodyNew = [...ready(['a', 'b'], 10), ...ready(['c'], 4500 - 3000), ...keyOf('k1', ['a', 'b', 'c'], 2, 100)].filter(({ claims }) => claims.author !== 'c' || claims.at <= 3000);
     const allSlept = [...keyOf('k1', ['a', 'b', 'c'], 2, 100), ...['a', 'b', 'c'].map((author) => event(author, 4500, 'ready', {}))];
     this.report('if every holder vanished (laptops asleep), a committee still forms from them: exclusion only routes around when it can', ['a', 'b', 'c'].every((member) => rules.isExcluded(member, allSlept)) && rules.committee(allSlept, new Map())?.members.join() === 'a,b,c');
+    const accusation = [...ready(['a', 'b', 'c', 'd'], 4000), event('b', 4400, 'audit', { share: 'a/17', problem: 'its hash does not match the data' })];
+    this.report('a member accused of a made-up share is chosen last, by every member alike', rules.isExcluded('a', accusation) && !rules.isExcluded('b', accusation) && rules.readyMembers(accusation, new Map()).at(-1) === 'a');
+    this.report('an accusation of one\'s own share counts for nothing', !rules.isExcluded('a', [...ready(['a'], 4000), event('a', 4400, 'audit', { share: 'a/1', problem: 'x' })]));
     this.report('a key at risk with no better committee to offer is left as it is (no churn)', rules.health(nobodyNew).state === 'at risk' && !rules.proposalFrom('a', nobodyNew, new Map()));
 
     // A founder: one member alone, offering to found, makes a key of its own; it is at risk (none to spare),

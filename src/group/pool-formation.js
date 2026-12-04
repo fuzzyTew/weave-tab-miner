@@ -42,13 +42,19 @@ export class PoolFormation {
    * `vanishedExclusionMs` after: the members route around whoever leaves a key short
    * without warning when there are others to choose. It may still mine and earn.
    *
+   * So is a member **accused** of a made-up share (a CloudLog `audit` naming one of its
+   * shares, posted by another member), for `accusedExclusionMs`: every member reads the
+   * same accusation, so all agree, though each judges the share itself before its shares
+   * stop counting (ShareAudit). Last, not never, so a false accusation cannot shut an
+   * honest member out, and a caught one is still the last choice when nobody else is ready.
+   *
    * These are rules over the log alone, the same at every member, written so a contract
    * could run them too. This trusts members to follow the protocol: a member who stalls a
    * key's making only delays it (the next proposal leaves out who did not finish), and
    * spending needs a majority of the committee.
    */
-  constructor({ minMembers = 2, maxMembers = 5, readyFreshMs = 15 * 60_000, proposalFreshMs = 10 * 60_000, spareHolders = 1, vanishedExclusionMs = 7 * 86_400_000, now = () => Date.now() } = {}) {
-    Object.assign(this, { minMembers, maxMembers, readyFreshMs, proposalFreshMs, spareHolders, vanishedExclusionMs, now });
+  constructor({ minMembers = 2, maxMembers = 5, readyFreshMs = 15 * 60_000, proposalFreshMs = 10 * 60_000, spareHolders = 1, vanishedExclusionMs = 7 * 86_400_000, accusedExclusionMs = 30 * 86_400_000, now = () => Date.now() } = {}) {
+    Object.assign(this, { minMembers, maxMembers, readyFreshMs, proposalFreshMs, spareHolders, vanishedExclusionMs, accusedExclusionMs, now });
   }
 
   static KINDS = ['ready', 'propose', 'keymade', 'leaving'];
@@ -136,10 +142,26 @@ export class PoolFormation {
     return vanished;
   }
 
-  /** Whether `member` vanished from a key within vanishedExclusionMs, so is chosen for a committee only after the others. */
+  /** When each member was last accused by another of a made-up share (CloudLog `audit` events): Map member -> time. */
+  static accusedMembers(logEvents) {
+    const accused = new Map();
+    for (const { claims } of logEvents) {
+      if (claims.kind !== 'audit' || typeof claims.data?.share !== 'string') continue;
+      const member = claims.data.share.split('/')[0];
+      if (member !== claims.author) accused.set(member, Math.max(accused.get(member) ?? 0, claims.at));
+    }
+    return accused;
+  }
+
+  /**
+   * Whether `member` is chosen for a committee only after the others: it vanished from a key
+   * within vanishedExclusionMs, or was accused of a made-up share within accusedExclusionMs.
+   */
   isExcluded(member, logEvents) {
     const vanishedAt = this.vanishedHolders(logEvents).get(member);
-    return vanishedAt !== undefined && this.now() - vanishedAt < this.vanishedExclusionMs;
+    const accusedAt = PoolFormation.accusedMembers(logEvents).get(member);
+    return (vanishedAt !== undefined && this.now() - vanishedAt < this.vanishedExclusionMs)
+      || (accusedAt !== undefined && this.now() - accusedAt < this.accusedExclusionMs);
   }
 
   /**

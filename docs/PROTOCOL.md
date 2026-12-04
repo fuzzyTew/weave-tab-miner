@@ -87,6 +87,8 @@ claim = { address, height, step, partition, nonce, kind: "H1" | "H2",
   alone changes nothing: each member audits that share itself and, if it agrees, **refutes**
   the author: every share of theirs, past and future, counts for nothing there, and they
   are shown as caught. A chunk no gateway serves leaves an audit undecided, never failed.
+  Committees read the accusation itself, so every member agrees: an accused member is
+  chosen last for 30 days (last, not never, so a false accusation cannot shut anyone out).
 
 ## 4. The pool key: who holds the money
 
