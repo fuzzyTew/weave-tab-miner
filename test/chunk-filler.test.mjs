@@ -1,12 +1,14 @@
 // test/chunk-filler.test.mjs — ChunkFiller with a stand-in gateway (instant answers, some
 // chunks missing) and all-zero entropy: it holds the chunks wanted in the partition, saves
-// each batch and lets saved chunks leave memory, and stops early when told.
+// each batch and lets saved chunks leave memory, and stops early when told; machines on different
+// slices fill disjoint chunks, and with a RunCollector each chunk is saved once.
 // Run: node test/chunk-filler.test.mjs
 import { Bytes } from '../src/core/bytes.js';
 import { ConsensusConstants } from '../src/core/constants.js';
 import { MiningIdentity } from '../src/mining/identity.js';
 import { HeldStorage } from '../src/mining/held-storage.js';
 import { ChunkFiller } from '../src/network/chunk-filler.js';
+import { RunCollector } from '../src/storage/run-collector.js';
 import { TestCase } from './test-case.mjs';
 
 class ChunkFillerTest extends TestCase {
@@ -66,6 +68,25 @@ class ChunkFillerTest extends TestCase {
     const uncachedSource = ChunkFillerTest.countingEntropy();
     await ChunkFillerTest.filler({ storage: new HeldStorage(), saved: [], entropySource: uncachedSource, entropyCacheEntries: 0 }).fill({ partitionNumber, partitionUpperBound, wanted: 40, randomFraction: 0.5 });
     this.report('kept between batches, a position set\'s 32 entropies are computed once, not once a batch', cachedSource.computed === 32 && uncachedSource.computed === 160, `${cachedSource.computed} computed with the cache, ${uncachedSource.computed} without`);
+    // Machines given different slices (SliceClaims: slice n of N starts at n / N) fill disjoint chunks,
+    // and with a RunCollector every chunk is saved once, whole runs or flushed at the end.
+    const ends = [];
+    const savedCounts = [];
+    for (const fraction of [0, 0.5]) {
+      const sliceStorage = new HeldStorage({ loadChunk: async () => null });
+      const sliceSaved = [];
+      const filler = new ChunkFiller({
+        gateway: { chunkJson: async (endOffset) => ({ chunk: Bytes.toBase64Url(new Uint8Array(ConsensusConstants.DATA_CHUNK_SIZE).fill(Number(endOffset % 251n))) }) },
+        identity: MiningIdentity.fromAddress('wYnRY0GUYWkoisS45Djguy5DZ5Xt3z1bE0KDPnq66c4'), entropySource: ChunkFillerTest.ZERO_ENTROPY, storage: sliceStorage, batchSize: 8,
+        runCollector: new RunCollector({ runBuckets: 4, maxHeldChunks: 64 }),
+        save: async (entries) => { sliceSaved.push(...entries.map(([end]) => String(end))); return true; },
+      });
+      await filler.fill({ partitionNumber, partitionUpperBound, wanted: 30, randomFraction: fraction });
+      ends.push(new Set(sliceStorage.heldEndsInPartition(partitionNumber)));
+      savedCounts.push([sliceSaved.length, new Set(sliceSaved).size]);
+    }
+    this.report('two slices fill disjoint chunks', ends[0].size === 30 && ends[1].size === 30 && [...ends[0]].every((end) => !ends[1].has(end)));
+    this.report('with a RunCollector, every chunk of a slice is saved once', savedCounts.every(([count, distinct]) => count === 30 && distinct === 30), JSON.stringify(savedCounts));
     this.finish();
   }
 }
