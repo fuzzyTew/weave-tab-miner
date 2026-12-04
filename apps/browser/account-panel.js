@@ -4,7 +4,6 @@
 // mixed into BrowserNodeApp (see app.js), so `this` is the app.
 import { AccountBackup } from '../../src/group/account-backup.js';
 import { Bytes } from '../../src/core/bytes.js';
-import { DataItem, TurboUploader } from '../../src/wallet/bundle.js';
 import { ArweaveWallet } from '../../src/wallet/wallet.js';
 import { BundledResources } from './resources.js';
 import { GroupPanel } from './group-panel.js';
@@ -19,6 +18,7 @@ export class AccountPanel {
    * comes to hold a new share of a pool key (renewAccountBackup).
    */
   static BACKUP_KEY = 'account-backup-key'; // in poolSecrets: { id, key (CryptoKey), shareCount }
+  static OTHER_FIELDS_KEY = 'account-other-fields'; // in poolSecrets: fields other tools keep in the account, passed on unchanged
   static FILE_KIND = 'weave-tab-miner account';
 
   get accountBackup() {
@@ -66,7 +66,9 @@ export class AccountPanel {
     await this.loadMemberKey();
     const keyShares = {};
     for (const name of await this.poolSecrets.keys('share/')) keyShares[name.slice('share/'.length)] = await this.poolSecrets.get(name);
-    return { memberKey: Bytes.toHex(this.memberKey.secretKey), keyShares, buckets: this.bucketSettingsWithKeys };
+    // Fields other tools keep in the account (the fill launcher's) are passed on unchanged.
+    const others = (await this.poolSecrets.get(AccountPanel.OTHER_FIELDS_KEY)) ?? {};
+    return { ...others, memberKey: Bytes.toHex(this.memberKey.secretKey), keyShares, buckets: this.bucketSettingsWithKeys };
   }
 
   /** The passphrase typed, derived; null (and says why) when there is none. */
@@ -90,17 +92,13 @@ export class AccountPanel {
   async sendAccountBackup(derived) {
     try {
       const account = await this.accountContents();
-      const { sealed } = await this.accountBackup.seal(derived, account);
-      if (sealed.length > TurboUploader.FREE_BYTES - 2048) throw new Error(`the sealed account is ${sealed.length} bytes, past Turbo's free 100 KiB; save the account file instead`);
       // Any key may sign the item: what it carries is sealed. The shared key needs no setup.
       const wallet = this.identity?.wallet ?? await ArweaveWallet.fromJwk(BundledResources.publicKey().jwk);
-      const item = await new DataItem({ data: sealed, tags: [['Content-Type', 'application/octet-stream'], ['App-Name', 'Weave-Tab-Miner'], [AccountBackup.TAG, derived.id]] }).sign(wallet);
       this.setAccountStatus('Sending the sealed account to Arweave (through Turbo)…');
-      const receipt = await new TurboUploader({ budget: this.uploadBudget }).upload(item);
-      if (receipt.id !== item.id) throw new Error(`Turbo answered for a different id, ${receipt.id}`);
+      const itemId = await this.accountBackup.publish(derived, account, { wallet, budget: this.uploadBudget });
       await this.poolSecrets.put(AccountPanel.BACKUP_KEY, { id: derived.id, key: derived.key, shareCount: Object.keys(account.keyShares).length });
-      this.setAccountStatus(`Backed up, sealed, as ${item.id}. Your passphrase alone brings it back on any device ("Restore from passphrase"). It is renewed by itself when you come to hold a new share.`);
-      this.view.log(`account backed up as ${item.id} (backup id ${derived.id})`, 'good');
+      this.setAccountStatus(`Backed up, sealed, as ${itemId}. Your passphrase alone brings it back on any device ("Restore from passphrase"). It is renewed by itself when you come to hold a new share.`);
+      this.view.log(`account backed up as ${itemId} (backup id ${derived.id})`, 'good');
     } catch (error) {
       this.setAccountStatus(`Not backed up: ${error.message.split('\n')[0]}. Saving the account file works offline.`);
       this.view.log(`account backup failed: ${error.message}`, 'warn');
@@ -148,12 +146,7 @@ export class AccountPanel {
     const derived = await this.derivedFromPassphrase();
     if (!derived) return;
     try {
-      const ids = await this.gateway.taggedIds(AccountBackup.TAG, derived.id);
-      if (!ids.length) throw new Error('no backup is found under this passphrase (a new one can take a few minutes to show)');
-      const candidates = [];
-      for (const id of ids) candidates.push(await this.gateway.dataBytes(id).catch(() => new Uint8Array(0)));
-      const newest = await this.accountBackup.newest(derived, candidates);
-      if (!newest) throw new Error('backups were found under this passphrase\'s ID, but none opens with it');
+      const newest = await this.accountBackup.fetchNewest(derived, this.gateway);
       await this.installAccount(newest.account);
     } catch (error) {
       this.setAccountStatus(`Not restored: ${error.message.split('\n')[0]}`);
@@ -180,8 +173,9 @@ export class AccountPanel {
   }
 
   /** Puts a restored account in this browser (its shares beside any held here) and reloads, so this tab speaks as it. */
-  async installAccount({ memberKey, keyShares = {}, buckets = [] }) {
+  async installAccount({ memberKey, keyShares = {}, buckets = [], ...others }) {
     if (!/^[0-9a-f]{64}$/.test(memberKey ?? '')) throw new Error('the account holds no member key');
+    await this.poolSecrets.put(AccountPanel.OTHER_FIELDS_KEY, others);
     for (const [formationId, share] of Object.entries(keyShares)) await this.poolSecrets.put(`share/${formationId}`, share);
     if (!(await this.cloudRecords.put(GroupPanel.MEMBER_KEY, memberKey))) throw new Error('this browser would not keep the member key');
     // Buckets join those here; their keys stay for this tab's session unless they were remembered before.

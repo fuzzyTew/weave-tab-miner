@@ -3,6 +3,7 @@
 // opened again from the passphrase alone.
 import { Bytes } from '../core/bytes.js';
 import { Sha256 } from '../core/sha256.js';
+import { DataItem, TurboUploader } from '../wallet/bundle.js';
 
 export class AccountBackup {
   /**
@@ -43,7 +44,8 @@ export class AccountBackup {
   }
 
   /**
-   * The account (any JSON: { memberKey, keyShares }) sealed with the derived key:
+   * The account (any JSON: { memberKey, keyShares, buckets, and any other fields a tool
+   * keeps there, which every tool passes on unchanged }) sealed with the derived key:
    * resolves { id, sealed } where sealed is 12 bytes of IV, then AES-GCM ciphertext. The
    * time sealed goes inside, so newest() can tell an old copy from a new one.
    */
@@ -73,6 +75,35 @@ export class AccountBackup {
       if (opened && (!best || opened.sealedAt > best.sealedAt)) best = opened;
     }
     return best;
+  }
+
+  /**
+   * The newest backup under `derived`'s ID that opens, fetched from Arweave through
+   * `gateway` (ArweaveGateway: taggedIds, dataBytes): { sealedAt, account }. Throws, saying
+   * which, when none is found or none opens.
+   */
+  async fetchNewest(derived, gateway) {
+    const ids = await gateway.taggedIds(AccountBackup.TAG, derived.id);
+    if (!ids.length) throw new Error('no backup is found under this passphrase (a new one can take a few minutes to show)');
+    const candidates = [];
+    for (const id of ids) candidates.push(await gateway.dataBytes(id).catch(() => new Uint8Array(0)));
+    const newest = await this.newest(derived, candidates);
+    if (!newest) throw new Error('backups were found under this passphrase\'s ID, but none opens with it');
+    return newest;
+  }
+
+  /**
+   * Seals `account` and sends it to Arweave through Turbo's free tier, as a data item
+   * signed by `wallet` (any key: what it carries is sealed) and counted against `budget`
+   * (UploadBudget). Resolves the item's id.
+   */
+  async publish(derived, account, { wallet, budget, uploader = new TurboUploader({ budget }) }) {
+    const { sealed } = await this.seal(derived, account);
+    if (sealed.length > TurboUploader.FREE_BYTES - 2048) throw new Error(`the sealed account is ${sealed.length} bytes, past Turbo's free 100 KiB; save the account file instead`);
+    const item = await new DataItem({ data: sealed, tags: [['Content-Type', 'application/octet-stream'], ['App-Name', 'Weave-Tab-Miner'], [AccountBackup.TAG, derived.id]] }).sign(wallet);
+    const receipt = await uploader.upload(item);
+    if (receipt.id !== item.id) throw new Error(`Turbo answered for a different id, ${receipt.id}`);
+    return item.id;
   }
 
   /**
