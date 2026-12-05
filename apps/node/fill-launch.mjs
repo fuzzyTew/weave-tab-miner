@@ -348,15 +348,17 @@ export class FillLauncher {
     const progress = await this.readProgress();
     if (this.meter && progress.size) {
       const entries = [...progress.values()];
-      const done = entries.reduce((total, entry) => total + entry.chunks, 0);
+      // Counted as they arrive (fetched), not as they are packed, which goes a batch at a
+      // time: the bar then moves on at the rate it creeps at, and never steps back.
+      const done = entries.reduce((total, entry) => total + Math.max(entry.chunks, entry.fetched ?? 0), 0);
+      const held = entries.reduce((total, entry) => total + entry.chunks, 0);
       const bytesPerSecond = entries.reduce((total, entry) => total + (entry.bytesPerSecond ?? 0), 0);
       const atOnce = entries.map((entry) => entry.fetchConcurrency).filter(Boolean).join('/');
       const missing = entries.reduce((total, entry) => total + (entry.skipped ?? 0), 0);
-      // Fetched but not yet packed and held (a batch packs at once, so held moves in steps).
-      const fetched = entries.reduce((total, entry) => total + (entry.fetched ?? 0), 0);
+
       this.meter.update({
         done, total: this.plan.machines * this.plan.chunksPerMachine, perSecond: bytesPerSecond / ConsensusConstants.DATA_CHUNK_SIZE, unit: 'chunks',
-        label: `${fetched > done ? `${fetched - done} fetched to pack, ` : ''}${(bytesPerSecond / 2 ** 20).toFixed(1)} MiB/s${atOnce ? `, ${atOnce} at once` : ''}${missing ? `, ${missing} not found` : ''}`,
+        label: `${held} packed, ${(bytesPerSecond / 2 ** 20).toFixed(1)} MiB/s${atOnce ? `, ${atOnce} at once` : ''}${missing ? `, ${missing} not found` : ''}`,
       });
     }
     for (const [slice, entry] of progress) {
