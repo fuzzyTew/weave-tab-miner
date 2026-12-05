@@ -6,6 +6,8 @@ import { Replica29Layout, ChunkPacker } from '../../src/mining/packing.js';
 import { MiningIdentity } from '../../src/mining/identity.js';
 import { HeldStorage } from '../../src/mining/held-storage.js';
 import { ChunkFiller } from '../../src/network/chunk-filler.js';
+import { FetchPacer } from '../../src/network/fetch-pacer.js';
+import { RememberedField } from './remembered-field.js';
 import { ChunkShareBridge } from '../../src/storage/chunk-share.js';
 import { PackedChunkStore, PackedChunkArchive } from '../../src/storage/chunk-store.js';
 import { StorageAllowance } from '../../src/storage/storage-allowance.js';
@@ -545,7 +547,17 @@ export class HoldingPanel {
     this.lastFetchBytesPerSecond = progress.bytesPerSecond; // for saying whether fetching or packing sets the pace
     const left = isFinite(progress.secondsLeft) ? `, about ${PageView.formatDuration(progress.secondsLeft)} left` : '';
     const skipped = progress.skipped ? `; skipped ${progress.skipped} that no source had` : '';
-    this.view.setText('holdStatus', `Fetched ${progress.fetched} of ${isFinite(progress.wanted) ? progress.wanted : 'as many as the places take'} chunks (${PageView.formatBytes(progress.bytes)}) at ${PageView.formatBytes(progress.bytesPerSecond)}/s${left}${skipped}. Packed and saved: ${heldSoFar}.`);
+    const pace = this.fetchPacer ? `, ${this.fetchPacer.concurrency} at once${this.fetchPacer.bytesPerSecondCap ? `, capped at ${PageView.formatBytes(this.fetchPacer.bytesPerSecondCap)}/s` : ''}` : '';
+    this.view.setText('holdStatus', `Fetched ${progress.fetched} of ${isFinite(progress.wanted) ? progress.wanted : 'as many as the places take'} chunks (${PageView.formatBytes(progress.bytes)}) at ${PageView.formatBytes(progress.bytesPerSecond)}/s${pace}${left}${skipped}. Packed and saved: ${heldSoFar}.`);
+  }
+
+  static DOWNLOAD_CAP_KEY = 'weave-tab-miner.download-cap';
+
+  /** The download cap the person set in Settings, in bytes a second, or null for none. */
+  downloadCapBytesPerSecond() {
+    this.downloadCapField ??= new RememberedField({ input: this.view.elements.downloadCapInput, key: HoldingPanel.DOWNLOAD_CAP_KEY });
+    const megabytes = Number(this.downloadCapField.value);
+    return megabytes > 0 ? megabytes * 1e6 : null;
   }
 
   /** Fetches, packs, holds and saves up to `wanted` chunks of this partition (ChunkFiller), showing progress. */
@@ -578,7 +590,10 @@ export class HoldingPanel {
 
   /** A ChunkFiller for this identity and storage, reporting to the page and saving to this browser. */
   chunkFiller() {
+    // As many requests at once as raise the rate (a browser holds about 6 per host, so more pays only across many sources), under the person's cap.
+    this.fetchPacer = new FetchPacer({ startConcurrency: 6, maxConcurrency: 24, bytesPerSecondCap: this.downloadCapBytesPerSecond() });
     return new ChunkFiller({
+      pacer: this.fetchPacer,
       // Packing entropies kept between batches (EntropyCache: 256 MiB); a device reporting under 4 GB goes without.
       entropyCacheEntries: (navigator.deviceMemory ?? 8) >= 4 ? 32 : 0,
       gateway: this.gateway, network: this.network, identity: this.identity, entropySource: this.entropySource, storage: this.storage,

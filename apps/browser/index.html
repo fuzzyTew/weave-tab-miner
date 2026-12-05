@@ -600,6 +600,13 @@
             </label>
         </fieldset>
         <fieldset class="stage">
+          <legend>Downloads</legend>
+          <label for="downloadCapInput">Download cap for chunks, in MB a second (empty: as fast as it goes; remembered)
+            <input id="downloadCapInput" type="number" min="0.1" step="0.1" placeholder="no cap" autocomplete="off">
+          </label>
+          <p class="stage-note">Without a cap, the page keeps more chunk requests in flight while that raises the rate, and fewer when it stops helping; a cap holds it under the rate you set, to leave room for others on a shared connection.</p>
+        </fieldset>
+        <fieldset class="stage">
           <legend>Storage</legend>
             <label for="partitionInput">Partition (3.6 TB each)
               <input id="partitionInput" type="number" min="0" step="1">

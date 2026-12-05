@@ -3,6 +3,7 @@
 import { VdfSession } from '../../src/mining/vdf.js';
 import { PeerAccess, SourceTester } from '../../src/network/peers.js';
 import { ArweaveSources } from '../../src/network/arweave-sources.js';
+import { RememberedField } from './remembered-field.js';
 import { VdfServerClient } from '../../src/network/vdf-client.js';
 import { BundledResources } from './resources.js';
 import { PageView } from './page-view.js';
@@ -123,23 +124,8 @@ export class SourcesPanel {
 
   /** The person's own VDF server address, remembered in this browser; '' if none. */
   ownVdfServerUrl() {
-    const input = this.view.elements.vdfServerInput;
-    if (!this.vdfServerInputRestored) {
-      this.vdfServerInputRestored = true;
-      try {
-        input.value ||= localStorage.getItem(SourcesPanel.VDF_SERVER_KEY) ?? '';
-      } catch {
-        // Not remembered; applies to this visit.
-      }
-      input.addEventListener('change', () => {
-        try {
-          localStorage.setItem(SourcesPanel.VDF_SERVER_KEY, input.value.trim());
-        } catch {
-          // Not remembered.
-        }
-      });
-    }
-    return input.value.trim().replace(/\/$/, '');
+    this.vdfServerField ??= new RememberedField({ input: this.view.elements.vdfServerInput, key: SourcesPanel.VDF_SERVER_KEY });
+    return this.vdfServerField.value.replace(/\/$/, '');
   }
 
   vdfServerCandidates() {
