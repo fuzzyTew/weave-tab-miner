@@ -54,7 +54,7 @@ class AccountBrowserTest extends TestCase {
   async run() {
     const builtPage = path.relative(BrowserHarness.ROOT, path.resolve(process.argv[2] ?? fileURLToPath(new URL('../dist/weave-tab-miner.html', import.meta.url))));
     const server = await BrowserHarness.serve(builtPage);
-    const pageUrl = `http://127.0.0.1:${server.address().port}/#peers`;
+    const pageUrl = `http://127.0.0.1:${server.address().port}/#account`;
     const browser = await BrowserHarness.launch();
     const items = [];
     const bucket = new FakeS3Server();
@@ -78,7 +78,7 @@ class AccountBrowserTest extends TestCase {
       for (const [field, value] of [['#bucketEndpointInput', endpoint], ['#bucketRegionInput', 'auto'], ['#bucketNameInput', 'weave'], ['#bucketKeyIdInput', 'id'], ['#bucketSecretInput', 'secret']]) await page.fill(field, value);
       await page.click('#addBucketButton');
       await page.waitForFunction(() => /^Connected/.test(document.getElementById('bucketStatus').textContent), null, { timeout: 15_000 }).catch(() => {});
-      await page.click('[data-nav="peers"]');
+      await page.click('[data-nav="account"]');
       await page.click('#makePassphraseButton');
       const passphrase = await page.inputValue('#accountPassphraseInput');
       this.report('a generated passphrase is shown, with its strength', /^(\w{6} ){5}\w{6}$/.test(passphrase) && /bits\. Long enough/.test(await page.textContent('#accountPassphraseStrength')), passphrase);

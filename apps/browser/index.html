@@ -213,6 +213,7 @@
     </header>
     <nav class="sidebar" aria-label="Sections">
       <a href="#overview" data-nav="overview">Overview</a>
+      <a href="#account" data-nav="account">Account</a>
       <a href="#storage" data-nav="storage">Storage <span class="badge" id="navStorage"></span></a>
       <a href="#mining" data-nav="mining">Mining <span class="badge" id="navMining"></span></a>
       <a href="#peers" data-nav="peers">Peers <span class="badge" id="navPeers"></span></a>
@@ -281,6 +282,21 @@
         <p class="stage-note" id="permawebNote"></p>
         <ul id="permawebLinks" class="permaweb-links"></ul>
     </section>
+    </div>
+    <div class="view" data-view="account" aria-label="Account" hidden>
+    <div class="stages">
+      <section class="stage" aria-labelledby="accountHeading">
+        <h2 id="accountHeading">Your account</h2>
+        <p class="stage-note">Sign in with your passphrase here to bring your account to this device. Your place in the cloud (your member key, and any share of the pool key you hold), and your earnings with it, are kept in this browser: nothing more is needed. If this browser's data might be lost, or to use the same buckets elsewhere, you can back the account up under a passphrase, sealed: on Arweave (free at this size), so the passphrase alone brings it back on any device, or as a file you keep. The backup includes your buckets and their keys.</p>
+        <label for="accountPassphraseInput">Passphrase <input id="accountPassphraseInput" type="password" autocomplete="off" spellcheck="false"></label>
+        <label class="choice"><input id="showPassphraseInput" type="checkbox"> Show it</label>
+        <p class="stage-note" id="accountPassphraseStrength"></p>
+        <div class="row"><button id="makePassphraseButton" type="button">Make one for me</button> <button id="backUpAccountButton" type="button">Back up on Arweave</button> <button id="saveAccountFileButton" type="button">Save account file</button></div>
+        <div class="row"><button id="restoreAccountButton" type="button">Restore from passphrase</button> <label class="button-link" for="restoreAccountFileInput">Restore from file<input id="restoreAccountFileInput" type="file" accept=".json,application/json" hidden></label></div>
+        <p class="stage-note" id="accountStatus"></p>
+        <p class="stage-note" id="accountCheck"></p>
+      </section>
+    </div>
     </div>
     <div class="view" data-view="storage" aria-label="Storage" hidden>
     <div class="stages">
@@ -410,15 +426,6 @@
         <label for="payoutWalletInput">Payout wallet (an Arweave address of your own) <input id="payoutWalletInput" type="text" autocomplete="off" placeholder="43 characters"></label>
         <div class="row"><button id="registerWalletButton" type="button">Use this wallet</button> <button id="withdrawButton" type="button">Withdraw what I may now</button></div>
         <p class="stage-note" id="payoutStatus">Each share's expected value is yours; you may withdraw it in proportion to what the pool holds (half of its balance is spread over everyone owed, so it never runs dry), to the wallet you name here. The pool key's holders each check a withdrawal against their own copy of the record.</p>
-        <h3>Your account</h3>
-        <p class="stage-note">Your place in the cloud (your member key, and any share of the pool key you hold), and your earnings with it, are kept in this browser: nothing more is needed. If this browser's data might be lost, or to use the same buckets elsewhere, you can back the account up under a passphrase, sealed: on Arweave (free at this size), so the passphrase alone brings it back on any device, or as a file you keep. The backup includes your buckets and their keys.</p>
-        <label for="accountPassphraseInput">Passphrase <input id="accountPassphraseInput" type="password" autocomplete="off" spellcheck="false"></label>
-        <label class="choice"><input id="showPassphraseInput" type="checkbox"> Show it</label>
-        <p class="stage-note" id="accountPassphraseStrength"></p>
-        <div class="row"><button id="makePassphraseButton" type="button">Make one for me</button> <button id="backUpAccountButton" type="button">Back up on Arweave</button> <button id="saveAccountFileButton" type="button">Save account file</button></div>
-        <div class="row"><button id="restoreAccountButton" type="button">Restore from passphrase</button> <label class="button-link" for="restoreAccountFileInput">Restore from file<input id="restoreAccountFileInput" type="file" accept=".json,application/json" hidden></label></div>
-        <p class="stage-note" id="accountStatus"></p>
-        <p class="stage-note" id="accountCheck"></p>
         <p class="stage-note">Members of a cloud find each other through public Nostr relays (Trystero) and link directly, with no server of ours. The cloud's name is also its password: only those who know it can see who is in it. Each member keeps a copy of the cloud's record.</p>
         <label for="cloudName">Cloud name
           <input id="cloudName" type="text" value="public" autocomplete="off">

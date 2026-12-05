@@ -11,7 +11,7 @@ export class ShellPanel {
    * shell refreshes its readouts every REFRESH_MS from the app's own state, not from
    * other elements' text.
    */
-  static VIEWS = ['overview', 'storage', 'mining', 'peers', 'wallet', 'activity', 'settings', 'help'];
+  static VIEWS = ['overview', 'account', 'storage', 'mining', 'peers', 'wallet', 'activity', 'settings', 'help'];
   static REFRESH_MS = 1000;
   static THEME = 'weave-tab-miner.theme';
 
