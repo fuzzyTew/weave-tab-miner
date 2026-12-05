@@ -356,9 +356,12 @@ export class FillLauncher {
       const atOnce = entries.map((entry) => entry.fetchConcurrency).filter(Boolean).join('/');
       const missing = entries.reduce((total, entry) => total + (entry.skipped ?? 0), 0);
 
+      const total = this.plan.machines * this.plan.chunksPerMachine;
+      // Everything fetched and only packing left: the download rate says nothing of the time left, so none is guessed.
+      const packingTail = done >= total && held < total;
       this.meter.update({
-        done, total: this.plan.machines * this.plan.chunksPerMachine, perSecond: bytesPerSecond / ConsensusConstants.DATA_CHUNK_SIZE, unit: 'chunks',
-        label: `${held} packed, ${(bytesPerSecond / 2 ** 20).toFixed(1)} MiB/s${atOnce ? `, ${atOnce} at once` : ''}${missing ? `, ${missing} not found` : ''}`,
+        done, total, perSecond: packingTail ? 0 : bytesPerSecond / ConsensusConstants.DATA_CHUNK_SIZE, unit: 'chunks',
+        label: packingTail ? `all fetched, packing the last ${total - held}` : `${held} packed, ${(bytesPerSecond / 2 ** 20).toFixed(1)} MiB/s${atOnce ? `, ${atOnce} at once` : ''}${missing ? `, ${missing} not found` : ''}`,
       });
     }
     for (const [slice, entry] of progress) {
