@@ -46,10 +46,10 @@ export class FillMachineScript {
     // console shows it), and the fill's own output to /root/fill.log as well.
     return [
       exports,
-      'echo "fill machine starting at $(date -u)"',
+      'echo "$(date -u +%T) fill machine starting"',
       `git init /w && cd /w && git fetch --depth 1 ${quote(repoUrl)} ${quote(ref)} && git checkout FETCH_HEAD && git log -1 --format='code at %H'`,
-      `timeout ${Math.round(maxHours * 3600)} node apps/node/miner.mjs --address ${quote(address)} --partition ${plan.partition} --chunks ${plan.chunksPerMachine} --fill-only --fill-slices ${plan.machines} --fill-job ${job.jobId} --fetch-concurrency ${fetchConcurrency}${downloadCap ? ` --download-cap ${downloadCap}` : ''} --run-buffer ${runBufferGib} --store ${quote(store)} 2>&1 | tee /root/fill.log`,
-      'echo "fill ended at $(date -u) with status ${PIPESTATUS[0]}"',
+      `timeout ${Math.round(maxHours * 3600)} node apps/node/miner.mjs --address ${quote(address)} --partition ${plan.partition} --chunks ${plan.chunksPerMachine} --fill-only --fill-slices ${plan.machines} --fill-job ${job.jobId} --log-times --fetch-concurrency ${fetchConcurrency}${downloadCap ? ` --download-cap ${downloadCap}` : ''} --run-buffer ${runBufferGib} --store ${quote(store)} 2>&1 | tee /root/fill.log`,
+      'echo "$(date -u +%T) fill ended with status ${PIPESTATUS[0]}"',
       afterwards,
     ].join('\n');
   }
@@ -244,9 +244,12 @@ export class FillLauncher {
    * `statusEveryMs` says it is still waiting, since the machines bill by time. When no
    * machine has saved any progress `quietLimitMs` after the start, every machine is stopped:
    * one that fails before its first batch may not manage to end itself, and would bill idle.
+   * Every `progressEveryMs` it reads each machine's progress and shows the lines of its log
+   * not shown yet (each a small download from the bucket: a minute apart, 60 an hour a machine).
    */
-  constructor({ hosts, bucket, job, plan, script, maxDollars, maxHours, pollMs = 15_000, statusEveryMs = 5 * 60_000, quietLimitMs = 20 * 60_000, now = () => Date.now(), sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)), log = console.log }) {
-    Object.assign(this, { hosts, bucket, job, plan, script, maxDollars, maxHours, pollMs, statusEveryMs, quietLimitMs, now, sleep });
+  constructor({ hosts, bucket, job, plan, script, maxDollars, maxHours, pollMs = 15_000, statusEveryMs = 5 * 60_000, progressEveryMs = 60_000, quietLimitMs = 20 * 60_000, now = () => Date.now(), sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)), log = console.log }) {
+    Object.assign(this, { hosts, bucket, job, plan, script, maxDollars, maxHours, pollMs, statusEveryMs, progressEveryMs, quietLimitMs, now, sleep });
+    this.shownLogLines = new Map(); // slice -> log lines already shown
     this.print = log;
     this.clock = new BillingClock({ now });
     this.reports = new Map(); // slice -> report
@@ -264,6 +267,7 @@ export class FillLauncher {
     // The hosts' own lines (rented, destroyed, failed) are stamped the same way.
     this.hosts.log = (message) => this.log(message);
     let lastStatusAt = this.now();
+    let lastProgressAt = this.now();
     try {
       await this.hosts.start(this.plan, this.script);
       while (this.reports.size < this.plan.machines) {
@@ -282,6 +286,10 @@ export class FillLauncher {
         if (this.clock.elapsedMs > this.quietLimitMs && !(await this.anyProgress())) {
           this.log(`no machine has saved any progress in ${BillingClock.duration(this.quietLimitMs)}: stopping them all (the machine's own log, in the Vast.ai console, says what it did)`);
           break;
+        }
+        if (this.now() - lastProgressAt >= this.progressEveryMs) {
+          lastProgressAt = this.now();
+          await this.showNewLogLines();
         }
         if (this.now() - lastStatusAt >= this.statusEveryMs) {
           lastStatusAt = this.now();
@@ -312,7 +320,22 @@ export class FillLauncher {
     const chunks = progress.reduce((total, entry) => total + entry.chunks, 0);
     const skipped = progress.reduce((total, entry) => total + (entry.skipped ?? 0), 0);
     const reason = progress.map((entry) => entry.lastSkipReason).find(Boolean);
-    return `${chunks.toLocaleString()} of ${(this.plan.machines * this.plan.chunksPerMachine).toLocaleString()} chunks so far${skipped ? `, ${skipped} not found (last: ${reason})` : ''}`;
+    const rate = progress.reduce((total, entry) => total + (entry.bytesPerSecond ?? 0), 0);
+    const atOnce = progress.map((entry) => entry.fetchConcurrency).filter(Boolean).join('/');
+    return `${chunks.toLocaleString()} of ${(this.plan.machines * this.plan.chunksPerMachine).toLocaleString()} chunks so far${rate ? `, fetching ${(rate / 2 ** 20).toFixed(1)} MiB/s` : ''}${atOnce ? ` (${atOnce} at once)` : ''}${skipped ? `, ${skipped} not found (last: ${reason})` : ''}`;
+  }
+
+  /** Prints the lines of each machine's log (its progress file's tail) that were not shown before. */
+  async showNewLogLines() {
+    for (let slice = 0; slice < this.plan.machines; slice++) {
+      const body = await this.bucket.get(this.job.progressKey(slice)).catch(() => null);
+      if (!body) continue;
+      this.sawProgress = true;
+      const tail = JSON.parse(new TextDecoder().decode(body)).logTail ?? [];
+      const shown = this.shownLogLines.get(slice) ?? new Set();
+      for (const line of tail.filter((candidate) => !shown.has(candidate))) this.print(`  [slice ${slice}] ${line}`);
+      this.shownLogLines.set(slice, new Set(tail));
+    }
   }
 
   /** Whether any slice has a report or a progress file yet (remembered once seen, so it is read until then only). */

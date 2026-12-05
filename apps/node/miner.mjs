@@ -5,7 +5,7 @@
 //                       [--vdf server|local|replay] [--sample data/sample-block.json]
 //                       [--stub-randomx] [--test-ease 1000000000] [--aim-at-held]
 //                       [--store /path/to/folder | s3://bucket/prefix]... [--run-buffer GiB] [--medium nvme|hard-drive|usb-flash|disc-library]
-//                       [--fill-only] [--fill-start 0.25 | --fill-slices 8 --fill-job <id>] [--fetch-concurrency auto|32] [--download-cap MB/s]
+//                       [--fill-only] [--fill-start 0.25 | --fill-slices 8 --fill-job <id>] [--log-times] [--fetch-concurrency auto|32] [--download-cap MB/s]
 //
 // --keyfile is an Arweave wallet (JWK JSON): it mines for the wallet's address and, with live
 // VDF steps and no test options, turns each solution into a block, signs it and posts it to
@@ -36,6 +36,8 @@
 // many; otherwise ChunkFiller's 6. --download-cap holds fetching under that many MB a second. --fill-slices N instead claims a free slice of N through the bucket
 // (SliceClaims), and writes as fill-<slice>: identical machines (copies of one container) then
 // fill different slices with nothing set apart; with every slice done or held it fills nothing.
+// --log-times starts each output line with the UTC time; a fill's progress then also carries
+// its newest lines, for its launcher to show.
 // --store keeps packed chunks in that folder (FileChunkStore), so they outlast the run and
 // can live on any drive; without it they are held in memory for this run only. An s3://
 // store keeps them in an S3-compatible bucket (S3ChunkStore: AWS, Backblaze B2, R2). Give
@@ -75,6 +77,7 @@ import { ComputedVdfSteps, RecordedVdfSteps } from '../../src/blocks/vdf-info.js
 import { NetworkTarget } from '../../src/network/network-target.js';
 import { ArweaveSources } from '../../src/network/arweave-sources.js';
 import { CommandLine } from './command-line.mjs';
+import { TimestampedConsole } from './timestamped-console.mjs';
 import { PublishingNode } from '../../src/network/publishing-node.js';
 import { TipFollower } from '../../src/network/tip-follower.js';
 import { StorageMedium } from '../../src/mining/storage-medium.js';
@@ -91,7 +94,7 @@ class CommandLineOptions {
   /**
    * `--name value` pairs and bare `--flag`s, with defaults.
    */
-  static DEFAULTS = { partition: null, chunks: '8', vdf: 'server', sample: null, testEase: '1', aimAtHeld: false, stubRandomx: false, address: null, keyfile: null, localnet: null, readBudget: null, state: join(homedir(), '.weave-tab-miner'), store: [], medium: null, runBuffer: '0', fillOnly: false, fillStart: null, fillSlices: null, fetchConcurrency: null, downloadCap: null, fillJob: null };
+  static DEFAULTS = { partition: null, chunks: '8', vdf: 'server', sample: null, testEase: '1', aimAtHeld: false, stubRandomx: false, address: null, keyfile: null, localnet: null, readBudget: null, state: join(homedir(), '.weave-tab-miner'), store: [], medium: null, runBuffer: '0', fillOnly: false, fillStart: null, fillSlices: null, fetchConcurrency: null, downloadCap: null, fillJob: null, logTimes: false };
 
   static parse(argv) {
     const options = CommandLine.parse(argv, CommandLineOptions.DEFAULTS);
@@ -119,7 +122,9 @@ class ServerMiner {
     let miner = null;
     try {
       const options = CommandLineOptions.parse(argv);
+      const timestamped = options.logTimes ? new TimestampedConsole().install() : null;
       miner = new ServerMiner(options, await ServerMiner.identityFor(options));
+      miner.timestampedConsole = timestamped;
       await miner.run();
     } catch (error) {
       console.error(`error: ${error.message}`);
@@ -150,7 +155,8 @@ class ServerMiner {
   constructor(options, identity) {
     this.options = options;
     this.network = options.localnet ? NetworkTarget.localnet(options.localnet) : NetworkTarget.MAINNET;
-    this.gateway = new ArweaveGateway({ gatewayUrls: this.network.nodeUrls ?? undefined, log: (message) => console.error(`warn: ${message}`) });
+    // A fill tries thousands of chunks, each at several sources: one line per chunk that no source had (onSkip) says enough, so each source's own failure is not repeated.
+    this.gateway = new ArweaveGateway({ gatewayUrls: this.network.nodeUrls ?? undefined, log: (message) => { if (!(this.options.fillOnly && message.startsWith('request failed'))) console.error(`warn: ${message}`); } });
     this.vdfSteps = new VdfStepRecord(); // the steps a published block lists since its parent
     this.identity = identity;
     options.address = identity.address;
@@ -265,7 +271,7 @@ class ServerMiner {
   async reportFillProgress() {
     const bucket = this.options.fillOnly ? this.store?.places.find((place) => place.kind === 's3') : null;
     if (!bucket) return;
-    const progress = { chunks: this.heldSoFar ?? 0, packSeconds: this.packSeconds ?? 0, skipped: this.skippedChunks ?? 0, lastSkipReason: this.lastSkipReason ?? null, at: Date.now() };
+    const progress = { chunks: this.heldSoFar ?? 0, packSeconds: this.packSeconds ?? 0, skipped: this.skippedChunks ?? 0, lastSkipReason: this.lastSkipReason ?? null, fetchConcurrency: this.fetchPacer?.concurrency ?? null, bytesPerSecond: this.fetchPacer?.bytesPerSecond ?? null, logTail: this.timestampedConsole?.recent() ?? [], at: Date.now() };
     await bucket.store.client.put(this.fillReportKey(bucket, { progress: true }), new TextEncoder().encode(JSON.stringify(progress)));
   }
 
@@ -293,7 +299,7 @@ class ServerMiner {
   async reportFillFailure(error) {
     const bucket = this.options.fillOnly ? this.store?.places.find((place) => place.kind === 's3') : null;
     if (!bucket) return;
-    const progress = { chunks: this.heldSoFar ?? 0, failed: error.message.slice(0, 500), at: Date.now() };
+    const progress = { chunks: this.heldSoFar ?? 0, failed: error.message.slice(0, 500), logTail: this.timestampedConsole?.recent() ?? [], at: Date.now() };
     await bucket.store.client.put(this.fillReportKey(bucket, { progress: true }), new TextEncoder().encode(JSON.stringify(progress)));
   }
 

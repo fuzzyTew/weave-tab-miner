@@ -92,6 +92,18 @@ class FillLauncherTest extends TestCase {
     await stuck.launcher.run(await stuck.hosts.offer(stuck.launcher.plan, 2));
     this.report('a machine with no progress 20 minutes in is stopped, long before the time cap', stuckLines.some((line) => /\(up 21m 00s,.*no machine has saved any progress/.test(line)) && stuck.client.instances.size === 0, stuckLines.find((line) => /no machine has saved/.test(line)));
 
+    // A machine's log tail, carried in its progress, is shown once per line as it grows.
+    const streaming = FillLauncherTest.launcher({ prices: [0.6], behaviour: () => 'hang', machines: 1, maxDollars: 5, maxHours: 1 });
+    const streamed = [];
+    streaming.launcher.print = (line) => streamed.push(line);
+    const progressKey = 'weave/fill-jobs/job1/reports/slice-0.progress.json';
+    const setTail = (tail) => streaming.launcher.bucket.objects.set(progressKey, new TextEncoder().encode(JSON.stringify({ chunks: 0, logTail: tail })));
+    setTail(['17:31:48 claimed slice 0 of 1']);
+    await streaming.launcher.showNewLogLines();
+    setTail(['17:31:48 claimed slice 0 of 1', '17:32:10 packed and held 256 chunks in 40 s']);
+    await streaming.launcher.showNewLogLines();
+    this.report('the machine\'s log is streamed, each line once', streamed.join('|') === '  [slice 0] 17:31:48 claimed slice 0 of 1|  [slice 0] 17:32:10 packed and held 256 chunks in 40 s', streamed.join('|'));
+
     // A report an earlier launch left in the bucket does not end this one.
     const earlier = FillLauncherTest.launcher({ prices: [0.6], behaviour: () => 'hang', machines: 1, maxDollars: 2, maxHours: 0.5 });
     earlier.launcher.bucket.objects.set('weave/fill-jobs/job0/reports/slice-0.json', new TextEncoder().encode(JSON.stringify({ chunks: 4000, seconds: 776, packSeconds: 139, mebibytesPerSecond: 1.3 })));
