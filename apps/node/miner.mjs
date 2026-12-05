@@ -72,6 +72,7 @@ import { ChainStateStore } from '../../src/storage/chain-state-store.js';
 import { ComputedVdfSteps, RecordedVdfSteps } from '../../src/blocks/vdf-info.js';
 import { NetworkTarget } from '../../src/network/network-target.js';
 import { ArweaveSources } from '../../src/network/arweave-sources.js';
+import { CommandLine } from './command-line.mjs';
 import { PublishingNode } from '../../src/network/publishing-node.js';
 import { TipFollower } from '../../src/network/tip-follower.js';
 import { StorageMedium } from '../../src/mining/storage-medium.js';
@@ -90,14 +91,7 @@ class CommandLineOptions {
   static DEFAULTS = { partition: null, chunks: '8', vdf: 'server', sample: null, testEase: '1', aimAtHeld: false, stubRandomx: false, address: null, keyfile: null, localnet: null, readBudget: null, state: join(homedir(), '.weave-tab-miner'), store: [], medium: null, runBuffer: '0', fillOnly: false, fillStart: null, fillSlices: null, fetchConcurrency: null };
 
   static parse(argv) {
-    const options = { ...CommandLineOptions.DEFAULTS };
-    for (let index = 0; index < argv.length; index++) {
-      const name = argv[index].replace(/^--/, '').replace(/-([a-z])/g, (_, letter) => letter.toUpperCase());
-      if (!(name in options)) throw new Error(`unknown option ${argv[index]}`);
-      if (typeof options[name] === 'boolean') options[name] = true;
-      else if (Array.isArray(options[name])) options[name] = [...options[name], argv[++index]]; // may be given more than once
-      else options[name] = argv[++index];
-    }
+    const options = CommandLine.parse(argv, CommandLineOptions.DEFAULTS);
     if (!options.address && !options.keyfile) throw new Error('--keyfile (a wallet, to mine and publish blocks) or --address (to mine only) is required');
     return options;
   }

@@ -11,6 +11,7 @@
 // AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, WEAVE_S3_ENDPOINT, WEAVE_S3_REGION.
 import { S3Client } from '../../src/storage/s3-client.js';
 import { TransferStats } from '../../src/storage/transfer-stats.js';
+import { CommandLine } from './command-line.mjs';
 
 class BucketBench {
   /**
@@ -75,11 +76,14 @@ class BucketBench {
     console.log('For scale: mining one whole partition reads about 20 chunks a second; N partitions, about 20×N.');
   }
 
+  /** The command's options and their defaults (CommandLine). */
+  static OPTIONS = { objects: '256', concurrency: '8,32,128', writes: '32', run: '1' };
+
   static async main(argv) {
     try {
-      const target = /^s3:\/\/([^/]+)\/?(.*)$/.exec(argv[0] ?? '');
-      if (!target) throw new Error('usage: bucket-bench.mjs s3://bucket/prefix [--objects N] [--concurrency 8,32,128]');
-      const option = (name, fallback) => { const index = argv.indexOf(`--${name}`); return index >= 0 ? argv[index + 1] : fallback; };
+      const options = CommandLine.parse(argv, BucketBench.OPTIONS);
+      const target = /^s3:\/\/([^/]+)\/?(.*)$/.exec(options.positionals[0] ?? '');
+      if (!target) throw new Error('usage: bucket-bench.mjs s3://bucket/prefix [--objects N] [--concurrency 8,32,128] [--writes 32] [--run 1]');
       const missing = ['AWS_ACCESS_KEY_ID', 'AWS_SECRET_ACCESS_KEY', 'WEAVE_S3_ENDPOINT', 'WEAVE_S3_REGION'].filter((name) => !process.env[name]);
       if (missing.length) throw new Error(`needs ${missing.join(', ')} in the environment`);
       const statusCounts = {};
@@ -90,8 +94,8 @@ class BucketBench {
       };
       const client = new S3Client({ endpoint: process.env.WEAVE_S3_ENDPOINT, region: process.env.WEAVE_S3_REGION, bucket: target[1], accessKeyId: process.env.AWS_ACCESS_KEY_ID, secretAccessKey: process.env.AWS_SECRET_ACCESS_KEY, fetchImpl });
       const prefix = target[2] && !target[2].endsWith('/') ? `${target[2]}/` : target[2];
-      const runChunks = Number(option('run', 1));
-      await new BucketBench({ client, prefix, statusCounts, objectCount: Number(option('objects', 256)), objectBytes: runChunks * 256 * 1024, rangeBytes: runChunks > 1 ? Math.min(10, runChunks) * 256 * 1024 : null, writeConcurrencies: option('writes', '32').split(',').map(Number), concurrencies: option('concurrency', '8,32,128').split(',').map(Number) }).run();
+      const runChunks = Number(options.run);
+      await new BucketBench({ client, prefix, statusCounts, objectCount: Number(options.objects), objectBytes: runChunks * 256 * 1024, rangeBytes: runChunks > 1 ? Math.min(10, runChunks) * 256 * 1024 : null, writeConcurrencies: options.writes.split(',').map(Number), concurrencies: options.concurrency.split(',').map(Number) }).run();
     } catch (error) {
       console.error(`error: ${error.message}`);
       process.exitCode = 1;

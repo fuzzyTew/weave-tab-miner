@@ -13,6 +13,7 @@ import { createServer } from 'node:http';
 import { Bytes } from '../../src/core/bytes.js';
 import { Secp256k1 } from '../../src/core/secp256k1.js';
 import { CloudLog } from '../../src/group/cloud-log.js';
+import { CommandLine } from './command-line.mjs';
 
 export class CloudServer {
   /**
@@ -148,15 +149,15 @@ export class CloudServer {
     return this.reply(response, delivered || to === null ? 200 : 404, { delivered });
   }
 
+  /** The command's options and their defaults (CommandLine). */
+  static OPTIONS = { stun: '', data: 'cloud-log.jsonl', name: 'a weave mining cloud', port: '8787' };
+
   static async main(argv) {
-    const option = (name, fallback) => {
-      const index = argv.indexOf(`--${name}`);
-      return index >= 0 ? argv[index + 1] : fallback;
-    };
-    const iceServers = (option('stun', '') || '').split(',').filter(Boolean).map((urls) => ({ urls }));
-    const server = new CloudServer({ dataFile: option('data', 'cloud-log.jsonl'), name: option('name', 'a weave mining cloud'), iceServers });
+    const options = CommandLine.parse(argv, CloudServer.OPTIONS);
+    const iceServers = options.stun.split(',').filter(Boolean).map((urls) => ({ urls }));
+    const server = new CloudServer({ dataFile: options.data, name: options.name, iceServers });
     const loaded = await server.load();
-    const port = await server.listen(Number(option('port', 8787)));
+    const port = await server.listen(Number(options.port));
     console.log(`cloud server on port ${port}: ${loaded} log events read back from ${server.dataFile}`);
   }
 }

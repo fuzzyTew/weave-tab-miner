@@ -6,6 +6,7 @@ import { ArweaveGateway } from '../../src/network/gateway.js';
 import { ArweaveSources } from '../../src/network/arweave-sources.js';
 import { VastClient } from './vast-client.mjs';
 import { TerminalPrompt } from './terminal-prompt.mjs';
+import { CommandLine } from './command-line.mjs';
 import { AccountBackup } from '../../src/group/account-backup.js';
 import { ArweaveWallet } from '../../src/wallet/wallet.js';
 import { UploadBudget } from '../../src/wallet/bundle.js';
@@ -435,14 +436,7 @@ export class FillLauncherCommand {
   }
 
   static parse(argv) {
-    const options = { ...FillLauncherCommand.DEFAULTS };
-    for (let index = 0; index < argv.length; index++) {
-      const name = argv[index].replace(/^--/, '').replace(/-([a-z])/g, (_, letter) => letter.toUpperCase());
-      if (!(name in options)) throw new Error(`unknown option ${argv[index]}`);
-      if (typeof options[name] === 'boolean') options[name] = true;
-      else options[name] = argv[++index];
-    }
-    return options;
+    return CommandLine.parse(argv, FillLauncherCommand.DEFAULTS);
   }
 
   /** The hosts `options.hosts` names, set up from the options. */
