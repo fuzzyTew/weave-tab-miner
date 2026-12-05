@@ -1,6 +1,7 @@
 // src/mining/packing.js — Replica 2.9 packing: where chunks and entropies sit, and XOR-packing chunks.
 // Part of the library split from the original src/mining/; see README.md "Layout".
 import { Bytes } from '../core/bytes.js';
+import { MiningIdentity } from './identity.js';
 import { ConsensusConstants } from '../core/constants.js';
 import { Sha256 } from '../core/sha256.js';
 
@@ -196,6 +197,30 @@ export class StubEntropySource {
 }
 
 export class ChunkPacker {
+  /**
+   * `chunks` ({ bytes, endOffset, packing }) with every replica 2.9 one unpacked: a node
+   * stores chunks packed for its own address and, asked with `x-packing: any`, serves them
+   * so (`packing` "replica_2_9_<address>"), not unpacked (docs/ARWEAVE-DATA-RECORDS.md).
+   * XOR with that address's entropies undoes it, giving the chunk padded with zeros, as
+   * packing pads it. Unpacked chunks pass as they are; any other packing (spora_2_6, ...)
+   * cannot be undone here and comes back as null, for the caller to skip.
+   */
+  static async unpacked(chunks, entropySource) {
+    const result = chunks.map((chunk) => (!chunk.packing || chunk.packing === 'unpacked' ? chunk : null));
+    const byAddress = new Map(); // address text -> indexes of chunks packed for it
+    chunks.forEach((chunk, index) => {
+      const address = chunk.packing?.match(/^replica_2_9_([A-Za-z0-9_-]{43})$/)?.[1];
+      if (address) byAddress.set(address, [...(byAddress.get(address) ?? []), index]);
+    });
+    for (const [address, indexes] of byAddress) {
+      const unpacker = new ChunkPacker(MiningIdentity.fromAddress(address), entropySource);
+      const bytes = await unpacker.packChunks(indexes.map((index) => chunks[index]));
+      indexes.forEach((index, position) => { result[index] = { ...chunks[index], bytes: bytes[position], packing: 'unpacked' }; });
+    }
+    return result;
+  }
+
+
   /**
    * Replica 2.9 packing (src/ar_packing_server.erl exor_replica_2_9_chunk): each 8 KiB
    * sub-chunk is XORed with its slice of its own 8 MiB entropy. XOR again to unpack.

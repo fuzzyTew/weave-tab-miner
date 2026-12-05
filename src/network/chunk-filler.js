@@ -112,6 +112,11 @@ export class ChunkFiller {
   /** Packs fetched chunks ({ bytes, endOffset }) for the identity, holds them and saves them. */
   async packAndHold(chunks) {
     const started = performance.now();
+    // Chunks a node sent in its own replica 2.9 packing are unpacked first; any other packing is skipped (it cannot be undone here).
+    const unpacked = await ChunkPacker.unpacked(chunks, this.entropySource);
+    unpacked.forEach((chunk, index) => { if (!chunk) this.onSkip(chunks[index].endOffset - 1n, new Error(`sent in a packing this cannot undo: ${chunks[index].packing}`)); });
+    chunks = unpacked.filter(Boolean);
+    if (!chunks.length) return;
     const packed = await new ChunkPacker(this.identity, this.entropySource).packChunks(chunks, this.onPackProgress);
     const entries = packed.map((packedChunk, index) => [chunks[index].endOffset, packedChunk]);
     for (const [endOffset, packedChunk] of entries) this.storage.add(endOffset, packedChunk);
