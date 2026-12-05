@@ -7,6 +7,7 @@ import { ConsensusConstants } from '../src/core/constants.js';
 import { ArweaveGateway } from '../src/network/gateway.js';
 import { ChunkFetcher } from '../src/network/chunk-fetcher.js';
 import { FetchPacer } from '../src/network/fetch-pacer.js';
+import { Replica29Layout } from '../src/mining/packing.js';
 import { SimulatedArweave, SimulatedSource } from './simulated-arweave.mjs';
 import { TestCase } from './test-case.mjs';
 
@@ -24,15 +25,31 @@ class FillSimulationTest extends TestCase {
   }
 
   /** Fetches `wanted` chunks over `network`; resolves the rate, the pacer's end, and what was skipped. */
-  static async fetchOver(network, { wanted }) {
-    const gateway = new ArweaveGateway({ gatewayUrls: network.sources.map((source) => source.url), chunkTimeoutMs: 10_000 * FillSimulationTest.SCALE, fetchImpl: (url, init) => network.fetch(url, init) });
+  /**
+   * Sources as nodes are: each stores some of the partition (here every eighth sector, a
+   * different eighth each), answers GET /footprints, and 404s chunks it lacks; and two gateways
+   * that have everything but answer slowly (fetching from nodes themselves).
+   */
+  static sparseNodeSources() {
+    const scaled = (ms) => ms * FillSimulationTest.SCALE;
+    return [
+      ...Array.from({ length: 8 }, (_, index) => new SimulatedSource({
+        url: `http://10.0.0.${index}:1984`, latencyMs: scaled(1000), footprints: true,
+        holds: (endOffset) => Replica29Layout.footprintLocation(endOffset).position % 8 === index,
+      })),
+      ...Array.from({ length: 2 }, (_, index) => new SimulatedSource({ url: `https://gateway${index}.test`, latencyMs: scaled(4000) })),
+    ];
+  }
+
+  static async fetchOver(network, { wanted, nodeUrls = [], learnHoldings = true }) {
+    const gateway = new ArweaveGateway({ gatewayUrls: network.sources.map((source) => source.url).filter((url) => !nodeUrls.includes(url)), chunkTimeoutMs: 10_000 * FillSimulationTest.SCALE, fetchImpl: (url, init) => network.fetch(url, init), learnHoldings });
+    gateway.sourceHoldings && (gateway.sourceHoldings.timeoutMs = 3_000 * FillSimulationTest.SCALE);
+    if (nodeUrls.length) gateway.preferPeers(nodeUrls);
     const pacer = new FetchPacer({ startConcurrency: 16, maxConcurrency: 64, windowMs: 5_000 * FillSimulationTest.SCALE });
     const fetcher = new ChunkFetcher({ gateway, pacer });
-    const chunkSize = BigInt(ConsensusConstants.DATA_CHUNK_SIZE);
-    const base = ConsensusConstants.STRICT_DATA_SPLIT_THRESHOLD + chunkSize;
-    function* positions() {
-      for (let index = 0n; ; index++) yield base + index * chunkSize;
-    }
+    // In a fill's own order (a footprint's 1024 chunks, then the next), in partition 65 as the live fills were.
+    const partitionStart = 65n * ConsensusConstants.PARTITION_SIZE;
+    const positions = () => Replica29Layout.entropySharingPositions(partitionStart + BigInt(ConsensusConstants.DATA_CHUNK_SIZE), partitionStart + ConsensusConstants.PARTITION_SIZE);
     let holes = 0;
     let otherFailures = 0;
     let fetched = 0;
@@ -44,7 +61,8 @@ class FillSimulationTest extends TestCase {
       onSkip: (weaveByte, error) => { if (ChunkFetcher.isMissingEverywhere(error)) holes++; else otherFailures++; },
     })) fetched += batch.length;
     const realSeconds = (performance.now() - started) / 1000 / FillSimulationTest.SCALE;
-    return { fetched, perSecond: fetched / realSeconds, holes, otherFailures, endConcurrency: pacer.concurrency, peakConcurrency };
+    const nodeLacked = network.sources.filter((source) => nodeUrls.includes(source.url)).reduce((total, source) => total + source.lacked, 0);
+    return { fetched, perSecond: fetched / realSeconds, holes, otherFailures, endConcurrency: pacer.concurrency, peakConcurrency, nodeLacked };
   }
 
   async run() {
@@ -59,6 +77,16 @@ class FillSimulationTest extends TestCase {
     this.report('most holes are known as holes (every source asked said it lacks them)', live.holes > live.otherFailures, summary(live));
 
     const crowded = await FillSimulationTest.fetchOver(new SimulatedArweave({ sources: FillSimulationTest.liveShapedSources({ crowdedAbove: 4 }), holeFraction: 0.7 }), { wanted: 300 });
+    // Sparse nodes: asking each only for what it said it holds, against asking blind.
+    const nodeUrls = FillSimulationTest.sparseNodeSources().filter((source) => source.footprints).map((source) => source.url);
+    const blind = await FillSimulationTest.fetchOver(new SimulatedArweave({ sources: FillSimulationTest.sparseNodeSources(), holeFraction: 0.3 }), { wanted: 600, nodeUrls, learnHoldings: false });
+    const informed = await FillSimulationTest.fetchOver(new SimulatedArweave({ sources: FillSimulationTest.sparseNodeSources(), holeFraction: 0.3 }), { wanted: 600, nodeUrls });
+    const compare = `asking blind: ${summary(blind)}, ${blind.nodeLacked} asks wasted on nodes; knowing holdings: ${summary(informed)}, ${informed.nodeLacked} wasted`;
+    this.report('over sparse nodes, knowing what each holds fetches faster', informed.perSecond > blind.perSecond * 1.25, compare);
+    this.report('and wastes few asks on nodes that lack the chunk', informed.nodeLacked < blind.nodeLacked / 4, compare);
+    // A node 404s what it does not store: that alone must not make a chunk a hole (it would be saved as one).
+    // Knowing holdings finds every hole; asking blind may leave some undecided (tried again later) but never adds false ones.
+    this.report('nodes lacking a chunk do not make it a hole (asking blind calls no more holes than there are)', blind.holes <= informed.holes && informed.otherFailures === 0, compare);
     this.report('sources answering 429 bring the pacer down', crowded.endConcurrency < 16, summary(crowded));
     this.finish();
   }

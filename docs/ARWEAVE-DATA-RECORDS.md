@@ -67,3 +67,15 @@ chunks.
   lack the right-bound record form. A client tries the newer form and falls back to the older one when it fails.
 - Gateways (ar.io) publish none of these records. They fetch from nodes themselves, so
   they stay worth asking for anything no known node lists.
+
+## How this project uses it
+
+`SourceHoldings` (src/network/source-holdings.js) asks each known node `GET
+/footprints/{partition}/{footprint}` once per footprint a fill reaches, and `ArweaveGateway`
+then skips nodes that said they lack a chunk and asks those that hold it first. A node's 404
+for a chunk counts towards calling it a hole only if that node said it holds it: a node
+stores only part of the weave, so its 404 alone says nothing about the weave. When several
+nodes answered and none holds a chunk, a gateway's 404 is believed. test/fill-simulation.test.mjs
+compares this with asking blind over sparse simulated nodes. Asking blind wasted about 500
+asks on nodes that lacked the chunk and marked real chunks as holes before these rules;
+knowing holdings wastes none and is about 1.5 times faster there.
