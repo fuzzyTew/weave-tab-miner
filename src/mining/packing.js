@@ -160,7 +160,8 @@ export class ChunkPacker {
    *
    * One entropy serves the same sub-chunk position of the chunk at the same bucket in every
    * one of a partition's 1024 sectors (ar_replica_2_9.erl), so packing a batch groups the
-   * chunks by entropy key and computes each entropy once.
+   * chunks by entropy key and computes each entropy once, as many at a time as the
+   * entropy source's `parallelism` (1 when it does not say).
    */
   constructor(identity, entropySource) {
     this.identity = identity;
@@ -193,15 +194,24 @@ export class ChunkPacker {
     });
 
     let done = 0;
-    for (const { key, uses } of jobsByKey.values()) {
+    const jobs = [...jobsByKey.values()];
+    const packOne = async ({ key, uses }) => {
       const entropy = await this.entropySource.entropy(key);
       for (const [chunkIndex, subChunkIndex] of uses) {
         const sliceStart = Replica29Layout.sliceIndex(chunks[chunkIndex].endOffset) * subChunkSize;
         const target = packed[chunkIndex].subarray(subChunkIndex * subChunkSize, (subChunkIndex + 1) * subChunkSize);
         for (let index = 0; index < subChunkSize; index++) target[index] ^= entropy[sliceStart + index];
       }
-      onEntropy(++done, jobsByKey.size);
-    }
+      onEntropy(++done, jobs.length);
+    };
+    // As many entropies asked for at once as the source can work on (a RandomxHostPool's
+    // threads), each lane taking the next job when its last is done; each 8 MiB entropy is
+    // let go once XORed in, so memory stays at a few per lane.
+    const lanes = Math.max(1, Math.min(jobs.length, this.entropySource.parallelism ?? 1));
+    let nextJob = 0;
+    await Promise.all(Array.from({ length: lanes }, async () => {
+      while (nextJob < jobs.length) await packOne(jobs[nextJob++]);
+    }));
     return packed;
   }
 

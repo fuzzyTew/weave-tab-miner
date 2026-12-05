@@ -184,9 +184,16 @@ export class RandomxSquaredEntropySource {
 
   constructor(host, { keepEntropies = 2, store = null } = {}) {
     this.host = host;
+    // Kept per lane of a pool: requests in flight at once each hold their own.
+    keepEntropies = Math.max(keepEntropies, 2 * (host.parallelism ?? 1));
     this.keepEntropies = keepEntropies;
     this.store = store;
     this.recent = new Map(); // key hex -> Promise<entropy>, in least-recently-used order
+  }
+
+  /** How many entropies the host works on at once (a RandomxHostPool's threads; one otherwise). */
+  get parallelism() {
+    return this.host.parallelism ?? 1;
   }
 
   /** The entropy from the store if it has it, else computed (and given to the store). */

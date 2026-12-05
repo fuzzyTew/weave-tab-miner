@@ -69,6 +69,7 @@ export * from './mining/entropy-cache.js';
 export * from './mining/vdf-worker-client.js';
 export * from './mining/packing.js';
 export * from './mining/randomx.js';
+export * from './mining/randomx-host-pool.js';
 export * from './mining/recall-scheduler.js';
 export * from './mining/recall-simulation.js';
 export * from './mining/scheduled-miner.js';
