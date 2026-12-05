@@ -236,10 +236,12 @@ export class FillLauncher {
    * passes `maxDollars` (hosts that price in another currency cap spending themselves).
    * `pollMs` paces the watching; `now` and `sleep` are the clock (tests scale time down).
    * Every line is stamped by a BillingClock (time, time up, cost so far), and a line every
-   * `statusEveryMs` says it is still waiting, since the machines bill by time.
+   * `statusEveryMs` says it is still waiting, since the machines bill by time. When no
+   * machine has saved any progress `quietLimitMs` after the start, every machine is stopped:
+   * one that fails before its first batch may not manage to end itself, and would bill idle.
    */
-  constructor({ hosts, bucket, job, plan, script, maxDollars, maxHours, pollMs = 15_000, statusEveryMs = 5 * 60_000, now = () => Date.now(), sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)), log = console.log }) {
-    Object.assign(this, { hosts, bucket, job, plan, script, maxDollars, maxHours, pollMs, statusEveryMs, now, sleep });
+  constructor({ hosts, bucket, job, plan, script, maxDollars, maxHours, pollMs = 15_000, statusEveryMs = 5 * 60_000, quietLimitMs = 20 * 60_000, now = () => Date.now(), sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)), log = console.log }) {
+    Object.assign(this, { hosts, bucket, job, plan, script, maxDollars, maxHours, pollMs, statusEveryMs, quietLimitMs, now, sleep });
     this.print = log;
     this.clock = new BillingClock({ now });
     this.reports = new Map(); // slice -> report
@@ -272,6 +274,10 @@ export class FillLauncher {
           this.log(`every machine has ended with ${this.reports.size} of ${this.plan.machines} slices reported; ${await this.progressSummary()}`);
           break;
         }
+        if (this.clock.elapsedMs > this.quietLimitMs && !(await this.anyProgress())) {
+          this.log(`no machine has saved any progress in ${BillingClock.duration(this.quietLimitMs)}: stopping them all (the machine's own log, in the Vast.ai console, says what it did)`);
+          break;
+        }
         if (this.now() - lastStatusAt >= this.statusEveryMs) {
           lastStatusAt = this.now();
           this.log(`still filling: ${this.reports.size} of ${this.plan.machines} slices reported; ${await this.progressSummary()}; stops by itself at ${this.maxHours} h`);
@@ -302,6 +308,15 @@ export class FillLauncher {
     const skipped = progress.reduce((total, entry) => total + (entry.skipped ?? 0), 0);
     const reason = progress.map((entry) => entry.lastSkipReason).find(Boolean);
     return `${chunks.toLocaleString()} of ${(this.plan.machines * this.plan.chunksPerMachine).toLocaleString()} chunks so far${skipped ? `, ${skipped} not found (last: ${reason})` : ''}`;
+  }
+
+  /** Whether any slice has a report or a progress file yet (remembered once seen, so it is read until then only). */
+  async anyProgress() {
+    if (this.sawProgress || this.reports.size) return true;
+    for (let slice = 0; slice < this.plan.machines; slice++) {
+      if (await this.bucket.get(this.job.progressKey(slice)).catch(() => null)) return (this.sawProgress = true);
+    }
+    return false;
   }
 
   async collectReports() {

@@ -85,6 +85,13 @@ class FillLauncherTest extends TestCase {
     const ending = failLines.find((line) => /every machine has ended/.test(line)) ?? '';
     this.report('when every machine has ended without its report, the launcher stops at once and says why', /\(up 1m 00s,/.test(ending) && /stopped with an error: --fill-slices needs --fill-job/.test(ending), ending);
 
+    // A machine that never saves progress (stuck before its first batch) is stopped, not left billing.
+    const stuck = FillLauncherTest.launcher({ prices: [0.6], behaviour: () => 'hang', machines: 1, maxDollars: 5, maxHours: 2 });
+    const stuckLines = [];
+    stuck.launcher.print = (line) => stuckLines.push(line);
+    await stuck.launcher.run(await stuck.hosts.offer(stuck.launcher.plan, 2));
+    this.report('a machine with no progress 20 minutes in is stopped, long before the time cap', stuckLines.some((line) => /\(up 21m 00s,.*no machine has saved any progress/.test(line)) && stuck.client.instances.size === 0, stuckLines.find((line) => /no machine has saved/.test(line)));
+
     // A report an earlier launch left in the bucket does not end this one.
     const earlier = FillLauncherTest.launcher({ prices: [0.6], behaviour: () => 'hang', machines: 1, maxDollars: 2, maxHours: 0.5 });
     earlier.launcher.bucket.objects.set('weave/fill-jobs/job0/reports/slice-0.json', new TextEncoder().encode(JSON.stringify({ chunks: 4000, seconds: 776, packSeconds: 139, mebibytesPerSecond: 1.3 })));
