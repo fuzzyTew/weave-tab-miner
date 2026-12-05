@@ -38,6 +38,22 @@ class GatewayOrderTest extends TestCase {
 
     const record = new SourceRecord();
     this.report('equal scores keep their given order', record.ranked(['b', 'a', 'c']).join() === 'b,a,c');
+
+    // Many requests at once spread over good sources instead of queueing on the best.
+    const loaded = new SourceRecord();
+    for (let served = 0; served < 9; served++) loaded.record('https://best.example', true);
+    for (let served = 0; served < 3; served++) loaded.record('https://good.example', true);
+    const firstPicks = [];
+    for (let request = 0; request < 6; request++) {
+      const pick = loaded.ranked(['https://best.example', 'https://good.example'])[0];
+      loaded.started(pick);
+      firstPicks.push(new URL(pick).host.split('.')[0]);
+    }
+    const bestCount = firstPicks.filter((host) => host === 'best').length;
+    this.report('requests in flight spread over good sources, the best first and never fewer', firstPicks[0] === 'best' && bestCount >= 6 - bestCount && firstPicks.includes('good'), firstPicks.join());
+    const before = loaded.countsFor('https://best.example').inFlight;
+    loaded.record('https://best.example', true);
+    this.report('a recorded answer ends its request in flight', loaded.countsFor('https://best.example').inFlight === before - 1);
     this.finish();
   }
 }

@@ -63,6 +63,7 @@ export class ArweaveGateway {
     const gatewayUrls = ordered.slice(0, firstGatewayOnly ? 1 : maxSources);
     for (const gatewayUrl of gatewayUrls) {
       const url = gatewayUrl + path;
+      sourceRecord?.started(gatewayUrl);
       try {
         const response = await fetch(url, { method, body, headers, signal: AbortSignal.timeout(timeoutMs) });
         if (!response.ok) throw new Error(`HTTP ${response.status} ${response.statusText}: ${(await response.text()).slice(0, 300)}`);

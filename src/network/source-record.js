@@ -12,6 +12,11 @@ export class SourceRecord {
    * new sources still get tried, and a bad one drops back after a failure or two. Ties
    * keep the order they were given in, so the caller's preference decides among equals.
    *
+   * Sources are also ranked by load: a source's score is divided by one more than the
+   * requests it has in flight (started, not yet recorded), so many requests at once
+   * spread over the good sources instead of all queueing on the best one, which may limit
+   * each client's rate.
+   *
    * More accurate would be to weigh recent results more (a source can go down or catch
    * up) and to know which byte ranges each source holds (nodes publish theirs at
    * /data_sync_record); this counts all results alike and knows nothing of ranges.
@@ -23,13 +28,25 @@ export class SourceRecord {
 
   countsFor(sourceUrl) {
     let counts = this.countsBySource.get(sourceUrl);
-    if (!counts) this.countsBySource.set(sourceUrl, counts = { served: 0, failed: 0 });
+    if (!counts) this.countsBySource.set(sourceUrl, counts = { served: 0, failed: 0, inFlight: 0 });
     return counts;
+  }
+
+  /** Notes a request sent to `sourceUrl`; its record() ends it. */
+  started(sourceUrl) {
+    this.countsFor(sourceUrl).inFlight++;
   }
 
   /** Notes one request's outcome: `served` true when the source answered with the thing asked for. */
   record(sourceUrl, served) {
-    this.countsFor(sourceUrl)[served ? 'served' : 'failed']++;
+    const counts = this.countsFor(sourceUrl);
+    counts[served ? 'served' : 'failed']++;
+    counts.inFlight = Math.max(0, counts.inFlight - 1);
+  }
+
+  /** The score, shared by the requests in flight there: what ranks sources for the next request. */
+  loadedScore(sourceUrl) {
+    return this.score(sourceUrl) / (1 + (this.countsBySource.get(sourceUrl)?.inFlight ?? 0));
   }
 
   /** The Laplace estimate described on the class, in 0..1. */
@@ -38,10 +55,10 @@ export class SourceRecord {
     return counts ? (counts.served + 1) / (counts.served + counts.failed + 2) : 0.5;
   }
 
-  /** `sourceUrls` best first; equal scores keep their given order. */
+  /** `sourceUrls` best first by loaded score; equal scores keep their given order. */
   ranked(sourceUrls) {
     return sourceUrls
-      .map((sourceUrl, index) => ({ sourceUrl, index, score: this.score(sourceUrl) }))
+      .map((sourceUrl, index) => ({ sourceUrl, index, score: this.loadedScore(sourceUrl) }))
       .sort((left, right) => right.score - left.score || left.index - right.index)
       .map((entry) => entry.sourceUrl);
   }
