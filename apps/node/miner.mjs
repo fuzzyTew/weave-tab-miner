@@ -267,6 +267,13 @@ class ServerMiner {
         this.lastSkipReason = error.message.split('\n')[0].slice(0, 200);
         console.error(`chunk at ${weaveByte} failed: ${error.message}`);
       },
+      onSaving: ({ chunks, bytes, seconds }) => {
+        this.saving = seconds === undefined ? { chunks, bytes, startedAt: Date.now() } : null;
+        console.log(seconds === undefined
+          ? `saving the last ${chunks} chunks (${(bytes / 2 ** 20).toFixed(0)} MiB, held for whole runs) to the bucket`
+          : `saved them in ${seconds.toFixed(0)} s (${(bytes / 2 ** 20 / Math.max(seconds, 0.001)).toFixed(1)} MiB/s)`);
+        this.reportFillProgress().catch((error) => console.error(`warn: progress not saved: ${error.message}`));
+      },
       onBatchHeld: ({ count, seconds }) => {
         this.packSeconds = (this.packSeconds ?? 0) + seconds;
         this.heldSoFar = (this.heldSoFar ?? 0) + count;
@@ -308,7 +315,7 @@ class ServerMiner {
     await this.weaveHoles?.save().catch((error) => console.error(`warn: holes not saved: ${error.message}`));
     // The best fetch rate seen, for launchers to learn what sources give one machine (FillThroughputModel).
     this.peakFetchBytesPerSecond = Math.max(this.peakFetchBytesPerSecond ?? 0, this.fetchPacer?.bytesPerSecond ?? 0);
-    const progress = { chunks: this.heldSoFar ?? 0, fetched: this.fetchProgress?.fetched ?? 0, packSeconds: this.packSeconds ?? 0, skipped: this.skippedChunks ?? 0, lastSkipReason: this.lastSkipReason ?? null, fetchConcurrency: this.fetchPacer?.concurrency ?? null, bytesPerSecond: this.fetchPacer?.bytesPerSecond ?? null, code: process.env.WEAVE_CODE_REVISION ?? null, firstLines: this.timestampedConsole?.first() ?? [], logTail: this.timestampedConsole?.recent() ?? [], at: Date.now() };
+    const progress = { chunks: this.heldSoFar ?? 0, fetched: this.fetchProgress?.fetched ?? 0, packSeconds: this.packSeconds ?? 0, skipped: this.skippedChunks ?? 0, lastSkipReason: this.lastSkipReason ?? null, fetchConcurrency: this.fetchPacer?.concurrency ?? null, bytesPerSecond: this.fetchPacer?.bytesPerSecond ?? null, saving: this.saving ?? null, code: process.env.WEAVE_CODE_REVISION ?? null, firstLines: this.timestampedConsole?.first() ?? [], logTail: this.timestampedConsole?.recent() ?? [], at: Date.now() };
     await bucket.store.client.put(this.fillReportKey(bucket, { progress: true }), new TextEncoder().encode(JSON.stringify(progress)));
   }
 

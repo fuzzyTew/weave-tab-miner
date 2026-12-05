@@ -362,9 +362,12 @@ export class FillLauncher {
       const total = this.plan.machines * this.plan.chunksPerMachine;
       // Everything fetched and only packing left: the download rate says nothing of the time left, so none is guessed.
       const packingTail = done >= total && held < total;
+      // Machines past packing, uploading the chunks they held back for whole runs.
+      const saving = entries.filter((entry) => entry.saving);
+      const savingMebibytes = saving.reduce((sum, entry) => sum + entry.saving.bytes, 0) / 2 ** 20;
       this.meter.update({
         done, total, perSecond: packingTail ? 0 : bytesPerSecond / ConsensusConstants.DATA_CHUNK_SIZE, unit: 'chunks',
-        label: packingTail ? `all fetched, packing the last ${total - held}` : `${held} packed, ${(bytesPerSecond / 2 ** 20).toFixed(1)} MiB/s${atOnce ? `, ${atOnce} at once` : ''}${missing ? `, ${missing} not found` : ''}`,
+        label: saving.length ? `all packed, uploading the last ${savingMebibytes.toFixed(0)} MiB to the bucket` : packingTail ? `all fetched, packing the last ${total - held}` : `${held} packed, ${(bytesPerSecond / 2 ** 20).toFixed(1)} MiB/s${atOnce ? `, ${atOnce} at once` : ''}${missing ? `, ${missing} not found` : ''}`,
       });
     }
     for (const [slice, entry] of progress) {
