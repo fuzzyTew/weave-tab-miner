@@ -5,7 +5,7 @@
 //                       [--vdf server|local|replay] [--sample data/sample-block.json]
 //                       [--stub-randomx] [--test-ease 1000000000] [--aim-at-held]
 //                       [--store /path/to/folder | s3://bucket/prefix]... [--run-buffer GiB] [--medium nvme|hard-drive|usb-flash|disc-library]
-//                       [--fill-only] [--fill-start 0.25 | --fill-slices 8 --fill-job <id>] [--log-times] [--fetch-concurrency auto|32] [--download-cap MB/s] [--progress-seconds 30]
+//                       [--fill-only] [--fill-start 0.25 | --fill-slices 8 --fill-job <id>] [--log-times] [--fetch-concurrency auto|32] [--download-cap MB/s] [--progress-seconds 30] [--pack-threads auto|4]
 //
 // --keyfile is an Arweave wallet (JWK JSON): it mines for the wallet's address and, with live
 // VDF steps and no test options, turns each solution into a block, signs it and posts it to
@@ -40,6 +40,8 @@
 // its newest lines, for its launcher to show. A fill saves progress when it starts, every
 // --progress-seconds (30), and after each batch; and it remembers positions no source has
 // (WeaveHoles, in the bucket), so a later fill of that partition skips them.
+// --pack-threads sets how many threads run RandomX (NodeRandomxPool); auto, one per core but
+// one, as memory allows (each holds a 512 MiB cache).
 // --store keeps packed chunks in that folder (FileChunkStore), so they outlast the run and
 // can live on any drive; without it they are held in memory for this run only. An s3://
 // store keeps them in an S3-compatible bucket (S3ChunkStore: AWS, Backblaze B2, R2). Give
@@ -61,6 +63,7 @@ import { Bytes } from '../../src/core/bytes.js';
 import { ConsensusConstants } from '../../src/core/constants.js';
 import { SliceClaims } from '../../src/storage/slice-claims.js';
 import { FillJob } from '../../src/storage/fill-job.js';
+import { NodeRandomxPool } from './node-web-worker.mjs';
 import { WeaveHoles } from '../../src/storage/weave-holes.js';
 import { ChunkFetcher } from '../../src/network/chunk-fetcher.js';
 import { Replica29Layout, StubEntropySource } from '../../src/mining/packing.js';
@@ -92,13 +95,13 @@ import { VdfServerClient, VdfServerPool, VdfStepRecord } from '../../src/network
 import { ChunkFiller } from '../../src/network/chunk-filler.js';
 import { FetchPacer } from '../../src/network/fetch-pacer.js';
 import { ReplayStepSource, ServerStepSource, ComputedStepSource, StepMiningLoop } from '../../src/mining/step-sources.js';
-import { RandomxBundle, RandomxDirectHost, RandomxH0Hasher, RandomxSquaredEntropySource } from '../../src/mining/randomx.js';
+import { RandomxH0Hasher, RandomxSquaredEntropySource } from '../../src/mining/randomx.js';
 
 class CommandLineOptions {
   /**
    * `--name value` pairs and bare `--flag`s, with defaults.
    */
-  static DEFAULTS = { partition: null, chunks: '8', vdf: 'server', sample: null, testEase: '1', aimAtHeld: false, stubRandomx: false, address: null, keyfile: null, localnet: null, readBudget: null, state: join(homedir(), '.weave-tab-miner'), store: [], medium: null, runBuffer: '0', fillOnly: false, fillStart: null, fillSlices: null, fetchConcurrency: null, downloadCap: null, fillJob: null, logTimes: false, progressSeconds: '30' };
+  static DEFAULTS = { partition: null, chunks: '8', vdf: 'server', sample: null, testEase: '1', aimAtHeld: false, stubRandomx: false, address: null, keyfile: null, localnet: null, readBudget: null, state: join(homedir(), '.weave-tab-miner'), store: [], medium: null, runBuffer: '0', fillOnly: false, fillStart: null, fillSlices: null, fetchConcurrency: null, downloadCap: null, fillJob: null, logTimes: false, progressSeconds: '30', packThreads: 'auto' };
 
   static parse(argv) {
     const options = CommandLine.parse(argv, CommandLineOptions.DEFAULTS);
@@ -174,7 +177,9 @@ class ServerMiner {
       this.entropySource = new StubEntropySource();
     } else {
       const bundlePath = join(dirname(fileURLToPath(import.meta.url)), '../../vendor/randomx-arweave/randomx-arweave.iife.js');
-      const host = new RandomxDirectHost(RandomxBundle.fromText(readFileSync(bundlePath, 'utf8')));
+      // RandomX in threads, one per core but one: packing uses the machine, and the main thread stays free to fetch and save (a direct host blocked it for each batch's seconds of entropy).
+      const host = NodeRandomxPool.create({ threads: options.packThreads, bundlePath });
+      console.log(`packing in ${host.parallelism} RandomX thread(s)`);
       this.h0Hasher = new RandomxH0Hasher(host);
       this.entropySource = new RandomxSquaredEntropySource(host);
     }
