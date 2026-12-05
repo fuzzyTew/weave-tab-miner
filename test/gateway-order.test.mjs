@@ -59,6 +59,9 @@ class GatewayOrderTest extends TestCase {
     for (let request = 0; request < 20; request++) holes.record('https://prompt.example', null);
     holes.record('https://slow.example', false);
     this.report('answers that a chunk is missing (holes in the weave) do not lower a source', holes.ranked(['https://slow.example', 'https://prompt.example'])[0] === 'https://prompt.example' && holes.score('https://prompt.example') > 0.8);
+    // An ar.io error page comes down to its one line of text.
+    const page = '<!DOCTYPE html>\n<html>\n<head>\n<title>Error</title>\n</head>\n<body>\n<pre>verified chunk retrieval failed: Upstream request timed out\nChunk offset: 5</pre>\n</body>\n</html>\n';
+    this.report('an HTML error page is told in one line of its text', ArweaveGateway.briefBody(page) === 'verified chunk retrieval failed: Upstream request timed out Chunk offset: 5', ArweaveGateway.briefBody(page));
     this.finish();
   }
 }

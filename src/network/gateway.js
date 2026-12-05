@@ -76,7 +76,7 @@ export class ArweaveGateway {
       sourceRecord?.started(gatewayUrl);
       try {
         const response = await this.fetchImpl(url, { method, body, headers, signal: AbortSignal.timeout(timeoutMs) });
-        if (!response.ok) throw Object.assign(new Error(`HTTP ${response.status} ${response.statusText}: ${(await response.text()).slice(0, 300)}`), { status: response.status });
+        if (!response.ok) throw Object.assign(new Error(`HTTP ${response.status} ${response.statusText}: ${ArweaveGateway.briefBody(await response.text())}`), { status: response.status });
         const answer = readAs === 'bytes' ? new Uint8Array(await response.arrayBuffer())
           : readAs === 'json' ? JSON.parse(await response.text()) : await response.text();
         this.lastAnsweredBy = gatewayUrl;
@@ -98,6 +98,15 @@ export class ArweaveGateway {
       }
     }
     throw new Error(`no gateway succeeded for ${method} ${path}:\n${failures.join('\n')}`);
+  }
+
+  /**
+   * An error reply's body as one short line: an ar.io gateway's error page is HTML spread
+   * over a dozen lines, of which the text ("verified chunk retrieval failed: Upstream
+   * request timed out …") is what says why. Tags are dropped and whitespace joined.
+   */
+  static briefBody(body, maxLength = 200) {
+    return body.replace(/<(head|style|script)[\s\S]*?<\/\1>/gi, ' ').replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, maxLength);
   }
 
   // ---- chain and data ----
