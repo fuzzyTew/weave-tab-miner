@@ -69,7 +69,7 @@ export class ArweaveGateway {
    * no data behind it) says it lacks everything, and a node's (a peer's) never counts, since
    * a node stores only part of the weave. With `lacksTrusted` (nodes' records say none holds
    * it), every gateway's 4xx counts. Sources in `skip` are not asked; those in `holders`
-   * (said to hold it) are asked first.
+   * (said to hold it) are asked first. `headers` may be a function of the source's URL.
    */
   async request(path, { method = 'GET', body = undefined, headers = {}, readAs = 'json', firstGatewayOnly = false, maxSources = Infinity, timeoutMs = this.timeoutMs, sourceRecord = null, missingAfter = Infinity, skip = new Set(), holders = new Set(), lacksTrusted = false } = {}) {
     const failures = [];
@@ -86,7 +86,7 @@ export class ArweaveGateway {
       const url = gatewayUrl + path;
       sourceRecord?.started(gatewayUrl);
       try {
-        const response = await this.fetchImpl(url, { method, body, headers, signal: AbortSignal.timeout(timeoutMs) });
+        const response = await this.fetchImpl(url, { method, body, headers: typeof headers === 'function' ? headers(gatewayUrl) : headers, signal: AbortSignal.timeout(timeoutMs) });
         if (!response.ok) throw Object.assign(new Error(`HTTP ${response.status} ${response.statusText}: ${ArweaveGateway.briefBody(await response.text())}`), { status: response.status });
         const answer = readAs === 'bytes' ? new Uint8Array(await response.arrayBuffer())
           : readAs === 'json' ? JSON.parse(await response.text()) : await response.text();
@@ -163,7 +163,11 @@ export class ArweaveGateway {
     // When several nodes said what they hold and none holds this chunk, a gateway saying it lacks it too is believed:
     // otherwise gateways, asked only for such chunks, would never serve and never be trusted to call a hole.
     const noNodeHoldsIt = skip.size >= ArweaveGateway.NODES_TO_BELIEVE_ABSENT && holders.size === 0;
-    return this.request(`/chunk/${endOffset.toString()}`, { maxSources: this.chunkMaxSources, timeoutMs: this.chunkTimeoutMs, missingAfter: this.chunkMissingAfter, sourceRecord: this.chunkSources, skip, holders, lacksTrusted: noNodeHoldsIt });
+    // Nodes are asked for the chunk in any packing: one storing it in replica 2.9 form answers 404 to the default
+    // (unpacked) unless it unpacks on request, which few do (pack_served_chunks); ChunkPacker.unpacked undoes their packing.
+    const peers = new Set(this.peerUrls);
+    const headers = (sourceUrl) => (peers.has(sourceUrl) ? { 'x-packing': 'any' } : {});
+    return this.request(`/chunk/${endOffset.toString()}`, { headers, maxSources: this.chunkMaxSources, timeoutMs: this.chunkTimeoutMs, missingAfter: this.chunkMissingAfter, sourceRecord: this.chunkSources, skip, holders, lacksTrusted: noNodeHoldsIt });
   }
 
   /** GET `url` as JSON within `timeoutMs`; a failed answer throws with its `.status`. */
