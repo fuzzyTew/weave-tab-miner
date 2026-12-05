@@ -381,16 +381,24 @@ export class GroupPanel {
     const linked = new Set(this.peerSession.linkedMembers());
     const direct = new Set(this.peerSession.directMembers());
     const tally = CloudShare.tally(this.cloud.log.events);
+    const relayCount = (this.vdfRelayState?.relayingMembers().size ?? 0) + (this.vdfRelayState?.sharingNow ? 1 : 0);
     const total = [...tally.values()].reduce((sum, entry) => sum + entry.verifiedWinston + entry.unverifiedWinston, 0);
-    this.view.setText('cloudMembers', `${members.length} member(s), ${events} log events. Held data and mining are as each member reports; shares are checked by this tab where it can (it holds the same chunks, or knows the step), and a sample of the rest is audited by packing their chunks here. Owed is each member's work at its expected value, ${EarningsEstimate.microAr(total).toFixed(3)} µAR in all: recorded, not yet paid out, while the cloud mines to the shared key.`);
+    this.view.setText('cloudMembers', `${members.length} member(s), ${events} log events, ${relayCount} passing VDF steps. Held data and mining are as each member reports; shares are checked by this tab where it can (it holds the same chunks, or knows the step), and a sample of the rest is audited by packing their chunks here. Owed is each member's work at its expected value, ${EarningsEstimate.microAr(total).toFixed(3)} µAR in all: recorded, not yet paid out, while the cloud mines to the shared key.`);
+    // Who passes VDF steps (VdfRelay) and who holds a share of the pool key: the cloud's working parts.
+    const relaying = this.vdfRelayState?.relayingMembers() ?? new Set();
+    const holders = new Set(this.poolMember?.poolKey?.members ?? []);
     const rows = members.map((member) => {
-      const link = member.id === this.peerSession.selfId ? 'this tab' : !linked.has(member.id) ? 'not linked' : direct.has(member.id) ? 'direct' : 'by relay';
+      const self = member.id === this.peerSession.selfId;
+      const link = self ? 'this tab' : !linked.has(member.id) ? 'not linked' : direct.has(member.id) ? 'direct' : 'by relay';
+      const steps = self ? (this.vdfRelayState?.sharingNow ? 'sharing its servers\' steps' : '—') : relaying.has(member.id) ? 'relaying to this tab' : '—';
       const cells = [
         member.name ?? GroupPanel.shortId(member.id), link,
         member.status ? `${member.status.chunksHeld.toLocaleString()} chunks` : 'no report yet',
         member.status ? (member.status.mining ? 'yes' : 'no') : '—',
         member.caught ? 'caught making up a share: none count' : `${tally.get(member.id)?.verified ?? 0} + ${tally.get(member.id)?.unverified ?? 0}`,
         `${EarningsEstimate.microAr((tally.get(member.id)?.verifiedWinston ?? 0) + (tally.get(member.id)?.unverifiedWinston ?? 0)).toFixed(6)} µAR`,
+        steps,
+        holders.has(member.id) ? 'holds a share' : '—',
         new Date(member.lastAt).toLocaleTimeString(),
       ];
       const row = document.createElement('tr');
