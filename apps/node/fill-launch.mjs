@@ -37,13 +37,13 @@ export class FillMachineScript {
    * `afterwards` (the hosts' own last step: Vast.ai's machines destroy themselves; Akash's
    * idle, since Akash restarts a container that exits). Output stays in /root/fill.log.
    */
-  static build({ repoUrl, ref, store, address, plan, maxHours, env, runBufferGib, afterwards, fetchConcurrency = 32 }) {
+  static build({ repoUrl, ref, store, address, plan, maxHours, env, runBufferGib, afterwards, fetchConcurrency = 'auto', downloadCap = null }) {
     const quote = (value) => `'${String(value).replaceAll("'", "'\\''")}'`;
     const exports = Object.entries(env).map(([name, value]) => `export ${name}=${quote(value)}`).join('\n');
     return [
       exports,
       `git init -q /w && cd /w && git fetch -q --depth 1 ${quote(repoUrl)} ${quote(ref)} && git checkout -q FETCH_HEAD`,
-      `timeout ${Math.round(maxHours * 3600)} node apps/node/miner.mjs --address ${quote(address)} --partition ${plan.partition} --chunks ${plan.chunksPerMachine} --fill-only --fill-slices ${plan.machines} --fetch-concurrency ${fetchConcurrency} --run-buffer ${runBufferGib} --store ${quote(store)} > /root/fill.log 2>&1`,
+      `timeout ${Math.round(maxHours * 3600)} node apps/node/miner.mjs --address ${quote(address)} --partition ${plan.partition} --chunks ${plan.chunksPerMachine} --fill-only --fill-slices ${plan.machines} --fetch-concurrency ${fetchConcurrency}${downloadCap ? ` --download-cap ${downloadCap}` : ''} --run-buffer ${runBufferGib} --store ${quote(store)} > /root/fill.log 2>&1`,
       afterwards,
     ].join('\n');
   }
@@ -286,7 +286,7 @@ export class FillLauncher {
       if (!body) continue;
       const report = JSON.parse(new TextDecoder().decode(body));
       this.reports.set(slice, report);
-      this.log(`slice ${slice}: filled ${report.chunks} chunks in ${Math.round(report.seconds)} s (${report.mebibytesPerSecond.toFixed(1)} MiB/s; packing ${Math.round(report.packSeconds)} s${report.fetchConcurrency ? `; ${report.fetchConcurrency} fetches at once` : ''})${report.sources ? `\n  sources: ${report.sources}` : ''}`);
+      this.log(`slice ${slice}: filled ${report.chunks} chunks in ${Math.round(report.seconds)} s (${report.mebibytesPerSecond.toFixed(1)} MiB/s; packing ${Math.round(report.packSeconds)} s${report.fetchConcurrency ? `; fetches at once: ${report.fetchConcurrency}` : ''})${report.sources ? `\n  sources: ${report.sources}` : ''}`);
     }
   }
 }
@@ -377,7 +377,7 @@ export class LauncherAccount {
 
 export class FillLauncherCommand {
   /** The command line: options as in the file's header, keys from the environment. */
-  static DEFAULTS = { store: null, address: null, partition: null, machines: '1', chunks: '4000', maxDollars: '2', maxHours: '2', maxDollarsPerHour: '0.3', minCores: '8', minMbps: '500', ref: 'main', repo: 'https://github.com/fuzzyTew/weave-tab-miner', runBuffer: '2', dryRun: false, yes: false, hosts: null, akashMaxUaktPerBlock: '1000', showPassphrase: false, fetchConcurrency: '32' };
+  static DEFAULTS = { store: null, address: null, partition: null, machines: '1', chunks: '4000', maxDollars: '2', maxHours: '2', maxDollarsPerHour: '0.3', minCores: '8', minMbps: '500', ref: 'main', repo: 'https://github.com/fuzzyTew/weave-tab-miner', runBuffer: '2', dryRun: false, yes: false, hosts: null, akashMaxUaktPerBlock: '1000', showPassphrase: false, fetchConcurrency: 'auto', downloadCap: null };
 
   /** What the command asks for when it is not given: [option or environment name, question, default, secret]. */
   static QUESTIONS = [
@@ -484,7 +484,7 @@ export class FillLauncherCommand {
       }
       const plan = new FillPlan({ machines: Number(options.machines), chunksPerMachine: Number(options.chunks), partition: Number(options.partition) });
       const hosts = FillLauncherCommand.hostsFor(options, env);
-      const script = FillMachineScript.build({ repoUrl: options.repo, ref: options.ref, store: options.store, address: options.address, plan, maxHours: Number(options.maxHours), env: bucketEnv, runBufferGib: options.runBuffer, afterwards: hosts.afterwards, fetchConcurrency: Number(options.fetchConcurrency) });
+      const script = FillMachineScript.build({ repoUrl: options.repo, ref: options.ref, store: options.store, address: options.address, plan, maxHours: Number(options.maxHours), env: bucketEnv, runBufferGib: options.runBuffer, afterwards: hosts.afterwards, fetchConcurrency: options.fetchConcurrency, downloadCap: options.downloadCap });
       const launcher = new FillLauncher({ hosts, bucket, prefix, plan, script, maxDollars: Number(options.maxDollars), maxHours: Number(options.maxHours) });
       console.log(`plan: ${plan.machines} machine(s) × ${plan.chunksPerMachine} chunks = ${(plan.totalBytes / 1e9).toFixed(2)} GB of partition ${plan.partition} into ${options.store}, on ${hosts.name}`);
       const offered = await hosts.offer(plan, Number(options.maxHours));
