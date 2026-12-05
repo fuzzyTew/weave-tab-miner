@@ -5,7 +5,7 @@
 //                       [--vdf server|local|replay] [--sample data/sample-block.json]
 //                       [--stub-randomx] [--test-ease 1000000000] [--aim-at-held]
 //                       [--store /path/to/folder | s3://bucket/prefix]... [--run-buffer GiB] [--medium nvme|hard-drive|usb-flash|disc-library]
-//                       [--fill-only] [--fill-start 0.25 | --fill-slices 8 --fill-job <id>] [--log-times] [--fetch-concurrency auto|32] [--download-cap MB/s]
+//                       [--fill-only] [--fill-start 0.25 | --fill-slices 8 --fill-job <id>] [--log-times] [--fetch-concurrency auto|32] [--download-cap MB/s] [--progress-seconds 30]
 //
 // --keyfile is an Arweave wallet (JWK JSON): it mines for the wallet's address and, with live
 // VDF steps and no test options, turns each solution into a block, signs it and posts it to
@@ -37,7 +37,9 @@
 // (SliceClaims), and writes as fill-<slice>: identical machines (copies of one container) then
 // fill different slices with nothing set apart; with every slice done or held it fills nothing.
 // --log-times starts each output line with the UTC time; a fill's progress then also carries
-// its newest lines, for its launcher to show.
+// its newest lines, for its launcher to show. A fill saves progress when it starts, every
+// --progress-seconds (30), and after each batch; and it remembers positions no source has
+// (WeaveHoles, in the bucket), so a later fill of that partition skips them.
 // --store keeps packed chunks in that folder (FileChunkStore), so they outlast the run and
 // can live on any drive; without it they are held in memory for this run only. An s3://
 // store keeps them in an S3-compatible bucket (S3ChunkStore: AWS, Backblaze B2, R2). Give
@@ -59,6 +61,8 @@ import { Bytes } from '../../src/core/bytes.js';
 import { ConsensusConstants } from '../../src/core/constants.js';
 import { SliceClaims } from '../../src/storage/slice-claims.js';
 import { FillJob } from '../../src/storage/fill-job.js';
+import { WeaveHoles } from '../../src/storage/weave-holes.js';
+import { ChunkFetcher } from '../../src/network/chunk-fetcher.js';
 import { Replica29Layout, StubEntropySource } from '../../src/mining/packing.js';
 import { MiningIdentity } from '../../src/mining/identity.js';
 import { StubH0Hasher } from '../../src/mining/mining-math.js';
@@ -94,7 +98,7 @@ class CommandLineOptions {
   /**
    * `--name value` pairs and bare `--flag`s, with defaults.
    */
-  static DEFAULTS = { partition: null, chunks: '8', vdf: 'server', sample: null, testEase: '1', aimAtHeld: false, stubRandomx: false, address: null, keyfile: null, localnet: null, readBudget: null, state: join(homedir(), '.weave-tab-miner'), store: [], medium: null, runBuffer: '0', fillOnly: false, fillStart: null, fillSlices: null, fetchConcurrency: null, downloadCap: null, fillJob: null, logTimes: false };
+  static DEFAULTS = { partition: null, chunks: '8', vdf: 'server', sample: null, testEase: '1', aimAtHeld: false, stubRandomx: false, address: null, keyfile: null, localnet: null, readBudget: null, state: join(homedir(), '.weave-tab-miner'), store: [], medium: null, runBuffer: '0', fillOnly: false, fillStart: null, fillSlices: null, fetchConcurrency: null, downloadCap: null, fillJob: null, logTimes: false, progressSeconds: '30' };
 
   static parse(argv) {
     const options = CommandLine.parse(argv, CommandLineOptions.DEFAULTS);
@@ -213,6 +217,11 @@ class ServerMiner {
     return true;
   }
 
+  /** With --fill-only, the bucket among the stores that fills report to and remember holes in (null without one). */
+  get fillBucket() {
+    return this.options.fillOnly ? this.store?.places.find((place) => place.kind === 's3') ?? null : null;
+  }
+
   async holdChunks() {
     if (!(await this.claimSlice())) return;
     await this.restoreChunks();
@@ -223,14 +232,27 @@ class ServerMiner {
     this.fetchPacer = fetchConcurrency === 'auto'
       ? new FetchPacer({ startConcurrency: ChunkFiller.CONCURRENCY, maxConcurrency: 64, bytesPerSecondCap })
       : new FetchPacer({ startConcurrency: Number(fetchConcurrency), fixed: true, bytesPerSecondCap });
+    // Holes earlier fills found in this partition are skipped, and new ones added (a bucket's own record: WeaveHoles).
+    const bucket = this.fillBucket;
+    if (bucket) {
+      this.weaveHoles = new WeaveHoles({ bucket: bucket.store.client, prefix: bucket.store.prefix, partition: this.partitionNumber, writer: bucket.store.writerId });
+      console.log(`skipping ${await this.weaveHoles.load()} positions earlier fills found no source has`);
+    }
+    // Progress goes out on a clock as well as after each batch, so a launcher sees a machine working before its first batch.
+    const reportProgress = () => this.reportFillProgress().catch((error) => console.error(`warn: progress not saved: ${error.message}`));
+    if (bucket) reportProgress();
+    this.progressTimer = bucket ? setInterval(reportProgress, Number(this.options.progressSeconds) * 1000) : null;
     const filler = new ChunkFiller({
       pacer: this.fetchPacer,
+      knownHoles: this.weaveHoles ?? null,
+      onProgress: (progress) => { this.fetchProgress = progress; },
       gateway: this.gateway, network: this.network, identity: this.identity, entropySource: this.entropySource, storage: this.storage,
       save: this.store ? (entries) => this.store.save(this.options.address, entries) : undefined,
       runCollector: this.runCollector(),
       onPackProgress: (done, total) => process.stdout.write(`\rpacking: entropy ${done}/${total}`),
       onSkip: (weaveByte, error) => {
         this.skippedChunks = (this.skippedChunks ?? 0) + 1;
+        if (ChunkFetcher.isMissingEverywhere(error)) this.weaveHoles?.add(weaveByte);
         this.lastSkipReason = error.message.split('\n')[0].slice(0, 200);
         console.error(`chunk at ${weaveByte} failed: ${error.message}`);
       },
@@ -259,7 +281,8 @@ class ServerMiner {
     }
     const randomFraction = this.options.fillStart === null ? Math.random() : Number(this.options.fillStart);
     const started = performance.now();
-    const { held } = await filler.fill({ partitionNumber: this.partitionNumber, partitionUpperBound: this.session.partitionUpperBound, wanted, randomFraction });
+    const { held } = await filler.fill({ partitionNumber: this.partitionNumber, partitionUpperBound: this.session.partitionUpperBound, wanted, randomFraction }).finally(() => clearInterval(this.progressTimer));
+    await this.weaveHoles?.save().catch((error) => console.error(`warn: holes not saved: ${error.message}`));
     this.fillSummary = { chunks: held, seconds: (performance.now() - started) / 1000, packSeconds: this.packSeconds ?? 0, randomFraction, partition: this.partitionNumber, fetchConcurrency: `${fetchConcurrency}, ended at ${this.fetchPacer.concurrency}`, sources: this.gateway.chunkSources.summary() };
   }
 
@@ -269,9 +292,10 @@ class ServerMiner {
    * can show progress while the machine works (one small write a batch).
    */
   async reportFillProgress() {
-    const bucket = this.options.fillOnly ? this.store?.places.find((place) => place.kind === 's3') : null;
+    const bucket = this.fillBucket;
     if (!bucket) return;
-    const progress = { chunks: this.heldSoFar ?? 0, packSeconds: this.packSeconds ?? 0, skipped: this.skippedChunks ?? 0, lastSkipReason: this.lastSkipReason ?? null, fetchConcurrency: this.fetchPacer?.concurrency ?? null, bytesPerSecond: this.fetchPacer?.bytesPerSecond ?? null, logTail: this.timestampedConsole?.recent() ?? [], at: Date.now() };
+    await this.weaveHoles?.save().catch((error) => console.error(`warn: holes not saved: ${error.message}`));
+    const progress = { chunks: this.heldSoFar ?? 0, fetched: this.fetchProgress?.fetched ?? 0, packSeconds: this.packSeconds ?? 0, skipped: this.skippedChunks ?? 0, lastSkipReason: this.lastSkipReason ?? null, fetchConcurrency: this.fetchPacer?.concurrency ?? null, bytesPerSecond: this.fetchPacer?.bytesPerSecond ?? null, logTail: this.timestampedConsole?.recent() ?? [], at: Date.now() };
     await bucket.store.client.put(this.fillReportKey(bucket, { progress: true }), new TextEncoder().encode(JSON.stringify(progress)));
   }
 
@@ -297,7 +321,7 @@ class ServerMiner {
    * where a launcher reads progress, so a machine that ends itself early is not silent.
    */
   async reportFillFailure(error) {
-    const bucket = this.options.fillOnly ? this.store?.places.find((place) => place.kind === 's3') : null;
+    const bucket = this.fillBucket;
     if (!bucket) return;
     const progress = { chunks: this.heldSoFar ?? 0, failed: error.message.slice(0, 500), logTail: this.timestampedConsole?.recent() ?? [], at: Date.now() };
     await bucket.store.client.put(this.fillReportKey(bucket, { progress: true }), new TextEncoder().encode(JSON.stringify(progress)));

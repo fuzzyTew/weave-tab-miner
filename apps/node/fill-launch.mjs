@@ -272,6 +272,8 @@ export class FillLauncher {
     let lastProgressAt = this.now();
     // The meter creeps on between readings, once a second, while the loop sleeps.
     const redraw = this.meter?.interactive ? setInterval(() => this.meter.draw(), 1000) : null;
+    // Drawn at once, at nothing done, so the bar is there before any machine reports.
+    this.meter?.update({ done: 0, total: this.plan.machines * this.plan.chunksPerMachine, unit: 'chunks', label: 'waiting for the first progress' });
     try {
       await this.hosts.start(this.plan, this.script);
       while (this.reports.size < this.plan.machines) {
@@ -350,9 +352,11 @@ export class FillLauncher {
       const bytesPerSecond = entries.reduce((total, entry) => total + (entry.bytesPerSecond ?? 0), 0);
       const atOnce = entries.map((entry) => entry.fetchConcurrency).filter(Boolean).join('/');
       const missing = entries.reduce((total, entry) => total + (entry.skipped ?? 0), 0);
+      // Fetched but not yet packed and held (a batch packs at once, so held moves in steps).
+      const fetched = entries.reduce((total, entry) => total + (entry.fetched ?? 0), 0);
       this.meter.update({
         done, total: this.plan.machines * this.plan.chunksPerMachine, perSecond: bytesPerSecond / ConsensusConstants.DATA_CHUNK_SIZE, unit: 'chunks',
-        label: `${(bytesPerSecond / 2 ** 20).toFixed(1)} MiB/s${atOnce ? `, ${atOnce} at once` : ''}${missing ? `, ${missing} not found` : ''}`,
+        label: `${fetched > done ? `${fetched - done} fetched to pack, ` : ''}${(bytesPerSecond / 2 ** 20).toFixed(1)} MiB/s${atOnce ? `, ${atOnce} at once` : ''}${missing ? `, ${missing} not found` : ''}`,
       });
     }
     for (const [slice, entry] of progress) {
