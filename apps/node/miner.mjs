@@ -5,7 +5,7 @@
 //                       [--vdf server|local|replay] [--sample data/sample-block.json]
 //                       [--stub-randomx] [--test-ease 1000000000] [--aim-at-held]
 //                       [--store /path/to/folder | s3://bucket/prefix]... [--run-buffer GiB] [--medium nvme|hard-drive|usb-flash|disc-library]
-//                       [--fill-only] [--fill-start 0.25 | --fill-slices 8]
+//                       [--fill-only] [--fill-start 0.25 | --fill-slices 8] [--fetch-concurrency 32]
 //
 // --keyfile is an Arweave wallet (JWK JSON): it mines for the wallet's address and, with live
 // VDF steps and no test options, turns each solution into a block, signs it and posts it to
@@ -30,7 +30,9 @@
 // seconds, rates, the bucket's upload rate), and exits without mining: one machine of a fill
 // launcher (fill-launcher.mjs). --fill-start (0 to 1) is where in the partition's buckets
 // the fill begins, so machines given different starts fill different slices; without it a
-// random start. --fill-slices N instead claims a free slice of N through the bucket
+// random start. --fetch-concurrency is how many chunks are fetched at once (default 32 with
+// --fill-only, which also first widens the sources to ar.io's gateways and their peers, so the
+// fetches spread over many; otherwise ChunkFiller's 6). --fill-slices N instead claims a free slice of N through the bucket
 // (SliceClaims), and writes as fill-<slice>: identical machines (copies of one container) then
 // fill different slices with nothing set apart; with every slice done or held it fills nothing.
 // --store keeps packed chunks in that folder (FileChunkStore), so they outlast the run and
@@ -85,7 +87,7 @@ class CommandLineOptions {
   /**
    * `--name value` pairs and bare `--flag`s, with defaults.
    */
-  static DEFAULTS = { partition: null, chunks: '8', vdf: 'server', sample: null, testEase: '1', aimAtHeld: false, stubRandomx: false, address: null, keyfile: null, localnet: null, readBudget: null, state: join(homedir(), '.weave-tab-miner'), store: [], medium: null, runBuffer: '0', fillOnly: false, fillStart: null, fillSlices: null };
+  static DEFAULTS = { partition: null, chunks: '8', vdf: 'server', sample: null, testEase: '1', aimAtHeld: false, stubRandomx: false, address: null, keyfile: null, localnet: null, readBudget: null, state: join(homedir(), '.weave-tab-miner'), store: [], medium: null, runBuffer: '0', fillOnly: false, fillStart: null, fillSlices: null, fetchConcurrency: null };
 
   static parse(argv) {
     const options = { ...CommandLineOptions.DEFAULTS };
@@ -204,7 +206,11 @@ class ServerMiner {
   async holdChunks() {
     if (!(await this.claimSlice())) return;
     await this.restoreChunks();
+    // A fill-only machine does nothing else, so it fetches many chunks at once, spread over every source it can find.
+    if (this.options.fillOnly) await this.sources.widen();
+    const fetchConcurrency = Number(this.options.fetchConcurrency ?? (this.options.fillOnly ? 32 : ChunkFiller.CONCURRENCY));
     const filler = new ChunkFiller({
+      concurrency: fetchConcurrency,
       gateway: this.gateway, network: this.network, identity: this.identity, entropySource: this.entropySource, storage: this.storage,
       save: this.store ? (entries) => this.store.save(this.options.address, entries) : undefined,
       runCollector: this.runCollector(),
@@ -240,7 +246,7 @@ class ServerMiner {
     const randomFraction = this.options.fillStart === null ? Math.random() : Number(this.options.fillStart);
     const started = performance.now();
     const { held } = await filler.fill({ partitionNumber: this.partitionNumber, partitionUpperBound: this.session.partitionUpperBound, wanted, randomFraction });
-    this.fillSummary = { chunks: held, seconds: (performance.now() - started) / 1000, packSeconds: this.packSeconds ?? 0, randomFraction, partition: this.partitionNumber };
+    this.fillSummary = { chunks: held, seconds: (performance.now() - started) / 1000, packSeconds: this.packSeconds ?? 0, randomFraction, partition: this.partitionNumber, fetchConcurrency, sources: this.gateway.chunkSources.summary() };
   }
 
   /**
