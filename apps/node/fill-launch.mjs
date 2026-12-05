@@ -386,7 +386,7 @@ export class FillLauncher {
       if (!body) continue;
       const report = JSON.parse(new TextDecoder().decode(body));
       this.reports.set(slice, report);
-      this.log(`slice ${slice}: filled ${report.chunks} chunks in ${Math.round(report.seconds)} s (${report.mebibytesPerSecond.toFixed(1)} MiB/s; packing ${Math.round(report.packSeconds)} s${report.fetchConcurrency ? `; fetches at once: ${report.fetchConcurrency}` : ''})${report.sources ? `\n  sources: ${report.sources}` : ''}`);
+      this.log(`slice ${slice}: filled ${report.chunks} chunks in ${Math.round(report.seconds)} s (${report.mebibytesPerSecond.toFixed(1)} MiB/s; packing ${Math.round(report.packSeconds)} s${report.packThreads ? ` on ${report.packThreads} thread(s) of ${report.machine}` : ''}${report.fetchConcurrency ? `; fetches at once: ${report.fetchConcurrency}` : ''})${report.sources ? `\n  sources: ${report.sources}` : ''}`);
     }
   }
 }

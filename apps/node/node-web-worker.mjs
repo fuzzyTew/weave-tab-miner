@@ -1,7 +1,7 @@
 // apps/node/node-web-worker.mjs — a Node thread that looks like a browser's Web Worker to its
 // owner, so the page's worker classes (RandomxWorkerHost) run unchanged on a server.
 import { Worker } from 'node:worker_threads';
-import { availableParallelism, freemem } from 'node:os';
+import { availableParallelism, freemem, totalmem } from 'node:os';
 import { RandomxWorkerHost } from '../../src/mining/randomx.js';
 import { RandomxHostPool } from '../../src/mining/randomx-host-pool.js';
 
@@ -62,6 +62,11 @@ export class NodeRandomxPool {
   }
 
   static BYTES_PER_THREAD = 640 * 2 ** 20;
+
+  /** What 'auto' sees, for logs and reports: cores, and free of total memory. */
+  static machineSummary() {
+    return `${availableParallelism()} cores, ${(freemem() / 2 ** 30).toFixed(1)} of ${(totalmem() / 2 ** 30).toFixed(1)} GiB free`;
+  }
 
   static autoThreads(reserveBytes) {
     const byMemory = Math.floor((freemem() - reserveBytes) / NodeRandomxPool.BYTES_PER_THREAD);

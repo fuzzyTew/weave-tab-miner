@@ -179,7 +179,8 @@ class ServerMiner {
       const bundlePath = join(dirname(fileURLToPath(import.meta.url)), '../../vendor/randomx-arweave/randomx-arweave.iife.js');
       // RandomX in threads, one per core but one: packing uses the machine, and the main thread stays free to fetch and save (a direct host blocked it for each batch's seconds of entropy).
       const host = NodeRandomxPool.create({ threads: options.packThreads, bundlePath });
-      console.log(`packing in ${host.parallelism} RandomX thread(s)`);
+      this.randomxHost = host;
+      console.log(`packing in ${host.parallelism} RandomX thread(s) (${NodeRandomxPool.machineSummary()})`);
       this.h0Hasher = new RandomxH0Hasher(host);
       this.entropySource = new RandomxSquaredEntropySource(host);
     }
@@ -242,7 +243,9 @@ class ServerMiner {
     const bucket = this.fillBucket;
     if (bucket) {
       this.weaveHoles = new WeaveHoles({ bucket: bucket.store.client, prefix: bucket.store.prefix, partition: this.partitionNumber, writer: bucket.store.writerId });
-      console.log(`skipping ${await this.weaveHoles.load()} positions earlier fills found no source has`);
+      const knownHoles = await this.weaveHoles.load();
+      if (this.weaveHoles.prunedOldLists) console.log(`deleted ${this.weaveHoles.prunedOldLists} hole lists from before 2026-12-05, which may name real chunks`);
+      console.log(`skipping ${knownHoles} positions earlier fills found no source has`);
     }
     // Progress goes out on a clock as well as after each batch, so a launcher sees a machine working before its first batch.
     const reportProgress = () => this.reportFillProgress().catch((error) => console.error(`warn: progress not saved: ${error.message}`));
@@ -289,7 +292,7 @@ class ServerMiner {
     const started = performance.now();
     const { held } = await filler.fill({ partitionNumber: this.partitionNumber, partitionUpperBound: this.session.partitionUpperBound, wanted, randomFraction }).finally(() => clearInterval(this.progressTimer));
     await this.weaveHoles?.save().catch((error) => console.error(`warn: holes not saved: ${error.message}`));
-    this.fillSummary = { chunks: held, seconds: (performance.now() - started) / 1000, packSeconds: this.packSeconds ?? 0, randomFraction, partition: this.partitionNumber, fetchConcurrency: `${fetchConcurrency}, ended at ${this.fetchPacer.concurrency}`, sources: this.gateway.chunkSources.summary() };
+    this.fillSummary = { chunks: held, seconds: (performance.now() - started) / 1000, packSeconds: this.packSeconds ?? 0, randomFraction, partition: this.partitionNumber, packThreads: this.randomxHost?.parallelism ?? null, machine: NodeRandomxPool.machineSummary(), fetchConcurrency: `${fetchConcurrency}, ended at ${this.fetchPacer.concurrency}`, sources: this.gateway.chunkSources.summary() };
   }
 
   /**
