@@ -4,6 +4,7 @@
 // script keeps keys out of the command line; AkashHosts writes one deployment for every machine. Run: node test/fill-launcher.test.mjs
 import { AkashHosts, FillLauncher, FillLauncherCommand, FillMachineScript, FillPlan, LauncherAccount, VastHosts } from '../apps/node/fill-launch.mjs';
 import { AccountBackup } from '../src/group/account-backup.js';
+import { FillJob } from '../src/storage/fill-job.js';
 import { S3Client } from '../src/storage/s3-client.js';
 import { TestCase } from './test-case.mjs';
 
@@ -33,7 +34,7 @@ class StandInVast {
     const kind = this.behaviour(machine.index);
     if (kind === 'crash') return { actual_status: 'exited' };
     if (kind === 'report' && machine.looks >= 2) {
-      this.bucket.objects.set(`weave/fill-reports/fill-${machine.index}.json`, new TextEncoder().encode(JSON.stringify({ chunks: 4000, seconds: 600, packSeconds: 400, mebibytesPerSecond: 1.7 })));
+      this.bucket.objects.set(`weave/fill-jobs/job1/reports/slice-${machine.index}.json`, new TextEncoder().encode(JSON.stringify({ chunks: 4000, seconds: 600, packSeconds: 400, mebibytesPerSecond: 1.7 })));
       this.instances.delete(id); // it destroys itself after its report
       return null;
     }
@@ -53,7 +54,7 @@ class FillLauncherTest extends TestCase {
     let clock = 0;
     const hosts = new VastHosts({ client, offerFilter: {}, log: () => {} });
     const launcher = new FillLauncher({
-      hosts, bucket, prefix: 'weave/', plan: new FillPlan({ machines, chunksPerMachine: 4000, partition: 62 }), script: 'fill', maxDollars, maxHours, pollMs: 60_000,
+      hosts, bucket, job: new FillJob({ prefix: 'weave/', jobId: 'job1' }), plan: new FillPlan({ machines, chunksPerMachine: 4000, partition: 62 }), script: 'fill', maxDollars, maxHours, pollMs: 60_000,
       now: () => clock, sleep: async (ms) => { clock += ms; }, log: () => {},
     });
     return { launcher, hosts, client };
@@ -70,18 +71,25 @@ class FillLauncherTest extends TestCase {
     const reports = await mixed.launcher.run(mixedOffer);
     this.report('the cheapest offers are rented, one per machine', mixed.hosts.machines.map((machine) => machine.offer.id).join() === '101,102,100');
     this.report('a report in the bucket counts its slice; the time cap ends the wait for the rest', reports.length === 1 && reports[0].slice === 0 && reports[0].chunks === 4000);
+    // A report an earlier launch left in the bucket does not end this one.
+    const earlier = FillLauncherTest.launcher({ prices: [0.6], behaviour: () => 'hang', machines: 1, maxDollars: 2, maxHours: 0.5 });
+    earlier.launcher.bucket.objects.set('weave/fill-jobs/job0/reports/slice-0.json', new TextEncoder().encode(JSON.stringify({ chunks: 4000, seconds: 776, packSeconds: 139, mebibytesPerSecond: 1.3 })));
+    earlier.launcher.bucket.objects.set('weave/fill-reports/fill-0.json', new TextEncoder().encode(JSON.stringify({ chunks: 4000, seconds: 776, packSeconds: 139, mebibytesPerSecond: 1.3 })));
+    const notMine = await earlier.launcher.run(await earlier.hosts.offer(earlier.launcher.plan, 0.5));
+    this.report('reports from an earlier launch do not count as this one\'s', notMine.length === 0);
+
     const lines = [];
     const stamped = FillLauncherTest.launcher({ prices: [0.6], behaviour: () => 'hang', machines: 1, maxDollars: 2, maxHours: 0.5 });
     stamped.launcher.print = (line) => lines.push(line);
-    stamped.launcher.bucket.objects.set('weave/fill-reports/fill-0.progress.json', new TextEncoder().encode(JSON.stringify({ chunks: 1280, skipped: 3, lastSkipReason: 'HTTP 404' })));
+    stamped.launcher.bucket.objects.set('weave/fill-jobs/job1/reports/slice-0.progress.json', new TextEncoder().encode(JSON.stringify({ chunks: 1280, skipped: 3, lastSkipReason: 'HTTP 404' })));
     await stamped.launcher.run(await stamped.hosts.offer(stamped.launcher.plan, 0.5));
     this.report('lines carry the time up and the cost so far, and a status line comes every few minutes', lines.some((line) => /\(up 5m 00s, about \$0\.05\) still filling: 0 of 1 slices reported; 1,280 of 4,000 chunks so far, 3 not found \(last: HTTP 404\)/.test(line)) && /\(up 31m 00s, about \$0\.31\) every machine stopped/.test(lines.at(-1)), lines.at(-1));
     this.report('a crashed machine is destroyed at once, and the hanging one at the end', mixed.client.destroyed.length === 2 && mixed.client.instances.size === 0, mixed.client.destroyed.join());
 
     const plan = new FillPlan({ machines: 4, chunksPerMachine: 1000, partition: 62 });
-    const script = FillMachineScript.build({ repoUrl: 'https://example.test/repo', ref: 'abc123', store: 's3://bucket/weave', address: 'A'.repeat(43), plan, maxHours: 2, env: { AWS_SECRET_ACCESS_KEY: "se'cret" }, runBufferGib: 2, afterwards: 'sleep infinity' });
+    const script = FillMachineScript.build({ repoUrl: 'https://example.test/repo', ref: 'abc123', store: 's3://bucket/weave', address: 'A'.repeat(43), plan, job: new FillJob({ prefix: 'weave/', jobId: 'job9' }), maxHours: 2, env: { AWS_SECRET_ACCESS_KEY: "se'cret" }, runBufferGib: 2, afterwards: 'sleep infinity' });
     this.report('the script passes keys by environment, quoted, never as arguments', script.includes("export AWS_SECRET_ACCESS_KEY='se'\\''cret'") && !/miner\.mjs[^\n]*cret/.test(script));
-    this.report('every machine runs the same script, claiming one of the slices, under a time limit, then the hosts\' last step', /timeout 7200 node apps\/node\/miner\.mjs .*--fill-slices 4 /.test(script) && script.endsWith('sleep infinity'));
+    this.report('every machine runs the same script, claiming one of the slices, under a time limit, then the hosts\' last step', /timeout 7200 node apps\/node\/miner\.mjs .*--fill-slices 4 --fill-job job9 /.test(script) && script.endsWith('sleep infinity'));
     this.report('it fits Vast.ai\'s 4048-character limit', script.length < 4048, `${script.length} characters`);
 
     const written = new Map();
@@ -108,7 +116,7 @@ class FillLauncherTest extends TestCase {
     const weave = async () => ({ weave_size: String(10n * 3_600_000_000_000n + 5n) });
     const empty = { list: async () => ({ keys: [] }), get: async () => null };
     const fresh = await FillLauncherCommand.choosePartition({ bucket: empty, prefix: 'weave/', currentBlock: weave, random: () => 0.999 });
-    const filled = { list: async () => ({ keys: ['weave/fill-reports/fill-0.json'] }), get: async () => new TextEncoder().encode(JSON.stringify({ partition: 3 })) };
+    const filled = { list: async ({ prefix }) => ({ keys: prefix.endsWith('fill-jobs/') ? ['weave/fill-jobs/a/claims/slice-0.json', 'weave/fill-jobs/a/reports/slice-0.progress.json', 'weave/fill-jobs/a/reports/slice-0.json'] : [] }), get: async () => new TextEncoder().encode(JSON.stringify({ partition: 3 })) };
     const again = await FillLauncherCommand.choosePartition({ bucket: filled, prefix: 'weave/', currentBlock: weave });
     this.report('a new bucket gets a random whole partition, never the newest two', fresh.partition === 7, fresh.why);
     this.report('a bucket filled before keeps its partition', again.partition === 3, again.why);

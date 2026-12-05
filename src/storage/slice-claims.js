@@ -4,22 +4,26 @@
 
 export class SliceClaims {
   /**
-   * Claims of slices 0 to `sliceCount` − 1, as objects `claims/slice-<n>.json` under
-   * `prefix` in `bucket` (an S3Client: get, put). A slice is free with no claim object, or
-   * when its claim is older than `staleMs` with no report (its machine died), and done
-   * once `reportKey(n)` exists.
+   * Claims of slices 0 to `sliceCount` − 1 of `job` (a FillJob: where its claims and
+   * reports live) in `bucket` (an S3Client: get, put). A slice is free with no claim
+   * object, or when its claim is older than `staleMs` with no report (its machine died),
+   * and done once its report exists.
    *
    * Plain S3 has no create-if-absent everywhere (B2's S3 API lacks it), so a claim is
    * written with a random token, read back after `settleMs`, and kept only if the token is
    * still this machine's: of two machines claiming at once, the later write wins, and both
    * read the same winner, since B2 and S3 read their own writes at once.
    */
-  constructor({ bucket, prefix = '', sliceCount, reportKey = (slice) => `${prefix}fill-reports/fill-${slice}.json`, staleMs = 3 * 3_600_000, settleMs = 2_000, now = () => Date.now(), sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)), random = Math.random }) {
-    Object.assign(this, { bucket, prefix, sliceCount, reportKey, staleMs, settleMs, now, sleep, random });
+  constructor({ bucket, job, sliceCount, staleMs = 3 * 3_600_000, settleMs = 2_000, now = () => Date.now(), sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)), random = Math.random }) {
+    Object.assign(this, { bucket, job, sliceCount, staleMs, settleMs, now, sleep, random });
   }
 
   claimKey(slice) {
-    return `${this.prefix}claims/slice-${slice}.json`;
+    return this.job.claimKey(slice);
+  }
+
+  reportKey(slice) {
+    return this.job.reportKey(slice);
   }
 
   async read(key) {

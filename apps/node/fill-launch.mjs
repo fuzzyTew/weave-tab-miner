@@ -11,6 +11,7 @@ import { AccountBackup } from '../../src/group/account-backup.js';
 import { ArweaveWallet } from '../../src/wallet/wallet.js';
 import { UploadBudget } from '../../src/wallet/bundle.js';
 import { MemoryStorage } from '../../src/core/memory-storage.js';
+import { FillJob } from '../../src/storage/fill-job.js';
 import { readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -33,17 +34,18 @@ export class FillPlan {
 export class FillMachineScript {
   /**
    * The script every machine runs: fetch this repository at `ref`, run the Node miner's
-   * --fill-only under a time limit, claiming a slice of `plan` through the bucket, then
+   * --fill-only under a time limit, claiming a slice of `plan` in `job` (FillJob) through
+   * the bucket, then
    * `afterwards` (the hosts' own last step: Vast.ai's machines destroy themselves; Akash's
    * idle, since Akash restarts a container that exits). Output stays in /root/fill.log.
    */
-  static build({ repoUrl, ref, store, address, plan, maxHours, env, runBufferGib, afterwards, fetchConcurrency = 'auto', downloadCap = null }) {
+  static build({ repoUrl, ref, store, address, plan, job, maxHours, env, runBufferGib, afterwards, fetchConcurrency = 'auto', downloadCap = null }) {
     const quote = (value) => `'${String(value).replaceAll("'", "'\\''")}'`;
     const exports = Object.entries(env).map(([name, value]) => `export ${name}=${quote(value)}`).join('\n');
     return [
       exports,
       `git init -q /w && cd /w && git fetch -q --depth 1 ${quote(repoUrl)} ${quote(ref)} && git checkout -q FETCH_HEAD`,
-      `timeout ${Math.round(maxHours * 3600)} node apps/node/miner.mjs --address ${quote(address)} --partition ${plan.partition} --chunks ${plan.chunksPerMachine} --fill-only --fill-slices ${plan.machines} --fetch-concurrency ${fetchConcurrency}${downloadCap ? ` --download-cap ${downloadCap}` : ''} --run-buffer ${runBufferGib} --store ${quote(store)} > /root/fill.log 2>&1`,
+      `timeout ${Math.round(maxHours * 3600)} node apps/node/miner.mjs --address ${quote(address)} --partition ${plan.partition} --chunks ${plan.chunksPerMachine} --fill-only --fill-slices ${plan.machines} --fill-job ${job.jobId} --fetch-concurrency ${fetchConcurrency}${downloadCap ? ` --download-cap ${downloadCap}` : ''} --run-buffer ${runBufferGib} --store ${quote(store)} > /root/fill.log 2>&1`,
       afterwards,
     ].join('\n');
   }
@@ -213,15 +215,15 @@ export class FillLauncher {
   /**
    * Fills `plan` with machines from `hosts` (VastHosts, AkashHosts: offer, start, check,
    * stopAll), each running `script`, and watches `bucket` (an S3Client) for the slices'
-   * reports, fill-reports/fill-<n>.json under `prefix`, until every slice has one or
+   * reports in `job` (FillJob: this launch's own, so an earlier launch's do not count), until every slice has one or
    * `maxHours` pass; then stops every machine. Refuses to start when the hosts' worst case
    * passes `maxDollars` (hosts that price in another currency cap spending themselves).
    * `pollMs` paces the watching; `now` and `sleep` are the clock (tests scale time down).
    * Every line is stamped by a BillingClock (time, time up, cost so far), and a line every
    * `statusEveryMs` says it is still waiting, since the machines bill by time.
    */
-  constructor({ hosts, bucket, prefix, plan, script, maxDollars, maxHours, pollMs = 15_000, statusEveryMs = 5 * 60_000, now = () => Date.now(), sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)), log = console.log }) {
-    Object.assign(this, { hosts, bucket, prefix, plan, script, maxDollars, maxHours, pollMs, statusEveryMs, now, sleep });
+  constructor({ hosts, bucket, job, plan, script, maxDollars, maxHours, pollMs = 15_000, statusEveryMs = 5 * 60_000, now = () => Date.now(), sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)), log = console.log }) {
+    Object.assign(this, { hosts, bucket, job, plan, script, maxDollars, maxHours, pollMs, statusEveryMs, now, sleep });
     this.print = log;
     this.clock = new BillingClock({ now });
     this.reports = new Map(); // slice -> report
@@ -262,14 +264,14 @@ export class FillLauncher {
   }
 
   /**
-   * What the machines' progress files (fill-reports/fill-<n>.progress.json, saved after each
+   * What the machines' progress files (the job's, saved after each
    * batch) say: chunks so far of those planned, and chunks no source had, with the latest
    * reason; or that none has saved a batch yet (still starting, or failing before its first).
    */
   async progressSummary() {
     const progress = [];
     for (let slice = 0; slice < this.plan.machines; slice++) {
-      const body = await this.bucket.get(`${this.prefix}fill-reports/fill-${slice}.progress.json`).catch(() => null);
+      const body = await this.bucket.get(this.job.progressKey(slice)).catch(() => null);
       if (body) progress.push(JSON.parse(new TextDecoder().decode(body)));
     }
     if (!progress.length) return 'no machine has saved a batch yet';
@@ -282,7 +284,7 @@ export class FillLauncher {
   async collectReports() {
     for (let slice = 0; slice < this.plan.machines; slice++) {
       if (this.reports.has(slice)) continue;
-      const body = await this.bucket.get(`${this.prefix}fill-reports/fill-${slice}.json`).catch(() => null);
+      const body = await this.bucket.get(this.job.reportKey(slice)).catch(() => null);
       if (!body) continue;
       const report = JSON.parse(new TextDecoder().decode(body));
       this.reports.set(slice, report);
@@ -419,7 +421,8 @@ export class FillLauncherCommand {
    * growing, and mining reads only below the partition upper bound, which trails the weave).
    */
   static async choosePartition({ bucket, prefix, currentBlock, knownWeaveSize = null, random = Math.random, recentPartitionsSkipped = 2, log = console.log }) {
-    const { keys } = await bucket.list({ prefix: `${prefix}fill-reports/` }).catch(() => ({ keys: [] }));
+    const listed = async (folder) => (await bucket.list({ prefix: `${prefix}${folder}` }).catch(() => ({ keys: [] }))).keys;
+    const keys = [...(await listed(FillJob.FOLDER)), ...(await listed('fill-reports/'))].filter((key) => key.endsWith('.json') && !key.endsWith('.progress.json') && !key.includes('/claims/')).sort().reverse();
     for (const key of keys) {
       const body = await bucket.get(key).catch(() => null);
       const partition = body ? JSON.parse(new TextDecoder().decode(body)).partition : undefined;
@@ -489,9 +492,10 @@ export class FillLauncherCommand {
       }
       const plan = new FillPlan({ machines: Number(options.machines), chunksPerMachine: Number(options.chunks), partition: Number(options.partition) });
       const hosts = FillLauncherCommand.hostsFor(options, env);
-      const script = FillMachineScript.build({ repoUrl: options.repo, ref: options.ref, store: options.store, address: options.address, plan, maxHours: Number(options.maxHours), env: bucketEnv, runBufferGib: options.runBuffer, afterwards: hosts.afterwards, fetchConcurrency: options.fetchConcurrency, downloadCap: options.downloadCap });
-      const launcher = new FillLauncher({ hosts, bucket, prefix, plan, script, maxDollars: Number(options.maxDollars), maxHours: Number(options.maxHours) });
-      console.log(`plan: ${plan.machines} machine(s) × ${plan.chunksPerMachine} chunks = ${(plan.totalBytes / 1e9).toFixed(2)} GB of partition ${plan.partition} into ${options.store}, on ${hosts.name}`);
+      const job = new FillJob({ prefix });
+      const script = FillMachineScript.build({ repoUrl: options.repo, ref: options.ref, store: options.store, address: options.address, plan, job, maxHours: Number(options.maxHours), env: bucketEnv, runBufferGib: options.runBuffer, afterwards: hosts.afterwards, fetchConcurrency: options.fetchConcurrency, downloadCap: options.downloadCap });
+      const launcher = new FillLauncher({ hosts, bucket, job, plan, script, maxDollars: Number(options.maxDollars), maxHours: Number(options.maxHours) });
+      console.log(`plan: ${plan.machines} machine(s) × ${plan.chunksPerMachine} chunks = ${(plan.totalBytes / 1e9).toFixed(2)} GB of partition ${plan.partition} into ${options.store}, on ${hosts.name}, as fill job ${job.jobId}`);
       const offered = await hosts.offer(plan, Number(options.maxHours));
       for (const line of offered.lines) console.log(`  ${line}`);
       if (offered.dollarsCap !== null) console.log(`at most $${offered.dollarsCap.toFixed(2)} ($${offered.dollarsPerHour.toFixed(3)}/h for ${options.maxHours} h); cap $${options.maxDollars}.`);

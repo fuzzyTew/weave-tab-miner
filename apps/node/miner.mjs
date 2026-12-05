@@ -5,7 +5,7 @@
 //                       [--vdf server|local|replay] [--sample data/sample-block.json]
 //                       [--stub-randomx] [--test-ease 1000000000] [--aim-at-held]
 //                       [--store /path/to/folder | s3://bucket/prefix]... [--run-buffer GiB] [--medium nvme|hard-drive|usb-flash|disc-library]
-//                       [--fill-only] [--fill-start 0.25 | --fill-slices 8] [--fetch-concurrency auto|32] [--download-cap MB/s]
+//                       [--fill-only] [--fill-start 0.25 | --fill-slices 8 --fill-job <id>] [--fetch-concurrency auto|32] [--download-cap MB/s]
 //
 // --keyfile is an Arweave wallet (JWK JSON): it mines for the wallet's address and, with live
 // VDF steps and no test options, turns each solution into a block, signs it and posts it to
@@ -56,6 +56,7 @@ import { fileURLToPath } from 'node:url';
 import { Bytes } from '../../src/core/bytes.js';
 import { ConsensusConstants } from '../../src/core/constants.js';
 import { SliceClaims } from '../../src/storage/slice-claims.js';
+import { FillJob } from '../../src/storage/fill-job.js';
 import { Replica29Layout, StubEntropySource } from '../../src/mining/packing.js';
 import { MiningIdentity } from '../../src/mining/identity.js';
 import { StubH0Hasher } from '../../src/mining/mining-math.js';
@@ -90,7 +91,7 @@ class CommandLineOptions {
   /**
    * `--name value` pairs and bare `--flag`s, with defaults.
    */
-  static DEFAULTS = { partition: null, chunks: '8', vdf: 'server', sample: null, testEase: '1', aimAtHeld: false, stubRandomx: false, address: null, keyfile: null, localnet: null, readBudget: null, state: join(homedir(), '.weave-tab-miner'), store: [], medium: null, runBuffer: '0', fillOnly: false, fillStart: null, fillSlices: null, fetchConcurrency: null, downloadCap: null };
+  static DEFAULTS = { partition: null, chunks: '8', vdf: 'server', sample: null, testEase: '1', aimAtHeld: false, stubRandomx: false, address: null, keyfile: null, localnet: null, readBudget: null, state: join(homedir(), '.weave-tab-miner'), store: [], medium: null, runBuffer: '0', fillOnly: false, fillStart: null, fillSlices: null, fetchConcurrency: null, downloadCap: null, fillJob: null };
 
   static parse(argv) {
     const options = CommandLine.parse(argv, CommandLineOptions.DEFAULTS);
@@ -187,13 +188,16 @@ class ServerMiner {
     if (this.options.fillSlices === null) return true;
     const bucket = this.store?.places.find((place) => place.kind === 's3');
     if (!bucket) throw new Error('--fill-slices needs a bucket among the stores');
+    if (!this.options.fillJob) throw new Error('--fill-slices needs --fill-job, naming the launch the slices belong to');
     const sliceCount = Number(this.options.fillSlices);
-    const slice = await new SliceClaims({ bucket: bucket.store.client, prefix: bucket.store.prefix, sliceCount }).claim(hostname());
+    this.fillJob = new FillJob({ prefix: bucket.store.prefix, jobId: this.options.fillJob });
+    const slice = await new SliceClaims({ bucket: bucket.store.client, job: this.fillJob, sliceCount }).claim(hostname());
     if (slice === null) {
       console.log(`every one of the ${sliceCount} slices is done or held by another machine: nothing to fill`);
       return false;
     }
-    bucket.store.useWriter(`fill-${slice}`);
+    bucket.store.useWriter(this.fillJob.writerFor(slice));
+    this.fillSlice = slice;
     this.options.fillStart = String(slice / sliceCount);
     console.log(`claimed slice ${slice} of ${sliceCount}`);
     return true;
@@ -250,7 +254,7 @@ class ServerMiner {
   }
 
   /**
-   * With --fill-only and a bucket, saves fill-reports/<writer>.progress.json after each batch:
+   * With --fill-only and a bucket, saves its progress beside its report (fillReportKey) after each batch:
    * chunks held so far, packing seconds, chunks skipped and the last reason, so a launcher
    * can show progress while the machine works (one small write a batch).
    */
@@ -258,13 +262,13 @@ class ServerMiner {
     const bucket = this.options.fillOnly ? this.store?.places.find((place) => place.kind === 's3') : null;
     if (!bucket) return;
     const progress = { chunks: this.heldSoFar ?? 0, packSeconds: this.packSeconds ?? 0, skipped: this.skippedChunks ?? 0, lastSkipReason: this.lastSkipReason ?? null, at: Date.now() };
-    await bucket.store.client.put(`${bucket.store.prefix}fill-reports/${bucket.store.writerId}.progress.json`, new TextEncoder().encode(JSON.stringify(progress)));
+    await bucket.store.client.put(this.fillReportKey(bucket, { progress: true }), new TextEncoder().encode(JSON.stringify(progress)));
   }
 
   /**
    * One JSON line a launcher can read: chunks filled, wall and packing seconds, MiB a second
    * overall, and the bucket's recent upload rate (TransferStats). Printed, and with a bucket
-   * also saved in it as fill-reports/<writer>.json beside the chunks, which a launcher reads
+   * also saved in it as its job's reports (FillJob) beside the chunks, which a launcher reads
    * without needing the machine's log.
    */
   async reportFill() {
@@ -275,7 +279,13 @@ class ServerMiner {
     const upload = bucket?.store.client.transfers.summary('up') ?? null;
     const report = { ...summary, mebibytesPerSecond: summary.seconds ? mebibytes / summary.seconds : 0, bucketUploadBytesPerSecond: upload?.bytesPerSecond ?? null, bucketUploadFailures: upload?.failures ?? null };
     console.log(`FILL-SUMMARY ${JSON.stringify(report)}`);
-    if (bucket) await bucket.store.client.put(`${bucket.store.prefix}fill-reports/${bucket.store.writerId}.json`, new TextEncoder().encode(JSON.stringify(report)));
+    if (bucket) await bucket.store.client.put(this.fillReportKey(bucket), new TextEncoder().encode(JSON.stringify(report)));
+  }
+
+  /** Where this fill's report (or, with `progress`, its progress) goes: its job's, or fill-reports/<writer> for a fill outside a job. */
+  fillReportKey(bucket, { progress = false } = {}) {
+    if (this.fillJob) return progress ? this.fillJob.progressKey(this.fillSlice) : this.fillJob.reportKey(this.fillSlice);
+    return `${bucket.store.prefix}fill-reports/${bucket.store.writerId}${progress ? '.progress' : ''}.json`;
   }
 
   makeMiner() {

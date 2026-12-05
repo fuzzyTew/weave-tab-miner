@@ -129,9 +129,11 @@ Give each machine a different `--partition` (and a different `writer=`). Arweave
 limit each address separately, so many machines also fetch faster than one.
 
 **Or let the launcher start them** (`apps/node/fill-launcher.mjs`): every machine runs one
-script, `miner.mjs --fill-only --fill-slices N`, which claims a free slice of the partition
-through the bucket (`claims/slice-<n>.json`), fills it, and saves a report beside the chunks
-(`fill-reports/fill-<n>.json`). With `--hosts vast` it rents the cheapest Vast.ai machines
+script, `miner.mjs --fill-only --fill-slices N --fill-job <id>`, which claims a free slice of
+the partition through the bucket and saves a report beside the chunks, both in that launch's
+own folder (`fill-jobs/<id>/claims/`, `fill-jobs/<id>/reports/`), so a later launch never
+mistakes an earlier one's report for its own. A fill skips chunks the bucket already holds,
+so launching again adds chunks. With `--hosts vast` it rents the cheapest Vast.ai machines
 with enough cores and bandwidth, and each destroys itself when done. With `--hosts akash`
 it writes an Akash Network deployment file asking for N copies of the container, to deploy
 in Akash Console with a wallet; the escrow deposit made there is the most it can spend, and
