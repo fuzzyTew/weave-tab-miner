@@ -33,11 +33,13 @@ export class ChunkFiller {
    */
   constructor({
     gateway, network = NetworkTarget.MAINNET, identity, entropySource, storage, save = async () => false,
-    concurrency = ChunkFiller.CONCURRENCY, pacer = null, knownHoles = null, batchSize = ChunkFiller.BATCH_SIZE, entropyCacheEntries = 32, runCollector = null,
+    concurrency = ChunkFiller.CONCURRENCY, pacer = null, knownHoles = null, saveConcurrency = 4, batchSize = ChunkFiller.BATCH_SIZE, entropyCacheEntries = 32, runCollector = null,
     onProgress = () => {}, onSkip = () => {}, onPackProgress = () => {}, onBatchHeld = () => {}, onSaving = () => {},
   }) {
-    Object.assign(this, { gateway, network, identity, storage, save, concurrency, pacer, knownHoles, batchSize, runCollector, onProgress, onSkip, onPackProgress, onBatchHeld, onSaving });
+    Object.assign(this, { gateway, network, identity, storage, save, concurrency, pacer, knownHoles, saveConcurrency, batchSize, runCollector, onProgress, onSkip, onPackProgress, onBatchHeld, onSaving });
     this.collecting = null; // the runCollector while a fill large enough to complete runs uses it
+    this.savesInFlight = new Set();
+    this.saveError = null;
     this.entropySource = new EntropyCache({ source: entropySource, maxEntries: entropyCacheEntries });
   }
 
@@ -91,12 +93,13 @@ export class ChunkFiller {
     let packing = Promise.resolve();
     for await (const batch of batches) {
       await packing;
-      packing = this.packAndHold(batch).then(() => {
+      packing = this.packAndHold(batch, { waitForSave: false }).then(() => {
         held += batch.length;
         if (lastProgress) this.onProgress(lastProgress, held);
       });
     }
     await packing;
+    await this.drainSaves();
     if (this.collecting) {
       // Chunks still waiting for whole runs go now; in the fill's spread-out order that is most of
       // them, and can take minutes, so it is announced (onSaving({ chunks, bytes })) and timed.
@@ -110,7 +113,11 @@ export class ChunkFiller {
   }
 
   /** Packs fetched chunks ({ bytes, endOffset }) for the identity, holds them and saves them. */
-  async packAndHold(chunks) {
+  /**
+   * Packs `chunks`, holds them, and saves them; by default resolves once saved. A fill
+   * passes `waitForSave: false` so the next batch packs while this one uploads (queueSave).
+   */
+  async packAndHold(chunks, { waitForSave = true } = {}) {
     const started = performance.now();
     // Chunks a node sent in its own replica 2.9 packing are unpacked first; any other packing is skipped (it cannot be undone here).
     const unpacked = await ChunkPacker.unpacked(chunks, this.entropySource);
@@ -120,9 +127,30 @@ export class ChunkFiller {
     const packed = await new ChunkPacker(this.identity, this.entropySource).packChunks(chunks, this.onPackProgress);
     const entries = packed.map((packedChunk, index) => [chunks[index].endOffset, packedChunk]);
     for (const [endOffset, packedChunk] of entries) this.storage.add(endOffset, packedChunk);
-    // With a runCollector, chunks wait until their run is whole, then save as one object.
-    await this.saveEntries(this.collecting ? this.collecting.add(entries) : entries);
     this.onBatchHeld({ count: chunks.length, seconds: (performance.now() - started) / 1000 });
+    // With a runCollector, chunks wait until their run is whole, then save as one object.
+    await this.queueSave(this.collecting ? this.collecting.add(entries) : entries);
+    if (waitForSave) await this.drainSaves();
+  }
+
+  /**
+   * Saves `entries` without holding up the next batch's packing, at most `saveConcurrency`
+   * saves at once (waiting for one to finish past that): a bucket answering at a few MB/s a
+   * request took ~10 s for each 32 MiB batch, which packing used to wait for. A failed save
+   * is thrown by the next queueSave or drainSaves.
+   */
+  async queueSave(entries) {
+    if (this.saveError) throw this.saveError;
+    while (this.savesInFlight.size >= this.saveConcurrency) await Promise.race(this.savesInFlight);
+    const saving = this.saveEntries(entries).catch((error) => { this.saveError ??= error; })
+      .finally(() => this.savesInFlight.delete(saving));
+    this.savesInFlight.add(saving);
+  }
+
+  /** Waits for every queued save; throws the first that failed. */
+  async drainSaves() {
+    await Promise.all(this.savesInFlight);
+    if (this.saveError) throw this.saveError;
   }
 
   async saveEntries(entries) {

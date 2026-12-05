@@ -113,6 +113,23 @@ class ChunkFillerTest extends TestCase {
       identity: MiningIdentity.fromAddress('wYnRY0GUYWkoisS45Djguy5DZ5Xt3z1bE0KDPnq66c4'), entropySource: parallelSource, storage: new HeldStorage({ loadChunk: async () => null }), batchSize: 8,
     }).fill({ partitionNumber, partitionUpperBound, wanted: 8, randomFraction: 0 });
     this.report('packing keeps a parallel entropy source busy through the filler\'s cache', mostInFlight === 4, `at most ${mostInFlight} at once`);
+    // Saving runs beside packing: with slow saves, the next batch packs before the last is saved.
+    const order = [];
+    const slowSave = new ChunkFiller({
+      gateway: { chunkJson: async () => ({ chunk: Bytes.toBase64Url(new Uint8Array(ConsensusConstants.DATA_CHUNK_SIZE)) }) },
+      identity: MiningIdentity.fromAddress('wYnRY0GUYWkoisS45Djguy5DZ5Xt3z1bE0KDPnq66c4'), entropySource: ChunkFillerTest.ZERO_ENTROPY, storage: new HeldStorage({ loadChunk: async () => null }), batchSize: 8,
+      save: async () => { order.push('save started'); await new Promise((resolve) => setTimeout(resolve, 30)); order.push('save done'); return true; },
+      onBatchHeld: () => order.push('packed'),
+    });
+    await slowSave.fill({ partitionNumber, partitionUpperBound, wanted: 24, randomFraction: 0 });
+    this.report('the next batch packs while the last uploads, and every save finishes before the fill does', order.indexOf('packed', 1) < order.indexOf('save done') && order.filter((step) => step === 'save done').length === 3 && order.at(-1) === 'save done', order.join(', '));
+    let failed = null;
+    await new ChunkFiller({
+      gateway: { chunkJson: async () => ({ chunk: Bytes.toBase64Url(new Uint8Array(ConsensusConstants.DATA_CHUNK_SIZE)) }) },
+      identity: MiningIdentity.fromAddress('wYnRY0GUYWkoisS45Djguy5DZ5Xt3z1bE0KDPnq66c4'), entropySource: ChunkFillerTest.ZERO_ENTROPY, storage: new HeldStorage({ loadChunk: async () => null }), batchSize: 8,
+      save: async () => { throw new Error('bucket refused'); },
+    }).fill({ partitionNumber, partitionUpperBound, wanted: 8, randomFraction: 0 }).catch((error) => { failed = error.message; });
+    this.report('a failed save still fails the fill, with its reason', failed === 'bucket refused', failed);
     const collector = new RunCollector({ runBuckets: 64 });
     this.report('runs complete only in fills of a run\'s positions in every sector (64 × 1024 chunks)', !collector.completesRuns(4000) && !collector.completesRuns(65_535) && collector.completesRuns(65_536));
     this.report('with a RunCollector, every chunk of a slice is saved once', savedCounts.every(([count, distinct]) => count === 30 && distinct === 30), JSON.stringify(savedCounts));
