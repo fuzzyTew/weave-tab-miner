@@ -116,12 +116,16 @@ class ServerMiner {
 
   /** The command's entry point: parses `argv`, runs, and reports an error as the exit code. */
   static async main(argv) {
+    let miner = null;
     try {
       const options = CommandLineOptions.parse(argv);
-      await new ServerMiner(options, await ServerMiner.identityFor(options)).run();
+      miner = new ServerMiner(options, await ServerMiner.identityFor(options));
+      await miner.run();
     } catch (error) {
       console.error(`error: ${error.message}`);
       process.exitCode = 1;
+      // A fill machine nobody watches says why it stopped where its launcher looks.
+      await miner?.reportFillFailure(error).catch((reportError) => console.error(`warn: the failure could not be reported: ${reportError.message}`));
     }
   }
 
@@ -280,6 +284,17 @@ class ServerMiner {
     const report = { ...summary, mebibytesPerSecond: summary.seconds ? mebibytes / summary.seconds : 0, bucketUploadBytesPerSecond: upload?.bytesPerSecond ?? null, bucketUploadFailures: upload?.failures ?? null };
     console.log(`FILL-SUMMARY ${JSON.stringify(report)}`);
     if (bucket) await bucket.store.client.put(this.fillReportKey(bucket), new TextEncoder().encode(JSON.stringify(report)));
+  }
+
+  /**
+   * With --fill-only and a bucket, saves why the fill stopped as its progress ({ failed }),
+   * where a launcher reads progress, so a machine that ends itself early is not silent.
+   */
+  async reportFillFailure(error) {
+    const bucket = this.options.fillOnly ? this.store?.places.find((place) => place.kind === 's3') : null;
+    if (!bucket) return;
+    const progress = { chunks: this.heldSoFar ?? 0, failed: error.message.slice(0, 500), at: Date.now() };
+    await bucket.store.client.put(this.fillReportKey(bucket, { progress: true }), new TextEncoder().encode(JSON.stringify(progress)));
   }
 
   /** Where this fill's report (or, with `progress`, its progress) goes: its job's, or fill-reports/<writer> for a fill outside a job. */
