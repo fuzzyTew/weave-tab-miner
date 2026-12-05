@@ -293,8 +293,8 @@ export class FillLauncher {
 
 export class LauncherAccount {
   /**
-   * The page's account (AccountBackup), opened from its passphrase, as the launcher's
-   * memory: its buckets give the bucket, endpoint and keys, and its `fillLauncher` field
+   * The page's account (AccountBackup), opened from its passphrase (every backup found,
+   * joined: AccountBackup.joined), as the launcher's memory: its buckets give the bucket, endpoint and keys, and its `fillLauncher` field
    * ({ hosts, address, vastApiKey }) what the launcher was told before. The page passes the
    * field on unchanged when it backs the account up again. `backup` and `sources`
    * (ArweaveSources) find and send it; `sharedWallet()` resolves the key that signs a new copy (any key may: the
@@ -316,8 +316,13 @@ export class LauncherAccount {
     console.log('opening the account (a few seconds)…');
     this.derived = await this.backup.derive(passphrase);
     console.log(`passphrase check: ${AccountBackup.checkOf(this.derived)} (the same passphrase always shows the same, here and in the page)`);
-    this.account = (await this.sources.request((gateway) => this.backup.fetchNewest(this.derived, gateway))).account;
-    console.log(`opened: ${this.account.buckets?.length ?? 0} bucket(s)${this.account.fillLauncher ? ', and what this launcher was told before' : ''}`);
+    const backups = await this.sources.request((gateway) => this.backup.fetchAll(this.derived, gateway));
+    for (const { itemId, sealedAt, account } of backups) console.log(`  backup ${itemId.slice(0, 8)}… of ${new Date(sealedAt).toLocaleString()}: ${account.buckets?.length ?? 0} bucket(s)${account.fillLauncher ? ', launcher settings' : ''}`);
+    this.account = AccountBackup.joined(backups);
+    const usable = (this.account.buckets ?? []).filter((settings) => settings.keyId && settings.secret).length;
+    console.log(`opened: ${this.account.buckets.length} bucket(s), ${usable} with keys${this.account.fillLauncher ? ', and what this launcher was told before' : ''}`);
+    if (!this.account.buckets.length) console.log('  none of these backups holds a bucket: add the bucket in the page (Storage) and back up the account again, or type it below and keep it');
+    else if (!usable) console.log('  no bucket here has its keys: in the page tick "remember the key" for the bucket and back up again, or type the keys below and keep them');
     return true;
   }
 
