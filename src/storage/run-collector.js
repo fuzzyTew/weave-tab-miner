@@ -1,6 +1,7 @@
 // src/storage/run-collector.js — holds packed chunks back until whole runs of consecutive buckets
 // are complete, so a store keeping runs together (S3ChunkStore) writes each run as one object.
 import { HeldStorage } from '../mining/held-storage.js';
+import { ConsensusConstants } from '../core/constants.js';
 
 export class RunCollector {
   /**
@@ -17,6 +18,16 @@ export class RunCollector {
     Object.assign(this, { runBuckets, maxHeldChunks });
     this.waiting = new Map(); // run number -> Map(bucket -> entry), in the order runs began
     this.heldCount = 0;
+  }
+
+  /**
+   * Whether a fill of `wanted` chunks in the filler's order completes any run: one needs
+   * runBuckets positions of every sector (64 × 1024 chunks by default), so a smaller fill
+   * would hold every chunk back and save them all, as partial runs, at its end. Such a fill
+   * is better saving each batch as it goes, alongside fetching.
+   */
+  completesRuns(wanted) {
+    return wanted >= this.runBuckets * ConsensusConstants.subChunksPerEntropy;
   }
 
   runOf(bucket) {

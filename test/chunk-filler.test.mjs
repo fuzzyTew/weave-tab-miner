@@ -72,6 +72,7 @@ class ChunkFillerTest extends TestCase {
     // and with a RunCollector every chunk is saved once, whole runs or flushed at the end.
     const ends = [];
     const savedCounts = [];
+    const savingNotes = [];
     for (const fraction of [0, 0.5]) {
       const sliceStorage = new HeldStorage({ loadChunk: async () => null });
       const sliceSaved = [];
@@ -80,12 +81,26 @@ class ChunkFillerTest extends TestCase {
         identity: MiningIdentity.fromAddress('wYnRY0GUYWkoisS45Djguy5DZ5Xt3z1bE0KDPnq66c4'), entropySource: ChunkFillerTest.ZERO_ENTROPY, storage: sliceStorage, batchSize: 8,
         runCollector: new RunCollector({ runBuckets: 4, maxHeldChunks: 64 }),
         save: async (entries) => { sliceSaved.push(...entries.map(([end]) => String(end))); return true; },
+        onSaving: (note) => savingNotes.push(note),
       });
       await filler.fill({ partitionNumber, partitionUpperBound, wanted: 30, randomFraction: fraction });
       ends.push(new Set(sliceStorage.heldEndsInPartition(partitionNumber)));
       savedCounts.push([sliceSaved.length, new Set(sliceSaved).size]);
     }
     this.report('two slices fill disjoint chunks', ends[0].size === 30 && ends[1].size === 30 && [...ends[0]].every((end) => !ends[1].has(end)));
+    // 30 chunks complete no run of 4 positions × 1024 sectors, so nothing is held back for the end.
+    this.report('a fill too small to complete a run saves each batch as it goes, holding nothing back for the end', savingNotes.length === 0, JSON.stringify(savingNotes));
+    // A fill large enough to complete runs holds chunks back, then announces and times saving the rest at its end.
+    const bigNotes = [];
+    const alwaysRuns = Object.assign(new RunCollector({ runBuckets: 4, maxHeldChunks: 64 }), { completesRuns: () => true });
+    await new ChunkFiller({
+      gateway: { chunkJson: async () => ({ chunk: Bytes.toBase64Url(new Uint8Array(ConsensusConstants.DATA_CHUNK_SIZE)) }) },
+      identity: MiningIdentity.fromAddress('wYnRY0GUYWkoisS45Djguy5DZ5Xt3z1bE0KDPnq66c4'), entropySource: ChunkFillerTest.ZERO_ENTROPY, storage: new HeldStorage({ loadChunk: async () => null }), batchSize: 8,
+      runCollector: alwaysRuns, save: async () => true, onSaving: (note) => bigNotes.push(note),
+    }).fill({ partitionNumber, partitionUpperBound, wanted: 30, randomFraction: 0 });
+    this.report('a fill that holds chunks for runs announces saving the rest at its end, then says how long it took', bigNotes.length === 2 && bigNotes[0].chunks === 30 && bigNotes[0].seconds === undefined && bigNotes[1].seconds >= 0, JSON.stringify(bigNotes));
+    const collector = new RunCollector({ runBuckets: 64 });
+    this.report('runs complete only in fills of a run\'s positions in every sector (64 × 1024 chunks)', !collector.completesRuns(4000) && !collector.completesRuns(65_535) && collector.completesRuns(65_536));
     this.report('with a RunCollector, every chunk of a slice is saved once', savedCounts.every(([count, distinct]) => count === 30 && distinct === 30), JSON.stringify(savedCounts));
     // Run again over the same storage, a fill adds chunks rather than fetching the ones held.
     const again = new HeldStorage({ loadChunk: async () => null });

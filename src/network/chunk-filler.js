@@ -17,6 +17,8 @@ export class ChunkFiller {
    * keeps nothing.
    *
    * Callbacks: `onProgress(progress, heldSoFar)` as chunks arrive (ChunkFetchProgress);
+   * `onSaving({ chunks, bytes, seconds? })` when the chunks a RunCollector still holds are
+   * saved at the end (without `seconds` as it starts, with them when done);
    * `onSkip(weaveByte, error)` for a chunk no source had; `onPackProgress(done, total)`
    * for entropies; `onBatchHeld({ count, seconds })` after each batch is packed and saved.
    * `entropyCacheEntries`: packing entropies kept between batches (EntropyCache): 32 (256
@@ -32,9 +34,10 @@ export class ChunkFiller {
   constructor({
     gateway, network = NetworkTarget.MAINNET, identity, entropySource, storage, save = async () => false,
     concurrency = ChunkFiller.CONCURRENCY, pacer = null, knownHoles = null, batchSize = ChunkFiller.BATCH_SIZE, entropyCacheEntries = 32, runCollector = null,
-    onProgress = () => {}, onSkip = () => {}, onPackProgress = () => {}, onBatchHeld = () => {},
+    onProgress = () => {}, onSkip = () => {}, onPackProgress = () => {}, onBatchHeld = () => {}, onSaving = () => {},
   }) {
-    Object.assign(this, { gateway, network, identity, storage, save, concurrency, pacer, knownHoles, batchSize, runCollector, onProgress, onSkip, onPackProgress, onBatchHeld });
+    Object.assign(this, { gateway, network, identity, storage, save, concurrency, pacer, knownHoles, batchSize, runCollector, onProgress, onSkip, onPackProgress, onBatchHeld, onSaving });
+    this.collecting = null; // the runCollector while a fill large enough to complete runs uses it
     this.entropySource = new EntropyCache({ source: entropySource, maxEntries: entropyCacheEntries });
   }
 
@@ -72,6 +75,8 @@ export class ChunkFiller {
    * arrived is packed. Resolves { held, aborted, lastProgress }.
    */
   async fill({ partitionNumber, partitionUpperBound, wanted, signal = new AbortController().signal, randomFraction = Math.random() }) {
+    // Too small a fill completes no run: its batches are saved as they come instead of all at the end.
+    this.collecting = this.runCollector?.completesRuns(wanted) ? this.runCollector : null;
     const fetcher = new ChunkFetcher({ gateway: this.gateway, concurrency: this.concurrency, ...(this.pacer ? { pacer: this.pacer } : {}) });
     let held = 0;
     let lastProgress = null;
@@ -92,7 +97,15 @@ export class ChunkFiller {
       });
     }
     await packing;
-    if (this.runCollector) await this.saveEntries(this.runCollector.flush());
+    if (this.collecting) {
+      // Chunks still waiting for whole runs go now; in the fill's spread-out order that is most of
+      // them, and can take minutes, so it is announced (onSaving({ chunks, bytes })) and timed.
+      const waiting = this.collecting.flush();
+      const started = performance.now();
+      this.onSaving({ chunks: waiting.length, bytes: waiting.length * ConsensusConstants.DATA_CHUNK_SIZE });
+      await this.saveEntries(waiting);
+      this.onSaving({ chunks: waiting.length, bytes: waiting.length * ConsensusConstants.DATA_CHUNK_SIZE, seconds: (performance.now() - started) / 1000 });
+    }
     return { held, aborted: signal.aborted, lastProgress };
   }
 
@@ -103,7 +116,7 @@ export class ChunkFiller {
     const entries = packed.map((packedChunk, index) => [chunks[index].endOffset, packedChunk]);
     for (const [endOffset, packedChunk] of entries) this.storage.add(endOffset, packedChunk);
     // With a runCollector, chunks wait until their run is whole, then save as one object.
-    await this.saveEntries(this.runCollector ? this.runCollector.add(entries) : entries);
+    await this.saveEntries(this.collecting ? this.collecting.add(entries) : entries);
     this.onBatchHeld({ count: chunks.length, seconds: (performance.now() - started) / 1000 });
   }
 
