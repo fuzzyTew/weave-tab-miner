@@ -99,6 +99,20 @@ class ChunkFillerTest extends TestCase {
       runCollector: alwaysRuns, save: async () => true, onSaving: (note) => bigNotes.push(note),
     }).fill({ partitionNumber, partitionUpperBound, wanted: 30, randomFraction: 0 });
     this.report('a fill that holds chunks for runs announces saving the rest at its end, then says how long it took', bigNotes.length === 2 && bigNotes[0].chunks === 30 && bigNotes[0].seconds === undefined && bigNotes[1].seconds >= 0, JSON.stringify(bigNotes));
+    // A source that works on several entropies at once is kept busy through the filler's cache.
+    let inFlight = 0;
+    let mostInFlight = 0;
+    const parallelSource = { isStub: true, parallelism: 4, entropy: async () => {
+      mostInFlight = Math.max(mostInFlight, ++inFlight);
+      await new Promise((resolve) => setTimeout(resolve, 1));
+      inFlight--;
+      return ChunkFillerTest.zeros;
+    } };
+    await new ChunkFiller({
+      gateway: { chunkJson: async () => ({ chunk: Bytes.toBase64Url(new Uint8Array(ConsensusConstants.DATA_CHUNK_SIZE)) }) },
+      identity: MiningIdentity.fromAddress('wYnRY0GUYWkoisS45Djguy5DZ5Xt3z1bE0KDPnq66c4'), entropySource: parallelSource, storage: new HeldStorage({ loadChunk: async () => null }), batchSize: 8,
+    }).fill({ partitionNumber, partitionUpperBound, wanted: 8, randomFraction: 0 });
+    this.report('packing keeps a parallel entropy source busy through the filler\'s cache', mostInFlight === 4, `at most ${mostInFlight} at once`);
     const collector = new RunCollector({ runBuckets: 64 });
     this.report('runs complete only in fills of a run\'s positions in every sector (64 × 1024 chunks)', !collector.completesRuns(4000) && !collector.completesRuns(65_535) && collector.completesRuns(65_536));
     this.report('with a RunCollector, every chunk of a slice is saved once', savedCounts.every(([count, distinct]) => count === 30 && distinct === 30), JSON.stringify(savedCounts));

@@ -17,6 +17,15 @@ export class EntropyCache {
     this.reused = 0;
   }
 
+  /**
+   * How many entropies the source works on at once (a RandomxHostPool's threads), passed
+   * through so a packer keeps them all busy: without it, packing behind this cache asked
+   * for one at a time and left a 12-thread pool 11 idle (a fill of 2026-12-05).
+   */
+  get parallelism() {
+    return this.source.parallelism ?? 1;
+  }
+
   /** Whether the source is a stand-in (its entropies are not the network's). */
   get isStub() {
     return Boolean(this.source.isStub);
