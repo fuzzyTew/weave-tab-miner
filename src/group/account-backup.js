@@ -128,6 +128,10 @@ export class AccountBackup {
       }
     }
     if (!opened.length) throw new Error(`backups were found under this passphrase's ID, but none opens with it:\n  ${findings.join('\n  ')}`);
+    // What the search saw, kept for a caller to show even when some opened: a newer backup a
+    // search missed, or whose copies failed, would otherwise leave an older one standing in silently.
+    const search = gateway.lastTaggedSearch;
+    this.lastFetch = { found: ids.length, opened: opened.length, searched: search?.answered ?? null, asked: search?.asked ?? null, searchFailures: search?.failures ?? [], findings };
     return opened.sort((left, right) => right.sealedAt - left.sealedAt);
   }
 

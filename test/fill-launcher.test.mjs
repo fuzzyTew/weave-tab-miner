@@ -195,6 +195,16 @@ class FillLauncherTest extends TestCase {
     const nextEnv = {};
     await account.applyTo(nextTime, nextEnv, accountPrompt);
     this.report('next time it is filled in from the account', nextTime.hosts === 'vast' && nextEnv.VAST_API_KEY === 'vast-key');
+    // An older backup opens but a newer one's copies all fail: the launcher says so, not only that the older holds no bucket.
+    const { sealed: olderSealed } = await backup.seal(derived, { memberKey: 'a'.repeat(64), keyShares: {}, buckets: [] });
+    const partly = { taggedIds: async () => ['newer-1', 'older-1'], lastTaggedSearch: { answered: 3, asked: 5, failures: ['https://blocked.test: fetch failed (ECONNREFUSED)'] },
+      dataBytesFromEach: async (itemId) => (itemId === 'older-1' ? [{ gatewayUrl: 'https://two.test', bytes: olderSealed }] : [{ gatewayUrl: 'https://two.test', error: 'TimeoutError: timed out' }]) };
+    const partlyLines = [];
+    console.log = (line) => partlyLines.push(line);
+    await new LauncherAccount({ backup, sources: { request: (action) => action(partly) }, sharedWallet: async () => null }).open({ interactive: true, ask: async () => 'test passphrase words', confirm: async () => false });
+    console.log = quiet;
+    const shown = partlyLines.join('\n');
+    this.report('the search is always told: gateways answered, backups found, and why one did not open', /3 of 5 gateway\(s\) answered and found 2 backup\(s\); 1 opened/.test(shown) && /did not answer: https:\/\/blocked\.test/.test(shown) && /not opened: newer-1… from two\.test: TimeoutError/.test(shown), shown);
     const bare = new LauncherAccount({ backup, sources: { request: (action) => action(gateway) }, sharedWallet: async () => null });
     bare.account = { memberKey: 'b'.repeat(64), keyShares: {}, buckets: [] };
     const typedBucket = bare.wanted({ store: 's3://other/weave', hosts: 'akash', address: null }, { AWS_ACCESS_KEY_ID: 'k2', AWS_SECRET_ACCESS_KEY: 's2', WEAVE_S3_ENDPOINT: 'https://s3.us-east-005.backblazeb2.com' });

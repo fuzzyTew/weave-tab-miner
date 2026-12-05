@@ -425,6 +425,13 @@ export class LauncherAccount {
     console.log(`passphrase check: ${AccountBackup.checkOf(this.derived)} (the same passphrase always shows the same, here and in the page)`);
     const backups = await this.sources.request((gateway) => this.backup.fetchAll(this.derived, gateway));
     for (const { itemId, sealedAt, account } of backups) console.log(`  backup ${itemId.slice(0, 8)}… of ${new Date(sealedAt).toLocaleString()}: ${account.buckets?.length ?? 0} bucket(s)${account.fillLauncher ? ', launcher settings' : ''}`);
+    // How the search went, always: a newer backup missed by the gateways searched, or whose copies did not open, shows here.
+    const fetch = this.backup.lastFetch;
+    if (fetch) {
+      console.log(`  search: ${fetch.searched} of ${fetch.asked} gateway(s) answered and found ${fetch.found} backup(s); ${fetch.opened} opened`);
+      for (const failure of fetch.searchFailures) console.log(`    did not answer: ${failure}`);
+      for (const finding of fetch.findings) console.log(`    not opened: ${finding}`);
+    }
     this.account = AccountBackup.joined(backups);
     const usable = (this.account.buckets ?? []).filter((settings) => settings.keyId && settings.secret).length;
     console.log(`opened: ${this.account.buckets.length} bucket(s), ${usable} with keys${this.account.fillLauncher ? ', and what this launcher was told before' : ''}`);
