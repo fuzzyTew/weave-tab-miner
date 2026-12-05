@@ -1,6 +1,6 @@
 // src/storage/browser-item-storage.js — getItem/setItem kept in IndexedDB, which the browser
 // keeps longer and more reliably than localStorage, falling back when IndexedDB is refused.
-import { MemoryStorage } from '../blocks/signing-guard.js';
+import { MemoryStorage } from '../core/memory-storage.js';
 import { BrowserObjectStore } from './browser-object-store.js';
 
 export class BrowserItemStorage {

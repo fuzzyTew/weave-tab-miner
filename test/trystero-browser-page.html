@@ -5,7 +5,8 @@
      peers layer from the repository. The test drives it through window.member. -->
 <script src="/vendor/trystero/trystero.iife.js"></script>
 <script type="module">
-import { DoubleSigningGuard, MemoryStorage } from '/src/blocks/signing-guard.js';
+import { DoubleSigningGuard } from '/src/blocks/signing-guard.js';
+import { MemoryStorage } from '../src/core/memory-storage.js';
 import { Bytes } from '/src/core/bytes.js';
 import { ThresholdBlockParty } from '/src/network/threshold-block-party.js';
 import { AuthenticatedMesh } from '/src/peers/authenticated-mesh.js';

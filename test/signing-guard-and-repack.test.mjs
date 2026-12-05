@@ -1,7 +1,8 @@
 // test/signing-guard-and-repack.test.mjs — DoubleSigningGuard against the node's rule, and
 // ChunkPacker.repackChunks against packing the plain data directly (stand-in entropy, which
 // exercises the same XOR logic quickly). Run: node test/signing-guard-and-repack.test.mjs
-import { DoubleSigningGuard, MemoryStorage } from '../src/blocks/signing-guard.js';
+import { DoubleSigningGuard } from '../src/blocks/signing-guard.js';
+import { MemoryStorage } from '../src/core/memory-storage.js';
 import { Bytes } from '../src/core/bytes.js';
 import { ChunkPacker } from '../src/mining/packing.js';
 import { MiningIdentity } from '../src/mining/identity.js';

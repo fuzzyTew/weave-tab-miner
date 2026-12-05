@@ -6,7 +6,8 @@
 <script type="module">
 import { PeerSession } from '/src/peers/peer-session.js';
 import { WebRtcMesh } from '/src/peers/webrtc-mesh.js';
-import { DoubleSigningGuard, MemoryStorage } from '/src/blocks/signing-guard.js';
+import { DoubleSigningGuard } from '/src/blocks/signing-guard.js';
+import { MemoryStorage } from '../src/core/memory-storage.js';
 import { Bytes } from '/src/core/bytes.js';
 import { ThresholdBlockParty } from '/src/network/threshold-block-party.js';
 import { Cggmp24Engine } from '/src/threshold/cggmp24-engine.js';

@@ -3,7 +3,7 @@
 // does not follow, and declining to publish before it is ready. The block building itself
 // is tested by block-publisher's tests. Run: node test/publishing-node.test.mjs
 import { PublishingNode } from '../src/network/publishing-node.js';
-import { MemoryStorage } from '../src/blocks/signing-guard.js';
+import { MemoryStorage } from '../src/core/memory-storage.js';
 import { TestCase } from './test-case.mjs';
 
 class PublishingNodeTest extends TestCase {

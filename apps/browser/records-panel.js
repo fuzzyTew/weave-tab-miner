@@ -2,7 +2,7 @@
 // Its methods are mixed into BrowserNodeApp (see app.js), so `this` is the app.
 import { DataTransaction } from '../../src/wallet/transaction.js';
 import { DataItem, TurboUploader, UploadBudget } from '../../src/wallet/bundle.js';
-import { MemoryStorage } from '../../src/blocks/signing-guard.js';
+import { MemoryStorage } from '../../src/core/memory-storage.js';
 import { PageView } from './page-view.js';
 
 export class RecordsPanel {

@@ -5,7 +5,8 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { BlockSigner } from '../src/blocks/signer.js';
 import { BlockVerifier } from '../src/blocks/block-verifier.js';
-import { DoubleSigningGuard, MemoryStorage } from '../src/blocks/signing-guard.js';
+import { DoubleSigningGuard } from '../src/blocks/signing-guard.js';
+import { MemoryStorage } from '../src/core/memory-storage.js';
 import { ProtocolDriver } from '../src/threshold/protocol-driver.js';
 import { SinglePartySigner, ThresholdBlockKey } from '../src/threshold/threshold-key.js';
 import { BroadcastChannelTransport, MemoryTransportHub } from '../src/threshold/transports.js';

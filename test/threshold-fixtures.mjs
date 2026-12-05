@@ -1,7 +1,8 @@
 // test/threshold-fixtures.mjs — the vendored cggmp24 build, the threshold key fixtures and
 // three parties over memory, shared by the fast and slow threshold tests.
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
-import { DoubleSigningGuard, MemoryStorage } from '../src/blocks/signing-guard.js';
+import { DoubleSigningGuard } from '../src/blocks/signing-guard.js';
+import { MemoryStorage } from '../src/core/memory-storage.js';
 import { ThresholdBlockParty } from '../src/network/threshold-block-party.js';
 import { Cggmp24Engine } from '../src/threshold/cggmp24-engine.js';
 import { PresignatureStore } from '../src/threshold/presignature-store.js';

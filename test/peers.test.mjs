@@ -4,7 +4,8 @@
 // block with the group key over authenticated channels, as they would between devices.
 // Run: node test/peers.test.mjs [fixtures directory]
 import { BlockVerifier } from '../src/blocks/block-verifier.js';
-import { DoubleSigningGuard, MemoryStorage } from '../src/blocks/signing-guard.js';
+import { DoubleSigningGuard } from '../src/blocks/signing-guard.js';
+import { MemoryStorage } from '../src/core/memory-storage.js';
 import { Bytes } from '../src/core/bytes.js';
 import { ThresholdBlockParty } from '../src/network/threshold-block-party.js';
 import { AuthenticatedMesh } from '../src/peers/authenticated-mesh.js';

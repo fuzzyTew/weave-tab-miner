@@ -1,7 +1,7 @@
 // test/upload-budget.test.mjs — UploadBudget keeps a device's uploads under a cap that
 // survives a reload (a new budget over the same storage); by default for ever, and with a
 // window, only recent uploads count. Run: node test/upload-budget.test.mjs
-import { MemoryStorage } from '../src/blocks/signing-guard.js';
+import { MemoryStorage } from '../src/core/memory-storage.js';
 import { UploadBudget } from '../src/wallet/bundle.js';
 import { TestCase } from './test-case.mjs';
 

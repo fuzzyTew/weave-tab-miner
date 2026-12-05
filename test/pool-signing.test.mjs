@@ -8,7 +8,8 @@
 // Run: node test/pool-signing.test.mjs [fixtures directory]
 import { BlockVerifier } from '../src/blocks/block-verifier.js';
 import { BlockSigner } from '../src/blocks/signer.js';
-import { DoubleSigningGuard, MemoryStorage } from '../src/blocks/signing-guard.js';
+import { DoubleSigningGuard } from '../src/blocks/signing-guard.js';
+import { MemoryStorage } from '../src/core/memory-storage.js';
 import { Bytes } from '../src/core/bytes.js';
 import { Sha256 } from '../src/core/sha256.js';
 import { PoolLedger } from '../src/group/pool-ledger.js';

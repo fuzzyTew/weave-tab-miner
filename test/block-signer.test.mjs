@@ -6,7 +6,8 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { BlockSigner } from '../src/blocks/signer.js';
 import { BlockHash } from '../src/blocks/hash.js';
-import { DoubleSigningGuard, MemoryStorage } from '../src/blocks/signing-guard.js';
+import { DoubleSigningGuard } from '../src/blocks/signing-guard.js';
+import { MemoryStorage } from '../src/core/memory-storage.js';
 import { ArweaveWallet } from '../src/wallet/wallet.js';
 import { Bytes } from '../src/core/bytes.js';
 import { TestCase } from './test-case.mjs';

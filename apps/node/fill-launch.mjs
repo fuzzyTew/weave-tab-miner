@@ -9,7 +9,7 @@ import { TerminalPrompt } from './terminal-prompt.mjs';
 import { AccountBackup } from '../../src/group/account-backup.js';
 import { ArweaveWallet } from '../../src/wallet/wallet.js';
 import { UploadBudget } from '../../src/wallet/bundle.js';
-import { MemoryStorage } from '../../src/blocks/signing-guard.js';
+import { MemoryStorage } from '../../src/core/memory-storage.js';
 import { readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';

@@ -29,6 +29,7 @@ export * from './blocks/solution.js';
 export * from './blocks/transaction-picker.js';
 export * from './blocks/vdf-info.js';
 export * from './core/bytes.js';
+export * from './core/memory-storage.js';
 export * from './core/citations.js';
 export * from './core/constants.js';
 export * from './core/denomination.js';
