@@ -16,6 +16,21 @@ export class FillJob {
 
   static FOLDER = 'fill-jobs/';
 
+  /**
+   * The layout launchers used before jobs had folders (claims/slice-<n>.json,
+   * fill-reports/fill-<n>.json, writer fill-<n>), for a machine given no job by an older
+   * launcher: it then reports where that launcher looks.
+   */
+  static legacy(prefix = '') {
+    const job = new FillJob({ prefix, jobId: 'legacy' });
+    return Object.assign(job, {
+      claimKey: (slice) => `${prefix}claims/slice-${slice}.json`,
+      reportKey: (slice) => `${prefix}fill-reports/fill-${slice}.json`,
+      progressKey: (slice) => `${prefix}fill-reports/fill-${slice}.progress.json`,
+      writerFor: (slice) => `fill-${slice}`,
+    });
+  }
+
   /** An id from the time: sortable, and new for each launch. */
   static newId(now = Date.now()) {
     return now.toString(36);

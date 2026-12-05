@@ -37,6 +37,8 @@ class SliceClaimsTest extends TestCase {
     // A later job's claims and reports are its own: an earlier job's report does not finish it.
     const later = new SliceClaims({ bucket, job: new FillJob({ prefix: 'weave/', jobId: 'j2' }), sliceCount: 4, now: () => clock, sleep: async () => {}, random: () => 0.6 });
     this.report('a new job claims slices an earlier job finished', (await later.claim('next')) === 2);
+    const legacy = FillJob.legacy('weave/');
+    this.report('a machine given no job by an older launcher reports where that launcher looks', legacy.reportKey(0) === 'weave/fill-reports/fill-0.json' && legacy.claimKey(0) === 'weave/claims/slice-0.json' && legacy.writerFor(0) === 'fill-0');
     this.finish();
   }
 }

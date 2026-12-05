@@ -192,9 +192,9 @@ class ServerMiner {
     if (this.options.fillSlices === null) return true;
     const bucket = this.store?.places.find((place) => place.kind === 's3');
     if (!bucket) throw new Error('--fill-slices needs a bucket among the stores');
-    if (!this.options.fillJob) throw new Error('--fill-slices needs --fill-job, naming the launch the slices belong to');
     const sliceCount = Number(this.options.fillSlices);
-    this.fillJob = new FillJob({ prefix: bucket.store.prefix, jobId: this.options.fillJob });
+    // Without --fill-job (a launcher from before jobs), the old layout, so that launcher still sees the reports.
+    this.fillJob = this.options.fillJob ? new FillJob({ prefix: bucket.store.prefix, jobId: this.options.fillJob }) : FillJob.legacy(bucket.store.prefix);
     const slice = await new SliceClaims({ bucket: bucket.store.client, job: this.fillJob, sliceCount }).claim(hostname());
     if (slice === null) {
       console.log(`every one of the ${sliceCount} slices is done or held by another machine: nothing to fill`);
