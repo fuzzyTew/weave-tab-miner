@@ -23,15 +23,17 @@ export class ChunkFiller {
    * MiB) packs a position set's 1024 chunks with 32 entropies instead of 256; 0 for devices
    * short of memory. `runCollector` (RunCollector), where the store keeps runs of
    * consecutive chunks together: chunks wait until their run is whole, so each run is
-   * written in one request. The slower of fetching and packing sets the pace: a batch is
+   * written in one request. `pacer` (FetchPacer) sets how many chunks are fetched at once,
+   * finding the most that raise the rate and holding under a bandwidth cap; without one,
+   * `concurrency` at once. The slower of fetching and packing sets the pace: a batch is
    * fetched while the last packs, and no further ahead.
    */
   constructor({
     gateway, network = NetworkTarget.MAINNET, identity, entropySource, storage, save = async () => false,
-    concurrency = ChunkFiller.CONCURRENCY, batchSize = ChunkFiller.BATCH_SIZE, entropyCacheEntries = 32, runCollector = null,
+    concurrency = ChunkFiller.CONCURRENCY, pacer = null, batchSize = ChunkFiller.BATCH_SIZE, entropyCacheEntries = 32, runCollector = null,
     onProgress = () => {}, onSkip = () => {}, onPackProgress = () => {}, onBatchHeld = () => {},
   }) {
-    Object.assign(this, { gateway, network, identity, storage, save, concurrency, batchSize, runCollector, onProgress, onSkip, onPackProgress, onBatchHeld });
+    Object.assign(this, { gateway, network, identity, storage, save, concurrency, pacer, batchSize, runCollector, onProgress, onSkip, onPackProgress, onBatchHeld });
     this.entropySource = new EntropyCache({ source: entropySource, maxEntries: entropyCacheEntries });
   }
 
@@ -60,7 +62,7 @@ export class ChunkFiller {
    * arrived is packed. Resolves { held, aborted, lastProgress }.
    */
   async fill({ partitionNumber, partitionUpperBound, wanted, signal = new AbortController().signal, randomFraction = Math.random() }) {
-    const fetcher = new ChunkFetcher({ gateway: this.gateway, concurrency: this.concurrency });
+    const fetcher = new ChunkFetcher({ gateway: this.gateway, concurrency: this.concurrency, ...(this.pacer ? { pacer: this.pacer } : {}) });
     let held = 0;
     let lastProgress = null;
     const batches = fetcher.batches(this.positions(partitionNumber, partitionUpperBound, randomFraction), {

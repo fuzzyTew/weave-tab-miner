@@ -2,6 +2,7 @@
 // progress, a stop, and batches handed back as they fill so they can be packed and saved
 // without holding everything in memory.
 import { Bytes } from '../core/bytes.js';
+import { FetchPacer } from './fetch-pacer.js';
 import { Replica29Layout } from '../mining/packing.js';
 
 export class ChunkFetchProgress {
@@ -29,12 +30,13 @@ export class ChunkFetchProgress {
 
 export class ChunkFetcher {
   /**
-   * `concurrency` requests run at once; each asks a few sources in turn
-   * (ArweaveGateway.chunkJson). A chunk no source has is skipped and the next position
-   * taken in its place, so `wanted` chunks arrive if enough positions exist.
+   * `pacer` (a FetchPacer) says how many requests run at once and holds them under a
+   * bandwidth cap; a plain `concurrency` keeps that many. Each request asks a few sources
+   * in turn (ArweaveGateway.chunkJson). A chunk no source has is skipped and the next
+   * position taken in its place, so `wanted` chunks arrive if enough positions exist.
    */
-  constructor({ gateway, concurrency = 6 }) {
-    Object.assign(this, { gateway, concurrency });
+  constructor({ gateway, concurrency = 6, pacer = FetchPacer.fixed(concurrency) }) {
+    Object.assign(this, { gateway, pacer });
   }
 
   /**
@@ -55,14 +57,17 @@ export class ChunkFetcher {
       if (next.done) { positionsLeft = false; return; }
       const weaveByte = next.value;
       inFlight++;
+      this.pacer.started();
       // GET /chunk/{offset} answers the chunk holding byte offset - 1.
       this.gateway.chunkJson(weaveByte + 1n).then((reply) => {
         const bytes = Bytes.fromBase64Url(reply.chunk);
         ready.push({ bytes, endOffset: Replica29Layout.storedEndOffset(reply, weaveByte) });
         progress.fetched++;
         progress.bytes += bytes.length;
+        this.pacer.finished(bytes.length, true);
       }, (error) => {
         progress.skipped++;
+        this.pacer.finished(0, false);
         onSkip(weaveByte, error);
       }).finally(() => {
         inFlight--;
@@ -71,12 +76,21 @@ export class ChunkFetcher {
       });
     };
 
+    let heldMs = 0; // how long the cap holds the next start back
     for (;;) {
       const stopped = signal?.aborted || progress.fetched + inFlight >= wanted;
-      while (!stopped && positionsLeft && inFlight < this.concurrency && progress.fetched + inFlight < wanted) startOne();
+      heldMs = 0;
+      while (!stopped && positionsLeft && inFlight < this.pacer.concurrency && progress.fetched + inFlight < wanted) {
+        heldMs = this.pacer.waitMs();
+        if (heldMs > 0) break;
+        startOne();
+      }
       if (ready.length >= batchSize) { yield ready.splice(0, batchSize); continue; }
-      if (inFlight === 0 && (signal?.aborted || !positionsLeft || progress.fetched >= wanted)) break;
-      await new Promise((resolve) => { wake = resolve; });
+      if (inFlight === 0 && heldMs === 0 && (signal?.aborted || !positionsLeft || progress.fetched >= wanted)) break;
+      await new Promise((resolve) => {
+        wake = resolve;
+        if (heldMs > 0) setTimeout(notify, heldMs); // the cap's bucket refills: try again then
+      });
     }
     if (ready.length) yield ready.splice(0);
   }

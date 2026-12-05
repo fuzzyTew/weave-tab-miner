@@ -78,6 +78,7 @@ export * from './mining/storage-medium.js';
 export * from './mining/storage-sizing.js';
 export * from './mining/vdf.js';
 export * from './network/chunk-fetcher.js';
+export * from './network/fetch-pacer.js';
 export * from './network/chunk-filler.js';
 export * from './network/erlang-term.js';
 export * from './network/gateway.js';
