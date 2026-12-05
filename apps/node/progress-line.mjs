@@ -8,7 +8,10 @@ export class ProgressLine {
    * terminals understand too). Between readings it moves the count on at the last rate, so
    * the bar creeps rather than jumps; a new reading corrects it. Where `stream` is not a
    * terminal (a pipe, a file) it draws nothing and print() is a plain line. `width` is the
-   * bar's length in characters; `now` the clock.
+   * bar's length in characters; `now` the clock. The line is cut to one character less than
+   * the terminal is wide: a longer one wraps, and the carriage return then goes back only to
+   * its last row, so each redraw would leave a copy. The time left comes before the label, so
+   * a narrow terminal cuts the details first.
    */
   constructor({ stream = process.stdout, width = 30, now = () => Date.now() } = {}) {
     Object.assign(this, { stream, width, now });
@@ -40,7 +43,7 @@ export class ProgressLine {
     const filled = total ? Math.round((done / total) * this.width) : 0;
     const left = perSecond > 0 ? (total - done) / perSecond : Infinity;
     const eta = Number.isFinite(left) ? `, about ${ProgressLine.duration(left)} left` : '';
-    return `[${'#'.repeat(filled)}${'.'.repeat(this.width - filled)}] ${Math.floor(done).toLocaleString()} of ${total.toLocaleString()}${unit ? ` ${unit}` : ''}${label ? `, ${label}` : ''}${eta}`;
+    return `[${'#'.repeat(filled)}${'.'.repeat(this.width - filled)}] ${Math.floor(done).toLocaleString()} of ${total.toLocaleString()}${unit ? ` ${unit}` : ''}${eta}${label ? `, ${label}` : ''}`;
   }
 
   static duration(seconds) {
@@ -51,7 +54,8 @@ export class ProgressLine {
 
   draw() {
     if (!this.interactive || !this.reading) return;
-    this.stream.write(`\r\x1b[2K${this.text()}`);
+    // A stream that does not say its width (some Windows consoles) is taken as 80 columns.
+    this.stream.write(`\r\x1b[2K${this.text().slice(0, (this.stream.columns || 80) - 1)}`);
     this.drawn = true;
   }
 
