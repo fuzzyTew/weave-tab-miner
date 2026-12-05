@@ -25,6 +25,15 @@ class ProgressLineTest extends TestCase {
     meter.draw();
     this.report('it never creeps past the total', /4,000 of 4,000/.test(terminal.written.at(-1)));
 
+    meter.update({ done: 3000, total: 4000, perSecond: 10, unit: 'chunks' });
+    this.report('a reading below where it had crept to does not move it back', /4,000 of 4,000/.test(terminal.written.at(-1)), terminal.written.at(-1));
+    const listeners = {};
+    const resizable = { ...ProgressLineTest.stream(true), on: (event, handler) => { listeners[event] = handler; } };
+    resizable.write = (text) => resizable.written.push(text);
+    new ProgressLine({ stream: resizable, now: () => clock }).update({ done: 1, total: 2 });
+    listeners.resize();
+    this.report('on a resize the line starts afresh below', resizable.written.at(-2) === '\n' && resizable.written.at(-1).includes('1 of 2'));
+
     const narrow = { ...ProgressLineTest.stream(true), columns: 40 };
     narrow.write = (text) => narrow.written.push(text);
     new ProgressLine({ stream: narrow, width: 10, now: () => clock }).update({ done: 1, total: 4000, perSecond: 1, unit: 'chunks', label: 'a long label that would wrap' });

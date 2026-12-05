@@ -11,12 +11,21 @@ export class ProgressLine {
    * bar's length in characters; `now` the clock. The line is cut to one character less than
    * the terminal is wide: a longer one wraps, and the carriage return then goes back only to
    * its last row, so each redraw would leave a copy. The time left comes before the label, so
-   * a narrow terminal cuts the details first.
+   * a narrow terminal cuts the details first. The count shown never goes back: when a
+   * reading comes in below where the creeping had got to, the bar holds until it catches up.
+   * When the terminal is resized (Node's 'resize' event, on Windows too) the line starts
+   * afresh below, since the terminal may have rewrapped the old one.
    */
   constructor({ stream = process.stdout, width = 30, now = () => Date.now() } = {}) {
     Object.assign(this, { stream, width, now });
     this.reading = null; // { done, total, perSecond, at, label, unit }
+    this.shownDone = 0;
     this.drawn = false;
+    stream.on?.('resize', () => {
+      if (!this.interactive || !this.drawn) return;
+      this.stream.write('\n');
+      this.draw();
+    });
   }
 
   get interactive() {
@@ -25,14 +34,16 @@ export class ProgressLine {
 
   /** A new reading: `done` of `total` (in `unit`s), moving at `perSecond`; `label` follows the numbers. */
   update({ done, total, perSecond = 0, label = '', unit = '' }) {
+    if (total !== this.reading?.total) this.shownDone = 0;
     this.reading = { done, total, perSecond, label, unit, at: this.now() };
     this.draw();
   }
 
-  /** The count now, moved on from the last reading at its rate (never past the total). */
+  /** The count now, moved on from the last reading at its rate (never past the total, never below what was shown). */
   estimatedDone() {
     const { done, total, perSecond, at } = this.reading;
-    return Math.min(total, done + (perSecond * (this.now() - at)) / 1000);
+    this.shownDone = Math.max(this.shownDone, Math.min(total, done + (perSecond * (this.now() - at)) / 1000));
+    return this.shownDone;
   }
 
   /** The line as it would be drawn now. */
