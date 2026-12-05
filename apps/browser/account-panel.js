@@ -150,13 +150,14 @@ export class AccountPanel {
       : 'Saved without a passphrase: anyone with this file can act as you in the cloud and use your buckets\' keys, so keep it private (or type a passphrase and save again to seal it).');
   }
 
-  /** "Restore from passphrase": the newest sealed backup under the passphrase's ID, from Arweave. */
+  /** "Restore from passphrase": every sealed backup under the passphrase's ID, from Arweave, joined (AccountBackup.joined). */
   async restoreAccount() {
     const derived = await this.derivedFromPassphrase();
     if (!derived) return;
     try {
-      const newest = await this.accountBackup.fetchNewest(derived, this.gateway);
-      await this.installAccount(newest.account);
+      // Every backup found, joined: a gateway may not show the newest yet, and an older one may hold a bucket a later one lacks.
+      const backups = await this.accountBackup.fetchAll(derived, this.gateway);
+      await this.installAccount(AccountBackup.joined(backups));
     } catch (error) {
       this.setAccountStatus(`Not restored: ${error.message.split('\n')[0]}`);
     }
