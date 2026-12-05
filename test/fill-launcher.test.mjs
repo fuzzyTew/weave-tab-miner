@@ -150,6 +150,11 @@ class FillLauncherTest extends TestCase {
     bare.account = { memberKey: 'b'.repeat(64), keyShares: {}, buckets: [] };
     const typedBucket = bare.wanted({ store: 's3://other/weave', hosts: 'akash', address: null }, { AWS_ACCESS_KEY_ID: 'k2', AWS_SECRET_ACCESS_KEY: 's2', WEAVE_S3_ENDPOINT: 'https://s3.us-east-005.backblazeb2.com' });
     this.report('a bucket typed in, that the account lacks, is kept in the page\'s shape, so the page connects it too', typedBucket.changed && typedBucket.buckets[0]?.bucket === 'other' && typedBucket.buckets[0].keyId === 'k2' && typedBucket.buckets[0].region === 'us-east-005' && typedBucket.buckets[0].rememberKey);
+    const joinedAccount = AccountBackup.joined([
+      { account: { memberKey: 'm', buckets: [], fillLauncher: null } },
+      { account: { memberKey: 'old', buckets: [{ endpoint: 'e', bucket: 'b', prefix: 'weave', keyId: 'k', secret: 's' }], fillLauncher: { hosts: 'vast' } } },
+    ]);
+    this.report('backups are joined: the newest\'s fields, and every bucket any of them holds', joinedAccount.memberKey === 'm' && joinedAccount.buckets.length === 1 && joinedAccount.buckets[0].secret === 's' && joinedAccount.fillLauncher?.hosts === 'vast');
     this.report('a B2 endpoint names its region', S3Client.regionOf('https://s3.us-east-005.backblazeb2.com') === 'us-east-005' && S3Client.regionOf('https://acct.r2.cloudflarestorage.com') === 'auto');
     this.finish();
   }

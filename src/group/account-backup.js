@@ -92,25 +92,57 @@ export class AccountBackup {
    * which, when none is found or none opens.
    */
   async fetchNewest(derived, gateway) {
+    return (await this.fetchAll(derived, gateway))[0];
+  }
+
+  /**
+   * Every backup under `derived`'s ID that opens, newest first: [{ itemId, sealedAt,
+   * account }]. A gateway's search may miss a recent one (each indexes on its own), so a
+   * caller can join what several copies hold rather than trust the newest alone. Throws,
+   * saying what each gateway gave, when none is found or none opens.
+   */
+  async fetchAll(derived, gateway) {
     const ids = await gateway.taggedIds(AccountBackup.TAG, derived.id);
     if (!ids.length) throw new Error(`no backup is found under this passphrase's ID (check ${AccountBackup.checkOf(derived)}) by ${gateway.lastTaggedSearch?.answered ?? 'the'} gateway(s) asked: a typo, or a new backup not shown yet`);
-    const candidates = [];
+    const opened = [];
     const findings = [];
-    for (const id of ids) {
+    for (const itemId of ids) {
       // Every gateway's copy: one may answer with an error page or nothing yet, another with the data.
-      for (const answer of await gateway.dataBytesFromEach(id)) {
+      for (const answer of await gateway.dataBytesFromEach(itemId)) {
         const host = answer.gatewayUrl.replace(/^https?:\/\//, '');
         if (answer.error) {
-          findings.push(`${id.slice(0, 8)}… from ${host}: ${answer.error}`);
+          findings.push(`${itemId.slice(0, 8)}… from ${host}: ${answer.error}`);
           continue;
         }
-        candidates.push(answer.bytes);
-        findings.push(`${id.slice(0, 8)}… from ${host}: ${await this.explain(derived, answer.bytes)}`);
+        const backup = await this.open(derived, answer.bytes);
+        if (backup) {
+          opened.push({ itemId, ...backup });
+          break; // one good copy of an item is enough
+        }
+        findings.push(`${itemId.slice(0, 8)}… from ${host}: ${await this.explain(derived, answer.bytes)}`);
       }
     }
-    const newest = await this.newest(derived, candidates);
-    if (!newest) throw new Error(`backups were found under this passphrase's ID, but none opens with it:\n  ${findings.join('\n  ')}`);
-    return newest;
+    if (!opened.length) throw new Error(`backups were found under this passphrase's ID, but none opens with it:\n  ${findings.join('\n  ')}`);
+    return opened.sort((left, right) => right.sealedAt - left.sealedAt);
+  }
+
+  /**
+   * One account from several backups (newest first, as fetchAll gives them): the newest's
+   * fields, with every bucket any of them holds (the newest's settings for each, or the
+   * first with keys), since a gateway may not show the newest backup yet, and an older one
+   * may hold a bucket a later one lacks. Other tools' fields (fillLauncher) come from the
+   * newest that has them.
+   */
+  static joined(backups) {
+    const buckets = new Map(); // endpoint, bucket and folder -> settings
+    for (const { account } of backups) {
+      for (const settings of account.buckets ?? []) {
+        const name = `${settings.endpoint}|${settings.bucket}|${(settings.prefix ?? '').replace(/^\/+|\/+$/g, '')}`;
+        if (!buckets.has(name) || (!buckets.get(name).secret && settings.secret)) buckets.set(name, settings);
+      }
+    }
+    const fillLauncher = backups.map(({ account }) => account.fillLauncher).find(Boolean);
+    return { ...backups[0].account, buckets: [...buckets.values()], ...(fillLauncher ? { fillLauncher } : {}) };
   }
 
   /** Why `sealed` does or does not open with `derived`, in a few words (for a person finding out why a backup will not open). */
