@@ -97,6 +97,8 @@ class PageCheck extends TestCase {
 
     await page.reload();
     await this.waitForLog(page, 'ready:', 120000);
+    // "RandomX ready:" can be logged before the page restores its fields, so wait for the field itself (briefly).
+    await page.waitForFunction((expected) => document.getElementById('seedInput')?.value === expected, seed, { timeout: 10_000 }).catch(() => {});
     this.report('the seed list is remembered', (await page.inputValue('#seedInput')) === seed);
     await this.act(page, 'fill', '#addressInput', address);
     await this.act(page, 'click', '#addressButton');
