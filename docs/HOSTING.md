@@ -166,12 +166,16 @@ hours = partition_chunks / overall_rate / 3600           # 740 machine-hours as 
 hours_packing_bound = partition_chunks / pack_rate / 3600  # 132 if fetching keeps up
 dollars = {price: hours * price for price in (0.05, 0.10, 0.20)}   # $37, $74, $148
 dollars_packing_bound = {price: hours_packing_bound * price for price in (0.05, 0.10, 0.20)}  # $7, $13, $26
-account_upload_rate = 47 * 2**20 / 262_144               # 188 chunks/s: the B2 bench's runs, one account
-fewest_hours = partition_chunks / account_upload_rate / 3600  # 20 h however many machines
+requests_per_second = 500                                # B2's stated limit for one account
+run_bytes = 64 * 262_144                                 # one write holds a run of 64 chunks
+account_write_limit = requests_per_second * run_bytes    # about 8 GB/s: far past what machines send
 ```
 
-Machine-hours cost the same split over many machines; more machines only shorten the wall
-time, down to about 20 hours, where one B2 account's writes run out. Storing the partition
+Machine-hours cost the same split over many machines; more machines shorten the wall time.
+B2's limit is on requests (about 500 a second per account), and a run of 64 chunks goes up
+in one request, so the account is not what limits the wall time: the one-machine bench's 47
+MiB/s measured that machine, not B2. What limits it is the sources chunks are fetched from,
+and the machines' budget. Storing the partition
 in B2 then costs its storage price per TB-month for 3.6 TB (check the current price), and
 mining reads it by range (about $2 a month per partition, from the earlier bench).
 
