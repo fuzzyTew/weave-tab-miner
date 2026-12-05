@@ -430,6 +430,7 @@
         <label for="cloudName">Cloud name
           <input id="cloudName" type="text" value="public" autocomplete="off">
         </label>
+        <p class="stage-note">Meeting place: <code id="cloudMeetingPlace"></code>. Tabs meet only with both the same: this app's ID (so other apps' rooms never mix with ours), then the cloud name, which you may change to make a cloud of your own. How: <a href="https://github.com/dmotz/trystero" target="_blank" rel="noopener">Trystero</a> (its <code>joinRoom({ appId, password }, roomId)</code>) finds peers through <a href="https://github.com/nostr-protocol/nips" target="_blank" rel="noopener">Nostr</a> relays and links them by WebRTC; what the cloud's members say to each other is in <a href="https://github.com/fuzzyTew/weave-tab-miner/blob/main/docs/PROTOCOL.md" target="_blank" rel="noopener">the cloud's protocol</a>.</p>
         <div class="row">
           <button id="joinCloudButton" class="primary" type="button">Join</button>
           <button id="forgetMemberButton" type="button">Forget this tab's member key</button>

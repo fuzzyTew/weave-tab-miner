@@ -11,7 +11,7 @@ in [GROUP-MINING.md](GROUP-MINING.md); hosting is in [HOSTING.md](HOSTING.md).
   that browser (IndexedDB) or on that machine. Its id is the key's public key, in hex.
   The member key signs what the member says; it holds no money.
 - **Meeting.** Members of a cloud named `name` find each other through Nostr relays
-  (`TrysteroMesh`; the room is the cloud's name, which is also its password), then link
+  (`TrysteroMesh`; the meeting place is this app's ID, `fuzzytew.github.io/weave-tab-miner`, then the cloud's name, which is also its password: Trystero's `joinRoom({ appId, password }, roomId)`), then link
   directly over WebRTC. Members that cannot link directly reach each other through members
   that can, or through an optional cloud server (`RelayMesh`, `CloudServer`).
 - **Every message is signed** by its sender's member key and carries a sequence number,

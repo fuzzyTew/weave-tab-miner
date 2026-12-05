@@ -27,6 +27,12 @@ export class GroupPanel {
   static CLOUD_LOG = 'weave-tab-miner.cloud-log';
   /** This app's name among Trystero's users: rooms of the same name in other apps are other rooms. */
   static APP_ID = 'fuzzytew.github.io/weave-tab-miner';
+
+  /** Shows where the cloud named in the field meets (TrysteroMesh's meeting place), as the name is typed. */
+  showCloudMeetingPlace() {
+    const name = this.view.elements.cloudName.value.trim() || 'public';
+    this.view.setText('cloudMeetingPlace', TrysteroMesh.meetingPlaceText({ appId: GroupPanel.APP_ID, roomId: name }));
+  }
   static STATUS_EVERY_MS = 60_000;
   static LOG_EVERY_MS = 15_000;
 
@@ -84,6 +90,8 @@ export class GroupPanel {
     } catch {
       // nothing remembered
     }
+    this.showCloudMeetingPlace();
+    this.view.elements.cloudName.addEventListener('input', () => this.showCloudMeetingPlace());
   }
 
   async forgetMemberKey() {
