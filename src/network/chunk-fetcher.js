@@ -40,6 +40,11 @@ export class ChunkFetcher {
   }
 
   /** Whether a failed chunk request failed only because each source answered that it lacks the chunk (HTTP 4xx), not for want of an answer. */
+  /** Whether any source answered `error` (a request's error) with HTTP 429: asked too much. */
+  static isOverload(error) {
+    return /HTTP 429/.test(String(error?.message ?? ''));
+  }
+
   static isMissingEverywhere(error) {
     const reasons = String(error?.message ?? '').split('\n').slice(1).filter(Boolean);
     return reasons.length > 0 && reasons.every((reason) => /HTTP 4\d\d/.test(reason));
@@ -73,8 +78,10 @@ export class ChunkFetcher {
         this.pacer.finished(bytes.length, true);
       }, (error) => {
         progress.skipped++;
-        // A chunk every source said it lacks (the weave has holes) is no sign of overload; timeouts and refused connections are.
-        this.pacer.finished(0, ChunkFetcher.isMissingEverywhere(error));
+        // Only a source saying we ask too much (429) counts against asking more at once: holes and
+        // slow sources fail whatever the count (a gateway's 503 is mostly its own upstream timing
+        // out, seen live), and a crowded link shows as the rate falling.
+        this.pacer.finished(0, !ChunkFetcher.isOverload(error));
         onSkip(weaveByte, error);
       }).finally(() => {
         inFlight--;
@@ -84,21 +91,31 @@ export class ChunkFetcher {
     };
 
     let heldMs = 0; // how long the cap holds the next start back
+    let yielded = 0;
+    // Requests in flight count towards `wanted` only as often as requests have served so far:
+    // where most positions are holes, counting each as a chunk to come starved the end of a fill.
+    const expectedFromInFlight = () => {
+      const finished = progress.fetched + progress.skipped;
+      return inFlight * (finished ? progress.fetched / finished : 1);
+    };
     for (;;) {
-      const stopped = signal?.aborted || progress.fetched + inFlight >= wanted;
+      const stopped = signal?.aborted || progress.fetched + expectedFromInFlight() >= wanted;
       heldMs = 0;
-      while (!stopped && positionsLeft && inFlight < this.pacer.concurrency && progress.fetched + inFlight < wanted) {
+      while (!stopped && positionsLeft && inFlight < this.pacer.concurrency && progress.fetched + expectedFromInFlight() < wanted) {
         heldMs = this.pacer.waitMs();
         if (heldMs > 0) break;
         startOne();
       }
-      if (ready.length >= batchSize) { yield ready.splice(0, batchSize); continue; }
+      // Requests started on the odds can bring more than wanted: those beyond it are dropped.
+      if (yielded >= wanted) ready.length = 0;
+      if (ready.length >= batchSize) { const batch = ready.splice(0, Math.min(batchSize, wanted - yielded)); yielded += batch.length; yield batch; continue; }
+      if (yielded >= wanted) break;
       if (inFlight === 0 && heldMs === 0 && (signal?.aborted || !positionsLeft || progress.fetched >= wanted)) break;
       await new Promise((resolve) => {
         wake = resolve;
         if (heldMs > 0) setTimeout(notify, heldMs); // the cap's bucket refills: try again then
       });
     }
-    if (ready.length) yield ready.splice(0);
+    if (ready.length && yielded < wanted) yield ready.splice(0, wanted - yielded);
   }
 }

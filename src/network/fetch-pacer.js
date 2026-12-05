@@ -7,9 +7,13 @@ export class FetchPacer {
    * `fixed`, it stays at `startConcurrency`. Otherwise every `windowMs` it compares the
    * window's download rate with the last one's, a hill climb:
    *   - up by a quarter (at least one) while the rate rises and few requests fail;
-   *   - down by a quarter when the rate falls by a tenth or more, or a fifth of requests fail;
+   *   - down by a quarter when the rate falls by `fallFraction` or more, or a fifth of requests fail as overload
+   *     (finished's `ok` false: the caller decides what counts, e.g. 429);
    *   - unchanged otherwise.
-   * It stays between `minConcurrency` and `maxConcurrency`.
+   * It stays between `minConcurrency` and `maxConcurrency`. A window also waits for
+   * `roundsPerWindow` times `concurrency` requests to finish: where most requests are holes
+   * or time out, a few results make a rate mostly noise, and a hill climb on noise walks
+   * down (seen in test/fill-simulation.test.mjs: from 64 to 2 with nothing overloaded).
    *
    * `bytesPerSecondCap` (null: none) is a ceiling on the download rate: a token bucket
    * (bytes earned at the cap, up to `burstSeconds` of it) that each request spends
@@ -19,8 +23,8 @@ export class FetchPacer {
    * slow one gateway while another idles; ArweaveGateway's SourceRecord already spreads
    * them by load.
    */
-  constructor({ startConcurrency = 6, minConcurrency = 2, maxConcurrency = 64, fixed = false, bytesPerSecondCap = null, requestBytes = 256 * 1024, burstSeconds = 2, windowMs = 5_000, now = () => performance.now() } = {}) {
-    Object.assign(this, { minConcurrency, maxConcurrency, fixed, bytesPerSecondCap, requestBytes, burstSeconds, windowMs, now });
+  constructor({ startConcurrency = 6, minConcurrency = 2, maxConcurrency = 64, fixed = false, bytesPerSecondCap = null, requestBytes = 256 * 1024, burstSeconds = 2, windowMs = 5_000, roundsPerWindow = 3, fallFraction = 0.25, now = () => performance.now() } = {}) {
+    Object.assign(this, { minConcurrency, maxConcurrency, fixed, bytesPerSecondCap, requestBytes, burstSeconds, windowMs, roundsPerWindow, fallFraction, now });
     this.concurrency = fixed ? startConcurrency : Math.min(maxConcurrency, Math.max(minConcurrency, startConcurrency));
     this.window = { startedAt: now(), bytes: 0, done: 0, failed: 0 };
     this.lastRate = null;
@@ -53,10 +57,10 @@ export class FetchPacer {
     this.window.done++;
     if (!ok) this.window.failed++;
     const elapsed = this.now() - this.window.startedAt;
-    if (elapsed < this.windowMs || this.fixed) return;
+    if (elapsed < this.windowMs || this.window.done < this.roundsPerWindow * this.concurrency || this.fixed) return;
     const rate = (this.window.bytes / elapsed) * 1000;
     const failing = this.window.failed / this.window.done;
-    if (failing >= 0.2 || (this.lastRate !== null && rate < this.lastRate * 0.9)) {
+    if (failing >= 0.2 || (this.lastRate !== null && rate < this.lastRate * (1 - this.fallFraction))) {
       this.concurrency = Math.max(this.minConcurrency, Math.floor(this.concurrency * 0.75));
     } else if (this.lastRate === null || rate > this.lastRate * 1.02) {
       this.concurrency = Math.min(this.maxConcurrency, this.concurrency + Math.max(1, Math.floor(this.concurrency / 4)));

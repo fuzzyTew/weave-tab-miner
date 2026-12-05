@@ -45,9 +45,10 @@ class ChunkFetcherTest extends TestCase {
     const { batchSizes, chunks } = await this.collect(fetcher, positions, { wanted: 100, batchSize: 30, onSkip: () => skipped++, onProgress: (progress) => { lastProgress = progress; } });
     this.report('delivers exactly the chunks wanted', chunks.length === 100, `${chunks.length} chunks, ${skipped} skipped`);
     this.report('never more requests at once than allowed', gateway.mostInFlight <= 5, `at most ${gateway.mostInFlight}`);
-    this.report('skips missing chunks and takes others', skipped > 0 && gateway.requests === 100 + skipped, `${gateway.requests} requests`);
+    // Near the end it starts requests on the odds that some are missing, so a few more than needed may arrive (and are dropped).
+    this.report('skips missing chunks and takes others, asking few more than needed', skipped > 0 && gateway.requests >= 100 + skipped && gateway.requests <= 100 + skipped + 5, `${gateway.requests} requests, ${skipped} skipped`);
     this.report('hands back full batches, then the rest', batchSizes.slice(0, -1).every((size) => size === 30) && batchSizes.reduce((sum, size) => sum + size, 0) === 100, batchSizes.join(', '));
-    this.report('progress counts what arrived', lastProgress.fetched === 100 && lastProgress.bytes === 1600, `${lastProgress.fetched} chunks, ${lastProgress.bytes} bytes`);
+    this.report('progress counts what arrived', lastProgress.fetched >= 100 && lastProgress.bytes === lastProgress.fetched * 16, `${lastProgress.fetched} chunks, ${lastProgress.bytes} bytes`);
 
     const stopper = new AbortController();
     const stopGateway = new FakeGateway({ missingEvery: 1e9 });

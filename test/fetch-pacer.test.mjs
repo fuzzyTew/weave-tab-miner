@@ -9,7 +9,7 @@ import { TestCase } from './test-case.mjs';
 class FetchPacerTest extends TestCase {
   /** Feeds `pacer` one window at `bytesPerSecond`, `failedShare` of its requests failing. */
   static window(pacer, clock, bytesPerSecond, failedShare = 0) {
-    const requests = 20;
+    const requests = 64; // enough for a window at the bound (roundsPerWindow × 20)
     for (let request = 0; request < requests; request++) {
       clock.ms += pacer.windowMs / requests;
       const ok = request >= requests * failedShare;
@@ -21,15 +21,23 @@ class FetchPacerTest extends TestCase {
     const clock = { ms: 0 };
     const pacer = new FetchPacer({ startConcurrency: 6, maxConcurrency: 20, now: () => clock.ms });
     const seen = [];
+    // A window with too few results does not count: nothing changes until enough finish.
+    const sparseClock = { ms: 0 };
+    const sparse = new FetchPacer({ startConcurrency: 6, now: () => sparseClock.ms });
+    sparse.finished(1e6, true);
+    sparseClock.ms += sparse.windowMs;
+    sparse.finished(1e6, true);
+    this.report('a window with only a few results changes nothing', sparse.concurrency === 6 && sparse.lastRate === null);
     for (const rate of [1e6, 2e6, 3e6, 4e6]) {
       FetchPacerTest.window(pacer, clock, rate);
       seen.push(pacer.concurrency);
     }
     this.report('while the rate rises it keeps more requests in flight, up to its bound', seen.join() === '7,8,10,12', seen.join());
-    FetchPacerTest.window(pacer, clock, 3e6);
-    this.report('when the rate falls it backs off', pacer.concurrency === 9, `${pacer.concurrency}`);
-    FetchPacerTest.window(pacer, clock, 3.01e6);
-    this.report('when the rate holds it stays', pacer.concurrency === 9, `${pacer.concurrency}`);
+    FetchPacerTest.window(pacer, clock, 2.5e6);
+    this.report('when the rate falls by a quarter or more it backs off', pacer.concurrency === 9, `${pacer.concurrency}`);
+    FetchPacerTest.window(pacer, clock, 2.51e6);
+    FetchPacerTest.window(pacer, clock, 2.2e6);
+    this.report('when the rate holds or dips a little it stays', pacer.concurrency === 9, `${pacer.concurrency}`);
     FetchPacerTest.window(pacer, clock, 5e6, 0.3);
     this.report('when many requests fail it backs off even if the rate rose', pacer.concurrency === 6, `${pacer.concurrency}`);
     for (let window = 0; window < 20; window++) FetchPacerTest.window(pacer, clock, 1e6 * (window + 10));

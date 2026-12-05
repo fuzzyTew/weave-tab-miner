@@ -230,7 +230,8 @@ class ServerMiner {
     const fetchConcurrency = this.options.fetchConcurrency ?? (this.options.fillOnly ? 'auto' : String(ChunkFiller.CONCURRENCY));
     const bytesPerSecondCap = this.options.downloadCap ? Number(this.options.downloadCap) * 1e6 : null;
     this.fetchPacer = fetchConcurrency === 'auto'
-      ? new FetchPacer({ startConcurrency: ChunkFiller.CONCURRENCY, maxConcurrency: 64, bytesPerSecondCap })
+      // A fill starts at 16 at once: most of a request is waiting (on holes and slow sources), and the pacer finds the rest.
+      ? new FetchPacer({ startConcurrency: this.options.fillOnly ? 16 : ChunkFiller.CONCURRENCY, maxConcurrency: 64, bytesPerSecondCap })
       : new FetchPacer({ startConcurrency: Number(fetchConcurrency), fixed: true, bytesPerSecondCap });
     // Holes earlier fills found in this partition are skipped, and new ones added (a bucket's own record: WeaveHoles).
     const bucket = this.fillBucket;
