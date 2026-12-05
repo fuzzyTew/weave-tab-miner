@@ -56,6 +56,7 @@ class VdfRelayTest extends TestCase {
     await pools['reaches-server'].poll(-1);
     await VdfRelayTest.settle();
     const first = await pools.blocked.poll(-1);
+    this.report('the relay knows who relays to it, and that the server tab shares', relays.blocked.relayingMembers().has('reaches-server') && relays['reaches-server'].sharingNow && !relays.blocked.sharingNow);
     this.report('a blocked tab mines on the step a member relayed', first.newest.stepNumber === 1000 && first.newestFrom === 'relay:reaches-server');
 
     // The server moves on 30 steps; the blocked tab is behind, so it asks the member for the whole session.

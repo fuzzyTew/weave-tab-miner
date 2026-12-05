@@ -26,6 +26,7 @@ export class VdfRelay {
     this.answers = new Map(); // request id -> resolve, for sessions asked of a member
     this.nextRequestId = 1;
     this.sharedStep = -1;
+    this.sharedAt = -Infinity;
     this.transport = null;
     this.transportMembers = '';
   }
@@ -48,6 +49,7 @@ export class VdfRelay {
   share(update) {
     if (!update?.body || update.stepNumber <= this.sharedStep) return;
     this.sharedStep = update.stepNumber;
+    this.sharedAt = this.now();
     this.channel().send({ to: null, payload: { update: Bytes.toBase64Url(update.body) } });
   }
 
@@ -91,6 +93,16 @@ export class VdfRelay {
       });
       this.reply(memberId, { wantSession: requestId });
     });
+  }
+
+  /** Members whose steps arrived within staleMs: those relaying to this tab now. */
+  relayingMembers() {
+    return new Set([...this.newestFrom].filter(([, { at }]) => this.now() - at <= this.staleMs).map(([memberId]) => memberId));
+  }
+
+  /** Whether this tab shared its servers' steps within staleMs. */
+  get sharingNow() {
+    return this.now() - this.sharedAt <= this.staleMs;
   }
 
   /** Stops taking steps from a member (one whose step failed a check). */
