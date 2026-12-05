@@ -1,7 +1,8 @@
 // apps/browser/sources-panel.js — Finding, testing and choosing gateways, nodes and VDF servers.
 // Its methods are mixed into BrowserNodeApp (see app.js), so `this` is the app.
 import { VdfSession } from '../../src/mining/vdf.js';
-import { PeerAccess, PeerDirectory, GatewayDirectory, SourceTester } from '../../src/network/peers.js';
+import { PeerAccess, SourceTester } from '../../src/network/peers.js';
+import { ArweaveSources } from '../../src/network/arweave-sources.js';
 import { VdfServerClient } from '../../src/network/vdf-client.js';
 import { BundledResources } from './resources.js';
 import { PageView } from './page-view.js';
@@ -9,40 +10,27 @@ import { PageView } from './page-view.js';
 export class SourcesPanel {
   // ---- network ----
 
+  /** How this page reaches Arweave beyond its first gateways (ArweaveSources, as the Node tools do). */
+  get arweaveSources() {
+    this.arweaveSourcesState ??= new ArweaveSources({ gateway: this.gateway, peersBlocked: () => PeerAccess.blockedReason(), log: (message) => this.view.log(message, 'warn') });
+    return this.arweaveSourcesState;
+  }
+
   /**
-   * More gateways from an ar.io gateway's registry, then, where this page may reach them,
-   * Arweave nodes to try first. Gateways stay the fallback either way.
+   * More gateways from ar.io's registry, then, where this page may reach them, Arweave
+   * nodes to try first. Gateways stay the fallback either way.
    */
   async findPeers() {
-    this.view.setText('peerStatus', 'Asking ar.io for more gateways…');
-    let nodeUrls = [];
-    try {
-      const found = await new GatewayDirectory({ log: (message) => this.view.log(message, 'warn') }).discover();
-      this.gateway.addGateways(found.gatewayUrls);
-      nodeUrls = found.nodeUrls;
-      this.view.log(`ar.io listed ${found.gatewayUrls.length} more gateways and ${nodeUrls.length} Arweave nodes`, 'good');
-    } catch (error) {
-      this.view.log(`could not get the ar.io gateway list: ${error.message.split('\n')[0]}`, 'warn');
-    }
-    const gatewayCount = this.gateway.fallbackUrls.length;
-
-    const blocked = PeerAccess.blockedReason();
-    if (blocked) {
-      this.view.setText('peerStatus', `Using ${gatewayCount} gateways, not nodes directly: ${blocked}. A downloaded copy, opened from disk, can reach nodes.`);
-      this.view.log(`peers unavailable, using gateways: ${blocked}`, 'warn');
+    this.view.setText('peerStatus', 'Asking ar.io for more gateways, then probing Arweave nodes…');
+    const found = await this.arweaveSources.widen();
+    this.peerUrls = found.peerUrls;
+    if (found.blocked) {
+      this.view.setText('peerStatus', `Using ${found.gatewayCount} gateways, not nodes directly: ${found.blocked}. A downloaded copy, opened from disk, can reach nodes.`);
       return;
     }
-    this.view.setText('peerStatus', `Using ${gatewayCount} gateways; probing Arweave nodes…`);
-    try {
-      this.peerUrls = await new PeerDirectory({ gateway: this.gateway, log: (message) => this.view.log(message, 'warn') }).discover(nodeUrls);
-      this.gateway.preferPeers(this.peerUrls);
-      this.view.setText('peerStatus', this.peerUrls.length
-        ? `${this.peerUrls.length} nodes answered and are tried first: ${this.peerUrls.join(', ')}. ${gatewayCount} gateways remain the fallback.`
-        : `No node answered, so requests go to ${gatewayCount} gateways.`);
-    } catch (error) {
-      this.view.setText('peerStatus', `Could not get a node list; using ${gatewayCount} gateways.`);
-      this.view.log(error.message.split('\n')[0], 'error');
-    }
+    this.view.setText('peerStatus', found.peerUrls.length
+      ? `${found.peerUrls.length} nodes answered and are tried first: ${found.peerUrls.join(', ')}. ${found.gatewayCount} gateways remain the fallback.`
+      : `No node answered, so requests go to ${found.gatewayCount} gateways.`);
   }
 
   // ---- a person's own sources ----

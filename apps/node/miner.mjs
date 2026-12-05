@@ -321,7 +321,7 @@ class ServerMiner {
 
   /** Arweave nodes to read state from and post to: those gateways' peers that answer, then the gathered list (ArweaveSources). */
   async findNodes() {
-    this.nodeUrls = await this.sources.widen();
+    this.nodeUrls = (await this.sources.widen()).nodeUrls;
   }
 
   /** How this miner reaches Arweave: its gateway, widened to ar.io's gateways and their peers when needed. */
