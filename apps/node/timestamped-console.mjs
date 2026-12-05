@@ -5,11 +5,18 @@ export class TimestampedConsole {
   /**
    * Replaces `console`'s log, warn and error so each line starts with the UTC time
    * (HH:MM:SS), and keeps the newest `keepLines` lines (recent(): what a launcher shows
-   * of a machine's log). `now` is the clock. install() does it; restore() undoes it.
+   * of a machine's log) and the first `keepFirstLines` (first(): how it started, which a
+   * busy log would otherwise push out before a launcher next looks), and all of it up to
+   * `keepAllBytes` (all(): the whole log, for a machine to save before it is destroyed).
+   * `now` is the clock. install() does it; restore() undoes it.
    */
-  constructor({ target = console, keepLines = 40, now = () => new Date() } = {}) {
-    Object.assign(this, { target, keepLines, now });
+  constructor({ target = console, keepLines = 40, keepFirstLines = 20, keepAllBytes = 32 * 2 ** 20, now = () => new Date() } = {}) {
+    Object.assign(this, { target, keepLines, keepFirstLines, keepAllBytes, now });
     this.lines = [];
+    this.firstLines = [];
+    this.allLines = [];
+    this.allBytes = 0;
+    this.cutAt = null; // the time the whole log grew past keepAllBytes and stopped being kept
     this.originals = null;
   }
 
@@ -25,6 +32,11 @@ export class TimestampedConsole {
         const text = parts.map((part) => (typeof part === 'string' ? part : String(part?.stack ?? part))).join(' ').replace(/^\n+/, '');
         const stamped = text.split('\n').map((line) => this.stamp(line)).join('\n');
         this.lines.push(...stamped.split('\n'));
+        if (this.allBytes + stamped.length < this.keepAllBytes) {
+          this.allLines.push(stamped);
+          this.allBytes += stamped.length + 1;
+        } else this.cutAt ??= this.now().toISOString();
+        if (this.firstLines.length < this.keepFirstLines) this.firstLines.push(...stamped.split('\n').slice(0, this.keepFirstLines - this.firstLines.length));
         if (this.lines.length > this.keepLines) this.lines.splice(0, this.lines.length - this.keepLines);
         original.call(this.target, stamped);
       };
@@ -34,6 +46,16 @@ export class TimestampedConsole {
 
   restore() {
     if (this.originals) Object.assign(this.target, this.originals);
+  }
+
+  /** Everything printed, as text (said where it was cut, past keepAllBytes). */
+  all() {
+    return `${this.allLines.join('\n')}\n${this.cutAt ? `(the log was cut here at ${this.cutAt}: over ${this.keepAllBytes} bytes)\n` : ''}`;
+  }
+
+  /** The first lines printed. */
+  first() {
+    return [...this.firstLines];
   }
 
   /** The newest lines printed, oldest first. */

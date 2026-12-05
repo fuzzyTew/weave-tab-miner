@@ -16,6 +16,13 @@ class TimestampedConsoleTest extends TestCase {
     stamped.restore();
     target.log('plain');
     this.report('restore() puts the console back', printed.at(-1) === 'plain');
+    // The first lines stay, however many come after.
+    const busy = new TimestampedConsole({ target: { log() {}, warn() {}, error() {} }, keepLines: 3, keepFirstLines: 2, now: () => new Date('2026-12-05T18:00:00Z') }).install();
+    for (let line = 0; line < 10; line++) busy.target.log(`line ${line}`);
+    this.report('the first lines are kept apart from the newest', busy.first().join() === '18:00:00 line 0,18:00:00 line 1' && busy.recent().join() === '18:00:00 line 7,18:00:00 line 8,18:00:00 line 9', `${busy.first().join()} | ${busy.recent().join()}`);
+    const whole = new TimestampedConsole({ target: { log() {}, warn() {}, error() {} }, keepLines: 2, keepAllBytes: 60, now: () => new Date('2026-12-05T18:00:00Z') }).install();
+    for (let line = 0; line < 6; line++) whole.target.log(`line ${line}`);
+    this.report('the whole log is kept up to its cap, and says where it was cut', whole.all().startsWith('18:00:00 line 0\n18:00:00 line 1\n') && /cut here at/.test(whole.all()) && !whole.all().includes('line 5'), JSON.stringify(whole.all()));
     this.finish();
   }
 }
