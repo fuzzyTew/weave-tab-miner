@@ -5,7 +5,9 @@ export class FillJob {
   /**
    * A fill job `jobId` (letters, digits, - and _: the launch time in base 36 by default)
    * under `prefix`: claims at fill-jobs/<job>/claims/slice-<n>.json, reports at
-   * fill-jobs/<job>/reports/slice-<n>.json (and .progress.json while it works), and each
+   * fill-jobs/<job>/reports/slice-<n>.json (and .progress.json while it works), each
+   * machine's whole log at fill-jobs/<job>/logs/slice-<n>.log (saved before it ends, since
+   * the machine and its disk go when it is destroyed), and each
    * slice's machine writes its index pages as writer <job>-<n>, so no two machines of any
    * two jobs share a writer name (a writer's pages are its own).
    */
@@ -27,6 +29,7 @@ export class FillJob {
       claimKey: (slice) => `${prefix}claims/slice-${slice}.json`,
       reportKey: (slice) => `${prefix}fill-reports/fill-${slice}.json`,
       progressKey: (slice) => `${prefix}fill-reports/fill-${slice}.progress.json`,
+      logKey: (slice) => `${prefix}fill-reports/fill-${slice}.log`,
       writerFor: (slice) => `fill-${slice}`,
     });
   }
@@ -50,6 +53,10 @@ export class FillJob {
 
   progressKey(slice) {
     return `${this.folder}reports/slice-${slice}.progress.json`;
+  }
+
+  logKey(slice) {
+    return `${this.folder}logs/slice-${slice}.log`;
   }
 
   writerFor(slice) {
