@@ -1,0 +1,44 @@
+// test/weave-holes.test.mjs — WeaveHoles over a stand-in bucket: two machines' holes are saved
+// in their own files and a later fill joins them, and ChunkFiller.notHeld skips known holes as
+// it skips held chunks. Run: node test/weave-holes.test.mjs
+import { WeaveHoles } from '../src/storage/weave-holes.js';
+import { ChunkFiller } from '../src/network/chunk-filler.js';
+import { TestCase } from './test-case.mjs';
+
+class WeaveHolesTest extends TestCase {
+  /** A bucket in memory with list, get and put. */
+  static bucket() {
+    const objects = new Map();
+    return {
+      objects,
+      list: async ({ prefix }) => ({ keys: [...objects.keys()].filter((key) => key.startsWith(prefix)) }),
+      get: async (key) => objects.get(key) ?? null,
+      put: async (key, bytes) => { objects.set(key, bytes); },
+    };
+  }
+
+  async run() {
+    const bucket = WeaveHolesTest.bucket();
+    const holesOf = (writer, partition = 3) => new WeaveHoles({ bucket, prefix: 'weave/', partition, writer });
+    const first = holesOf('j1-0');
+    const second = holesOf('j1-1');
+    first.add(100n);
+    first.add('200');
+    second.add(300);
+    await Promise.all([first.save(), second.save()]);
+    this.report('each machine saves its own file', bucket.objects.size === 2, [...bucket.objects.keys()].join());
+
+    const later = holesOf('j2-0');
+    this.report('a later fill joins every machine\'s holes', (await later.load()) === 3 && later.has(100) && later.has(300n));
+    this.report('another partition\'s holes are its own', (await holesOf('j2-0', 4).load()) === 0);
+    await later.save();
+    this.report('a fill that found none writes nothing', bucket.objects.size === 2);
+
+    const held = { keyForByte: (weaveByte) => (weaveByte === 400 ? 'run-0' : null) };
+    const left = [...ChunkFiller.notHeld([100, 250, 300, 400, 500], held, later)];
+    this.report('the filler skips held chunks and known holes', left.join() === '250,500', left.join());
+    this.finish();
+  }
+}
+
+await new WeaveHolesTest().run();

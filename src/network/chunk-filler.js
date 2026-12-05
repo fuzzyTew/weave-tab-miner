@@ -25,15 +25,16 @@ export class ChunkFiller {
    * consecutive chunks together: chunks wait until their run is whole, so each run is
    * written in one request. `pacer` (FetchPacer) sets how many chunks are fetched at once,
    * finding the most that raise the rate and holding under a bandwidth cap; without one,
-   * `concurrency` at once. The slower of fetching and packing sets the pace: a batch is
+   * `concurrency` at once. `knownHoles` (anything with has(weaveByte): WeaveHoles) are
+   * positions no source has, skipped without asking. The slower of fetching and packing sets the pace: a batch is
    * fetched while the last packs, and no further ahead.
    */
   constructor({
     gateway, network = NetworkTarget.MAINNET, identity, entropySource, storage, save = async () => false,
-    concurrency = ChunkFiller.CONCURRENCY, pacer = null, batchSize = ChunkFiller.BATCH_SIZE, entropyCacheEntries = 32, runCollector = null,
+    concurrency = ChunkFiller.CONCURRENCY, pacer = null, knownHoles = null, batchSize = ChunkFiller.BATCH_SIZE, entropyCacheEntries = 32, runCollector = null,
     onProgress = () => {}, onSkip = () => {}, onPackProgress = () => {}, onBatchHeld = () => {},
   }) {
-    Object.assign(this, { gateway, network, identity, storage, save, concurrency, pacer, batchSize, runCollector, onProgress, onSkip, onPackProgress, onBatchHeld });
+    Object.assign(this, { gateway, network, identity, storage, save, concurrency, pacer, knownHoles, batchSize, runCollector, onProgress, onSkip, onPackProgress, onBatchHeld });
     this.entropySource = new EntropyCache({ source: entropySource, maxEntries: entropyCacheEntries });
   }
 
@@ -53,12 +54,15 @@ export class ChunkFiller {
     const step = (this.runCollector?.runBuckets ?? 1) * ConsensusConstants.DATA_CHUNK_SIZE;
     const firstByte = partitionStart + BigInt(Math.floor(randomFraction * Number(ConsensusConstants.entropySectorSize) / step) * step);
     const positions = this.network.chunkPositions(partitionStart, Replica29Layout.entropySharingPositions(firstByte, partitionUpperBound), ConsensusConstants.DATA_CHUNK_SIZE);
-    return ChunkFiller.notHeld(positions, this.storage);
+    return ChunkFiller.notHeld(positions, this.storage, this.knownHoles);
   }
 
-  /** `positions` without those whose chunk `storage` holds already, so a fill run again adds chunks rather than fetching the same ones. */
-  static *notHeld(positions, storage) {
-    for (const weaveByte of positions) if (storage.keyForByte(weaveByte) === null) yield weaveByte;
+  /**
+   * `positions` without those whose chunk `storage` holds already, so a fill run again adds
+   * chunks rather than fetching the same ones, nor those `holes` knows no source has.
+   */
+  static *notHeld(positions, storage, holes = null) {
+    for (const weaveByte of positions) if (storage.keyForByte(weaveByte) === null && !holes?.has(weaveByte)) yield weaveByte;
   }
 
   /**
