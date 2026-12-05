@@ -149,6 +149,32 @@ node apps/node/fill-launcher.mjs --store s3://<bucket>/weave --address <address>
 The bucket key travels in each machine's start script, which its host can read: use a key
 limited to this one bucket. 4000 chunks is about 1 GB, inside B2's free 10 GB.
 
+**Measured (Dec 4, 2026), one Vast.ai machine** (Ryzen 9 5900X, 24 threads, about 900 Mbps
+each way): 4000 chunks of partition 65 in 776 s, packing 139 s of it, the bucket upload about
+5 MB/s with no failures; it destroyed itself and cost $0.01. Fetching, 6 chunks at a time from
+two gateways, took the rest: the bottleneck. Fills now fetch 32 at a time over every gateway
+ar.io lists and their peers (`--fetch-concurrency`); the next run measures what that gains.
+
+What a partition (3.6 TB, 13.7 million chunks) costs in machine time, by these numbers:
+
+```python
+partition_chunks = 3_600_000_000_000 // 262_144          # 13,732,910
+fetch_rate = 4000 / (776.24 - 138.64)                    # 6.3 chunks/s, 6 fetches at once
+pack_rate = 4000 / 138.64                                # 28.9 chunks/s on 24 threads
+overall_rate = 4000 / 776.24                             # 5.2 chunks/s as measured
+hours = partition_chunks / overall_rate / 3600           # 740 machine-hours as measured
+hours_packing_bound = partition_chunks / pack_rate / 3600  # 132 if fetching keeps up
+dollars = {price: hours * price for price in (0.05, 0.10, 0.20)}   # $37, $74, $148
+dollars_packing_bound = {price: hours_packing_bound * price for price in (0.05, 0.10, 0.20)}  # $7, $13, $26
+account_upload_rate = 47 * 2**20 / 262_144               # 188 chunks/s: the B2 bench's runs, one account
+fewest_hours = partition_chunks / account_upload_rate / 3600  # 20 h however many machines
+```
+
+Machine-hours cost the same split over many machines; more machines only shorten the wall
+time, down to about 20 hours, where one B2 account's writes run out. Storing the partition
+in B2 then costs its storage price per TB-month for 3.6 TB (check the current price), and
+mining reads it by range (about $2 a month per partition, from the earlier bench).
+
 **Then compact once**, from any machine: `node apps/node/bucket-compact.mjs
 "s3://<bucket>/weave"` turns runs of 64 consecutive chunks into one object each, so mining
 reads a recall range in one request (two a step per partition) instead of ten.
