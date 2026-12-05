@@ -42,10 +42,14 @@ export class FillMachineScript {
   static build({ repoUrl, ref, store, address, plan, job, maxHours, env, runBufferGib, afterwards, fetchConcurrency = 'auto', downloadCap = null }) {
     const quote = (value) => `'${String(value).replaceAll("'", "'\\''")}'`;
     const exports = Object.entries(env).map(([name, value]) => `export ${name}=${quote(value)}`).join('\n');
+    // Nothing is quietened: what each step prints goes to the instance's log (the provider's
+    // console shows it), and the fill's own output to /root/fill.log as well.
     return [
       exports,
-      `git init -q /w && cd /w && git fetch -q --depth 1 ${quote(repoUrl)} ${quote(ref)} && git checkout -q FETCH_HEAD`,
-      `timeout ${Math.round(maxHours * 3600)} node apps/node/miner.mjs --address ${quote(address)} --partition ${plan.partition} --chunks ${plan.chunksPerMachine} --fill-only --fill-slices ${plan.machines} --fill-job ${job.jobId} --fetch-concurrency ${fetchConcurrency}${downloadCap ? ` --download-cap ${downloadCap}` : ''} --run-buffer ${runBufferGib} --store ${quote(store)} > /root/fill.log 2>&1`,
+      'echo "fill machine starting at $(date -u)"',
+      `git init /w && cd /w && git fetch --depth 1 ${quote(repoUrl)} ${quote(ref)} && git checkout FETCH_HEAD && git log -1 --format='code at %H'`,
+      `timeout ${Math.round(maxHours * 3600)} node apps/node/miner.mjs --address ${quote(address)} --partition ${plan.partition} --chunks ${plan.chunksPerMachine} --fill-only --fill-slices ${plan.machines} --fill-job ${job.jobId} --fetch-concurrency ${fetchConcurrency}${downloadCap ? ` --download-cap ${downloadCap}` : ''} --run-buffer ${runBufferGib} --store ${quote(store)} 2>&1 | tee /root/fill.log`,
+      'echo "fill ended at $(date -u) with status ${PIPESTATUS[0]}"',
       afterwards,
     ].join('\n');
   }
@@ -65,7 +69,8 @@ export class VastHosts {
   }
 
   name = 'Vast.ai';
-  afterwards = 'curl -s -X DELETE -H "Authorization: Bearer $CONTAINER_API_KEY" "https://console.vast.ai/api/v0/instances/$CONTAINER_ID/"';
+  // Says if Vast.ai gave the container no key or id to end itself with (then the launcher's own watch ends it).
+  afterwards = 'if [ -z "$CONTAINER_API_KEY" ] || [ -z "$CONTAINER_ID" ]; then echo "no CONTAINER_API_KEY or CONTAINER_ID here: cannot end itself"; else curl -sS -X DELETE -H "Authorization: Bearer $CONTAINER_API_KEY" "https://console.vast.ai/api/v0/instances/$CONTAINER_ID/"; echo " (asked Vast.ai to end this instance)"; fi';
 
   /** What renting `plan` would take, for the person to approve: { lines, dollarsPerHour, dollarsCap } over `maxHours`. */
   async offer(plan, maxHours) {
