@@ -14,6 +14,9 @@ export class TrysteroMesh {
    * in Node) pass through to Trystero; `maxReceiveBytes` is raised to 8 MiB, since a
    * block request carries the block's chunks (about half a megabyte).
    *
+   * `meetingPlace` ({ appId, roomId }) is where it meets peers: two meshes find each other
+   * only with both the same.
+   *
    * Peers are named by member id (`selfId`, this member's public key in hex): each peer,
    * on meeting another, says once which member it is, and only after that is it a peer
    * here. That claim is checked by AuthenticatedMesh above, whose signatures it cannot
@@ -22,8 +25,14 @@ export class TrysteroMesh {
    * deliveries either (they would be sealed, but the member would stop hearing). Messages ride one
    * Trystero action, which chunks large ones itself.
    */
+  /** Where Trystero meets peers: `appId`, then `roomId` (each app's rooms are its own). */
+  static meetingPlaceText({ appId, roomId }) {
+    return `${appId} → ${roomId}`;
+  }
+
   constructor({ joinRoom, appId, roomId, selfId, password = undefined, relayUrls = undefined, rtcConfig = undefined, use = undefined, rtcPolyfill = undefined, maxReceiveBytes = 8 * 2 ** 20 }) {
     this.selfId = selfId;
+    this.meetingPlace = { appId, roomId };
     const relayConfig = relayUrls ? { urls: relayUrls } : undefined;
     const config = Object.fromEntries(Object.entries({ appId, password, relayConfig, rtcConfig, use, rtcPolyfill, maxReceiveBytes, identity: 'none' }).filter(([, value]) => value !== undefined));
     this.room = joinRoom(config, roomId);
