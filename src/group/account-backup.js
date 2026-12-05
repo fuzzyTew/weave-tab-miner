@@ -103,7 +103,12 @@ export class AccountBackup {
    */
   async fetchAll(derived, gateway) {
     const ids = await gateway.taggedIds(AccountBackup.TAG, derived.id);
-    if (!ids.length) throw new Error(`no backup is found under this passphrase's ID (check ${AccountBackup.checkOf(derived)}) by ${gateway.lastTaggedSearch?.answered ?? 'the'} gateway(s) asked: a typo, or a new backup not shown yet`);
+    if (!ids.length) {
+      // Which gateways searched and found nothing, and why the rest did not answer (refused, GraphQL down), so a blocked network shows plainly.
+      const search = gateway.lastTaggedSearch;
+      const failed = search?.failures?.length ? `; ${search.failures.length} did not answer:\n  ${search.failures.join('\n  ')}` : '';
+      throw new Error(`no backup is found under this passphrase's ID (check ${AccountBackup.checkOf(derived)}): ${search?.answered ?? 'the'} of ${search?.asked ?? 'the'} gateway(s) asked searched and found none (a typo, or a new backup not indexed by them yet)${failed}`);
+    }
     const opened = [];
     const findings = [];
     for (const itemId of ids) {
