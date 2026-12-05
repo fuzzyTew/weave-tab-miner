@@ -55,6 +55,48 @@ export class Replica29Layout {
   }
 
   /**
+   * Where a chunk sits in the node's footprint record (arweave_lib_footprint.erl): its
+   * entropy `partition`, its `footprint` (the bucket position within a sector, shared by
+   * the 1024 chunks at that position in every sector, which share their entropies), and its
+   * `position` in the footprint (its sector). Numbers, for building request paths.
+   */
+  static footprintLocation(absoluteEndOffset) {
+    // The node counts from the partition's start in whole chunks below the padded end (get_footprint_offset),
+    // not from the absolute bucket grid partitionOffset() uses: the partition size is not a whole number of chunks.
+    const partition = Replica29Layout.entropyPartition(absoluteEndOffset);
+    const chunkIndex = (Replica29Layout.paddedEndOffset(absoluteEndOffset) - partition * ConsensusConstants.PARTITION_SIZE) / BigInt(ConsensusConstants.DATA_CHUNK_SIZE) - 1n;
+    const footprintsPerPartition = ConsensusConstants.REPLICA_2_9_ENTROPY_COUNT / BigInt(ConsensusConstants.SUB_CHUNK_COUNT);
+    return {
+      partition: Number(partition),
+      footprint: Number(chunkIndex % footprintsPerPartition),
+      position: Number(chunkIndex / footprintsPerPartition),
+    };
+  }
+
+  /**
+   * The positions (sectors) of `footprint` in `partition` that a node's GET
+   * /footprints/{partition}/{footprint} answer lists: its intervals are footprint record
+   * offsets, ["start", "end"] with start excluded and end included, numbered
+   * partition * chunksPerPartition + footprint * 1024 + position + 1. Positions outside
+   * the footprint are ignored.
+   */
+  static footprintPositions(intervals, partition, footprint) {
+    const footprintSize = BigInt(ConsensusConstants.subChunksPerEntropy);
+    // A partition's chunks padded up to whole footprints (get_chunks_per_partition).
+    const chunksPerPartition = (ConsensusConstants.PARTITION_SIZE + BigInt(ConsensusConstants.DATA_CHUNK_SIZE) * footprintSize - 1n)
+      / (BigInt(ConsensusConstants.DATA_CHUNK_SIZE) * footprintSize) * footprintSize;
+    const firstOffset = BigInt(partition) * chunksPerPartition + BigInt(footprint) * footprintSize + 1n;
+    const positions = new Set();
+    for (const [start, end] of intervals) {
+      for (let recordOffset = BigInt(start) + 1n; recordOffset <= BigInt(end); recordOffset++) {
+        const position = recordOffset - firstOffset;
+        if (position >= 0n && position < footprintSize) positions.add(Number(position));
+      }
+    }
+    return positions;
+  }
+
+  /**
    * Weave bytes, one per sector, whose chunks all sit at the same bucket position as the
    * chunk holding `firstByte`. Such chunks share all 32 of their entropies, so packing
    * `count` of them costs the same 32 entropies as packing one (up to 1024 per partition).
