@@ -14,6 +14,7 @@ class WeaveHolesTest extends TestCase {
       list: async ({ prefix }) => ({ keys: [...objects.keys()].filter((key) => key.startsWith(prefix)) }),
       get: async (key) => objects.get(key) ?? null,
       put: async (key, bytes) => { objects.set(key, bytes); },
+      delete: async (key) => { objects.delete(key); },
     };
   }
 
@@ -26,10 +27,13 @@ class WeaveHolesTest extends TestCase {
     first.add('200');
     second.add(300);
     await Promise.all([first.save(), second.save()]);
-    this.report('each machine saves its own file', bucket.objects.size === 2, [...bucket.objects.keys()].join());
+    this.report('each machine saves its own file, in the version 2 folder', bucket.objects.size === 2 && [...bucket.objects.keys()].every((key) => key.startsWith('weave/fill-holes/v2/partition-3/')), [...bucket.objects.keys()].join());
+    // A list from before version 2 may name real chunks: loading deletes it rather than skipping what it names.
+    bucket.objects.set('weave/fill-holes/partition-3/old-0.json', new TextEncoder().encode(JSON.stringify(['999'])));
 
     const later = holesOf('j2-0');
-    this.report('a later fill joins every machine\'s holes', (await later.load()) === 3 && later.has(100) && later.has(300n));
+    this.report('a later fill joins every machine\'s holes', (await later.load()) === 3 && later.has(100) && later.has(300n) && !later.has(999));
+    this.report('and deletes the old lists', !bucket.objects.has('weave/fill-holes/partition-3/old-0.json') && later.prunedOldLists === 1);
     this.report('another partition\'s holes are its own', (await holesOf('j2-0', 4).load()) === 0);
     await later.save();
     this.report('a fill that found none writes nothing', bucket.objects.size === 2);
