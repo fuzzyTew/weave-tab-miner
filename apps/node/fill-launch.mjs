@@ -71,7 +71,7 @@ export class VastHosts {
 
   name = 'Vast.ai';
   // Says if Vast.ai gave the container no key or id to end itself with (then the launcher's own watch ends it).
-  afterwards = 'if [ -z "$CONTAINER_API_KEY" ] || [ -z "$CONTAINER_ID" ]; then echo "no CONTAINER_API_KEY or CONTAINER_ID here: cannot end itself"; else curl -sS -X DELETE -H "Authorization: Bearer $CONTAINER_API_KEY" "https://console.vast.ai/api/v0/instances/$CONTAINER_ID/"; echo " (asked Vast.ai to end this instance)"; fi';
+  afterwards = 'if [ -z "$CONTAINER_API_KEY" ] || [ -z "$CONTAINER_ID" ]; then echo "no CONTAINER_API_KEY or CONTAINER_ID here: cannot end itself"; else curl -sS -X DELETE -H "Authorization: Bearer $CONTAINER_API_KEY" "https://console.vast.ai/api/v0/instances/$CONTAINER_ID/" || curl -sS -X DELETE -H "Authorization: Bearer $CONTAINER_API_KEY" "https://cloud.vast.ai/api/v0/instances/$CONTAINER_ID/"; echo " (asked Vast.ai to end this instance)"; fi';
 
   /** What renting `plan` would take, for the person to approve: { lines, dollarsPerHour, dollarsCap } over `maxHours`. */
   async offer(plan, maxHours) {
@@ -117,7 +117,7 @@ export class VastHosts {
       await this.client.destroy(machine.instanceId);
       machine.gone = true;
     } catch (error) {
-      this.log(`destroying instance ${machine.instanceId} failed: ${error.message}; destroy it at console.vast.ai`);
+      this.log(`destroying instance ${machine.instanceId} failed: ${error.message}; destroy it at https://cloud.vast.ai/instances/`);
     }
   }
 

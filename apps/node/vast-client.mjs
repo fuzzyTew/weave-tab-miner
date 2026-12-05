@@ -11,26 +11,46 @@ export class VastClient {
    * never reach running); DELETE /instances/<id>/ destroys it, ending every charge.
    * A machine that is only stopped still pays for its disk, so the launcher only destroys.
    * Rented as runtype "ssh", the mode in which Vast.ai runs `onstart` after the container starts.
+   *
+   * The API answers at two names, `apiUrls` (console.vast.ai in Vast.ai's docs, cloud.vast.ai
+   * in its own examples and the site): a network that cannot reach one (a library's firewall
+   * or DNS, seen live while a browser reached cloud.vast.ai) is tried at the next, and the one
+   * that answered is asked first from then on. Renting is not safe to send twice, so it moves
+   * to the next name only when no connection was made at all (isUnreached).
    */
-  static API_URL = 'https://console.vast.ai/api/v0';
+  static API_URLS = ['https://console.vast.ai/api/v0', 'https://cloud.vast.ai/api/v0'];
   static TERMINAL_STATES = ['exited', 'unknown', 'offline'];
 
-  constructor({ apiKey, apiUrl = VastClient.API_URL, fetchImpl = globalThis.fetch.bind(globalThis), timeoutMs = 30_000 }) {
+  constructor({ apiKey, apiUrls = VastClient.API_URLS, fetchImpl = globalThis.fetch.bind(globalThis), timeoutMs = 30_000 }) {
     if (!apiKey) throw new Error('a Vast.ai API key is needed (VAST_API_KEY)');
-    Object.assign(this, { apiKey, apiUrl, fetchImpl, timeoutMs });
+    Object.assign(this, { apiKey, apiUrls: [...apiUrls], fetchImpl, timeoutMs });
+  }
+
+  /** Whether `error` (from fetch) failed before any connection: nothing was sent, so sending again anywhere is safe. */
+  static isUnreached(error) {
+    return ['ENOTFOUND', 'EAI_AGAIN', 'ECONNREFUSED', 'UND_ERR_CONNECT_TIMEOUT', 'EHOSTUNREACH', 'ENETUNREACH'].includes(error?.cause?.code);
   }
 
   async request(method, path, body = undefined) {
     let response;
-    try {
-      response = await this.fetchImpl(`${this.apiUrl}${path}`, {
-        method, signal: AbortSignal.timeout(this.timeoutMs),
-        headers: { authorization: `Bearer ${this.apiKey}`, ...(body ? { 'content-type': 'application/json' } : {}) },
-        body: body ? JSON.stringify(body) : undefined,
-      });
-    } catch (error) {
-      throw new Error(`Vast.ai ${method} ${path}: ${error.message}${error.cause ? ` (${error.cause.message ?? error.cause})` : ''}`);
+    const failures = [];
+    for (const apiUrl of [...this.apiUrls]) {
+      try {
+        response = await this.fetchImpl(`${apiUrl}${path}`, {
+          method, signal: AbortSignal.timeout(this.timeoutMs),
+          headers: { authorization: `Bearer ${this.apiKey}`, ...(body ? { 'content-type': 'application/json' } : {}) },
+          body: body ? JSON.stringify(body) : undefined,
+        });
+        // The name that answered goes first from now on.
+        this.apiUrls = [apiUrl, ...this.apiUrls.filter((url) => url !== apiUrl)];
+        break;
+      } catch (error) {
+        failures.push(`${new URL(apiUrl).host}: ${error.message}${error.cause ? ` (${error.cause.message ?? error.cause})` : ''}`);
+        // Reads and destroys are safe to send again; anything else only if this one was never sent.
+        if (!['GET', 'DELETE'].includes(method) && !VastClient.isUnreached(error)) break;
+      }
     }
+    if (!response) throw new Error(`Vast.ai ${method} ${path}: ${failures.join('; ')}`);
     const text = await response.text();
     if (!response.ok) throw new Error(`Vast.ai ${method} ${path}: HTTP ${response.status}: ${text.slice(0, 300)}`);
     return text ? JSON.parse(text) : {};
