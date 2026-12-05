@@ -7,6 +7,7 @@ import { ArweaveSources } from '../../src/network/arweave-sources.js';
 import { VastClient } from './vast-client.mjs';
 import { TerminalPrompt } from './terminal-prompt.mjs';
 import { CommandLine } from './command-line.mjs';
+import { ProgressLine } from './progress-line.mjs';
 import { AccountBackup } from '../../src/group/account-backup.js';
 import { ArweaveWallet } from '../../src/wallet/wallet.js';
 import { UploadBudget } from '../../src/wallet/bundle.js';
@@ -251,6 +252,7 @@ export class FillLauncher {
     Object.assign(this, { hosts, bucket, job, plan, script, maxDollars, maxHours, pollMs, statusEveryMs, progressEveryMs, quietLimitMs, now, sleep });
     this.shownLogLines = new Map(); // slice -> log lines already shown
     this.print = log;
+    this.meter = null; // a ProgressLine, set by the command when its output is a terminal
     this.clock = new BillingClock({ now });
     this.reports = new Map(); // slice -> report
   }
@@ -268,6 +270,8 @@ export class FillLauncher {
     this.hosts.log = (message) => this.log(message);
     let lastStatusAt = this.now();
     let lastProgressAt = this.now();
+    // The meter creeps on between readings, once a second, while the loop sleeps.
+    const redraw = this.meter?.interactive ? setInterval(() => this.meter.draw(), 1000) : null;
     try {
       await this.hosts.start(this.plan, this.script);
       while (this.reports.size < this.plan.machines) {
@@ -297,8 +301,10 @@ export class FillLauncher {
         }
       }
     } finally {
+      if (redraw) clearInterval(redraw);
       await this.hosts.stopAll();
       this.log('every machine stopped');
+      this.meter?.finish();
     }
     return [...this.reports].map(([slice, report]) => ({ slice, ...report }));
   }
@@ -309,11 +315,7 @@ export class FillLauncher {
    * reason; or that none has saved a batch yet (still starting, or failing before its first).
    */
   async progressSummary() {
-    const progress = [];
-    for (let slice = 0; slice < this.plan.machines; slice++) {
-      const body = await this.bucket.get(this.job.progressKey(slice)).catch(() => null);
-      if (body) progress.push(JSON.parse(new TextDecoder().decode(body)));
-    }
+    const progress = [...(await this.readProgress()).values()];
     const failures = progress.filter((entry) => entry.failed);
     if (failures.length) return `${failures.length} machine(s) stopped with an error: ${failures[0].failed}`;
     if (!progress.length) return 'no machine has saved a batch yet';
@@ -325,13 +327,36 @@ export class FillLauncher {
     return `${chunks.toLocaleString()} of ${(this.plan.machines * this.plan.chunksPerMachine).toLocaleString()} chunks so far${rate ? `, fetching ${(rate / 2 ** 20).toFixed(1)} MiB/s` : ''}${atOnce ? ` (${atOnce} at once)` : ''}${skipped ? `, ${skipped} not found (last: ${reason})` : ''}`;
   }
 
-  /** Prints the lines of each machine's log (its progress file's tail) that were not shown before. */
-  async showNewLogLines() {
+  /** Each machine's progress file, read once: Map slice -> progress (those written so far). */
+  async readProgress() {
+    const progress = new Map();
     for (let slice = 0; slice < this.plan.machines; slice++) {
       const body = await this.bucket.get(this.job.progressKey(slice)).catch(() => null);
-      if (!body) continue;
-      this.sawProgress = true;
-      const tail = JSON.parse(new TextDecoder().decode(body)).logTail ?? [];
+      if (body) progress.set(slice, JSON.parse(new TextDecoder().decode(body)));
+    }
+    if (progress.size) this.sawProgress = true;
+    return progress;
+  }
+
+  /**
+   * Prints the lines of each machine's log (its progress file's tail) that were not shown
+   * before, and gives the `meter` (a ProgressLine, if any) the chunks done and the rate.
+   */
+  async showNewLogLines() {
+    const progress = await this.readProgress();
+    if (this.meter && progress.size) {
+      const entries = [...progress.values()];
+      const done = entries.reduce((total, entry) => total + entry.chunks, 0);
+      const bytesPerSecond = entries.reduce((total, entry) => total + (entry.bytesPerSecond ?? 0), 0);
+      const atOnce = entries.map((entry) => entry.fetchConcurrency).filter(Boolean).join('/');
+      const missing = entries.reduce((total, entry) => total + (entry.skipped ?? 0), 0);
+      this.meter.update({
+        done, total: this.plan.machines * this.plan.chunksPerMachine, perSecond: bytesPerSecond / ConsensusConstants.DATA_CHUNK_SIZE, unit: 'chunks',
+        label: `${(bytesPerSecond / 2 ** 20).toFixed(1)} MiB/s${atOnce ? `, ${atOnce} at once` : ''}${missing ? `, ${missing} not found` : ''}`,
+      });
+    }
+    for (const [slice, entry] of progress) {
+      const tail = entry.logTail ?? [];
       const shown = this.shownLogLines.get(slice) ?? new Set();
       for (const line of tail.filter((candidate) => !shown.has(candidate))) this.print(`  [slice ${slice}] ${line}`);
       this.shownLogLines.set(slice, new Set(tail));
@@ -341,10 +366,8 @@ export class FillLauncher {
   /** Whether any slice has a report or a progress file yet (remembered once seen, so it is read until then only). */
   async anyProgress() {
     if (this.sawProgress || this.reports.size) return true;
-    for (let slice = 0; slice < this.plan.machines; slice++) {
-      if (await this.bucket.get(this.job.progressKey(slice)).catch(() => null)) return (this.sawProgress = true);
-    }
-    return false;
+    await this.readProgress();
+    return Boolean(this.sawProgress);
   }
 
   async collectReports() {
@@ -560,7 +583,8 @@ export class FillLauncherCommand {
       const hosts = FillLauncherCommand.hostsFor(options, env);
       const job = new FillJob({ prefix });
       const script = FillMachineScript.build({ repoUrl: options.repo, ref: options.ref, store: options.store, address: options.address, plan, job, maxHours: Number(options.maxHours), env: bucketEnv, runBufferGib: options.runBuffer, afterwards: hosts.afterwards, fetchConcurrency: options.fetchConcurrency, downloadCap: options.downloadCap });
-      const launcher = new FillLauncher({ hosts, bucket, job, plan, script, maxDollars: Number(options.maxDollars), maxHours: Number(options.maxHours) });
+      const meter = new ProgressLine();
+      const launcher = new FillLauncher({ log: (line) => meter.print(line), hosts, bucket, job, plan, script, maxDollars: Number(options.maxDollars), maxHours: Number(options.maxHours) });
       console.log(`plan: ${plan.machines} machine(s) × ${plan.chunksPerMachine} chunks = ${(plan.totalBytes / 1e9).toFixed(2)} GB of partition ${plan.partition} into ${options.store}, on ${hosts.name}, as fill job ${job.jobId}`);
       const offered = await hosts.offer(plan, Number(options.maxHours));
       for (const line of offered.lines) console.log(`  ${line}`);
@@ -573,6 +597,7 @@ export class FillLauncherCommand {
         console.log('Nothing started.');
         return;
       }
+      launcher.meter = meter;
       process.once('SIGINT', () => {
         console.log('stopping every machine');
         hosts.stopAll().finally(() => process.exit(130));
