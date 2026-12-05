@@ -45,7 +45,13 @@ export class ChunkFetcher {
     return /HTTP 429/.test(String(error?.message ?? ''));
   }
 
+  /**
+   * Whether `error` says the chunk is a hole in the weave: the gateway's own judgement
+   * (`missing`: sources whose word counts said they lack it) when it gives one, else every
+   * reason an HTTP 4xx.
+   */
   static isMissingEverywhere(error) {
+    if (typeof error?.missing === 'boolean') return error.missing;
     const reasons = String(error?.message ?? '').split('\n').slice(1).filter(Boolean);
     return reasons.length > 0 && reasons.every((reason) => /HTTP 4\d\d/.test(reason));
   }

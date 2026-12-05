@@ -1,6 +1,7 @@
 // src/network/gateway.js — HTTP access to Arweave through public gateways, shared by the miner,
 // the wallet lookups and transaction submission. Works in browsers and in Node 18+.
 import { SourceRecord } from './source-record.js';
+import { SourceHoldings } from './source-holdings.js';
 
 export class ArweaveGateway {
   /**
@@ -12,11 +13,13 @@ export class ArweaveGateway {
   // ar-io.net and permagate.io were in this list until the live check found neither answering.
   static DEFAULT_GATEWAY_URLS = ['https://arweave.net', 'https://turbo-gateway.com'];
 
-  constructor({ gatewayUrls = ArweaveGateway.DEFAULT_GATEWAY_URLS, timeoutMs = 20000, chunkMaxSources = ArweaveGateway.CHUNK_MAX_SOURCES, chunkTimeoutMs = ArweaveGateway.CHUNK_TIMEOUT_MS, chunkMissingAfter = ArweaveGateway.CHUNK_MISSING_AFTER, fetchImpl = (...args) => fetch(...args), log = () => {} } = {}) {
+  constructor({ gatewayUrls = ArweaveGateway.DEFAULT_GATEWAY_URLS, timeoutMs = 20000, chunkMaxSources = ArweaveGateway.CHUNK_MAX_SOURCES, chunkTimeoutMs = ArweaveGateway.CHUNK_TIMEOUT_MS, chunkMissingAfter = ArweaveGateway.CHUNK_MISSING_AFTER, fetchImpl = (...args) => fetch(...args), learnHoldings = true, log = () => {} } = {}) {
     this.chunkMaxSources = chunkMaxSources;
     this.chunkMissingAfter = chunkMissingAfter;
     // The HTTP call, replaceable so a test can stand in a whole network (test/fill-simulation.test.mjs).
     this.fetchImpl = fetchImpl;
+    // What each node says it holds (GET /footprints): chunks are asked of nodes that have them.
+    this.sourceHoldings = learnHoldings ? new SourceHoldings({ fetchJson: (url, { timeoutMs }) => this.fetchJson(url, timeoutMs) }) : null;
     this.chunkTimeoutMs = chunkTimeoutMs;
     // Sources are tried in three tiers: chosen first (a person's seeds, or tested sources
     // fastest first), then directly reachable nodes, then gateways.
@@ -63,14 +66,19 @@ export class ArweaveGateway {
    * are asked best first by that record, and each outcome is added to it. After
    * `missingAfter` sources say they lack it (4xx), the rest are not asked; with a record,
    * only sources that have served before count, since one that never has (a gateway with
-   * no data behind it) says it lacks everything.
+   * no data behind it) says it lacks everything, and a node (a peer) counts only when it
+   * said it holds the thing (`holders`), since it stores only part of the weave. With
+   * `lacksTrusted` (nodes said none holds it), every gateway's 4xx counts. Sources in `skip` are not asked; those in
+   * `holders` (said to hold it) are asked first, and their 4xx counts towards missingAfter.
    */
-  async request(path, { method = 'GET', body = undefined, headers = {}, readAs = 'json', firstGatewayOnly = false, maxSources = Infinity, timeoutMs = this.timeoutMs, sourceRecord = null, missingAfter = Infinity } = {}) {
+  async request(path, { method = 'GET', body = undefined, headers = {}, readAs = 'json', firstGatewayOnly = false, maxSources = Infinity, timeoutMs = this.timeoutMs, sourceRecord = null, missingAfter = Infinity, skip = new Set(), holders = new Set(), lacksTrusted = false } = {}) {
     const failures = [];
-    const ordered = sourceRecord ? sourceRecord.ranked(this.gatewayUrls) : this.gatewayUrls;
+    const ranked = (sourceRecord ? sourceRecord.ranked(this.gatewayUrls) : this.gatewayUrls).filter((url) => !skip.has(url));
+    const ordered = [...ranked.filter((url) => holders.has(url)), ...ranked.filter((url) => !holders.has(url))];
     const gatewayUrls = ordered.slice(0, firstGatewayOnly ? 1 : maxSources);
     const lackedBy = []; // sources that answered 4xx for this request
     let trustedLacks = 0; // of those, ones whose 4xx counts towards missingAfter
+    const peers = new Set(this.peerUrls);
     for (const gatewayUrl of gatewayUrls) {
       const url = gatewayUrl + path;
       sourceRecord?.started(gatewayUrl);
@@ -88,7 +96,10 @@ export class ArweaveGateway {
         // A source saying it lacks the thing (4xx) is judged once the others are asked: if none has it (a hole in the weave), no one is marked.
         const lacked = error.status >= 400 && error.status < 500;
         if (lacked) lackedBy.push(gatewayUrl);
-        if (lacked && (!sourceRecord || sourceRecord.hasServed(gatewayUrl))) trustedLacks++;
+        // A node stores only part of the weave, so its 404 says it lacks the chunk, not that the
+        // weave does, unless it said it holds it; a gateway that has served fetches from many nodes.
+        const trusted = holders.has(gatewayUrl) || (!peers.has(gatewayUrl) && (lacksTrusted || !sourceRecord || sourceRecord.hasServed(gatewayUrl)));
+        if (lacked && trusted) trustedLacks++;
         sourceRecord?.record(gatewayUrl, lacked ? null : false);
         // fetch's own message ("fetch failed") hides why; the cause says (refused, reset, DNS, certificate).
         const reason = `${method} ${url}: ${error.name}: ${error.message}${error.cause ? ` (${error.cause.code ?? ''}${error.cause.code ? ' ' : ''}${error.cause.message ?? error.cause})` : ''}`;
@@ -97,7 +108,10 @@ export class ArweaveGateway {
         if (trustedLacks >= missingAfter) break;
       }
     }
-    throw new Error(`no gateway succeeded for ${method} ${path}:\n${failures.join('\n')}`);
+    // `missing`: sources whose word counts said they lack it (all asked, or missingAfter of them), so
+    // it is a hole in the weave; not when only nodes that store other parts said so, or any timed out.
+    const missing = trustedLacks > 0 && (trustedLacks >= missingAfter || trustedLacks === failures.length);
+    throw Object.assign(new Error(`no gateway succeeded for ${method} ${path}:\n${failures.join('\n')}`), { missing });
   }
 
   /**
@@ -123,6 +137,8 @@ export class ArweaveGateway {
   // timeout) found it almost never in the fills so far, and holes were most of their time.
   // A source that lacks what exists is still marked down when a later request finds it elsewhere.
   static CHUNK_MISSING_AFTER = 2;
+  // How many nodes must have said they lack a chunk (and none that they hold it) before a gateway's 404 alone is taken as a hole.
+  static NODES_TO_BELIEVE_ABSENT = 2;
 
   /**
    * GET /chunk/{endOffset}: the chunk holding byte endOffset - 1, with its proofs and
@@ -130,7 +146,27 @@ export class ArweaveGateway {
    * whichever serve, nodes or gateways, are asked first, and ones that do not drop back.
    */
   async chunkJson(endOffset) {
-    return this.request(`/chunk/${endOffset.toString()}`, { maxSources: this.chunkMaxSources, timeoutMs: this.chunkTimeoutMs, missingAfter: this.chunkMissingAfter, sourceRecord: this.chunkSources });
+    // Nodes are asked once per footprint (1024 chunks) what they hold; those that said they lack this one are passed over.
+    const skip = new Set();
+    const holders = new Set();
+    if (this.sourceHoldings && this.peerUrls.length) {
+      await this.sourceHoldings.learn(this.peerUrls, endOffset);
+      for (const nodeUrl of this.peerUrls) {
+        if (await this.sourceHoldings.lacks(nodeUrl, endOffset)) skip.add(nodeUrl);
+        else if (await this.sourceHoldings.holds(nodeUrl, endOffset)) holders.add(nodeUrl);
+      }
+    }
+    // When several nodes said what they hold and none holds this chunk, a gateway saying it lacks it too is believed:
+    // otherwise gateways, asked only for such chunks, would never serve and never be trusted to call a hole.
+    const noNodeHoldsIt = skip.size >= ArweaveGateway.NODES_TO_BELIEVE_ABSENT && holders.size === 0;
+    return this.request(`/chunk/${endOffset.toString()}`, { maxSources: this.chunkMaxSources, timeoutMs: this.chunkTimeoutMs, missingAfter: this.chunkMissingAfter, sourceRecord: this.chunkSources, skip, holders, lacksTrusted: noNodeHoldsIt });
+  }
+
+  /** GET `url` as JSON within `timeoutMs`; a failed answer throws with its `.status`. */
+  async fetchJson(url, timeoutMs = this.timeoutMs) {
+    const response = await this.fetchImpl(url, { signal: AbortSignal.timeout(timeoutMs) });
+    if (!response.ok) throw Object.assign(new Error(`HTTP ${response.status} from ${url}`), { status: response.status });
+    return JSON.parse(await response.text());
   }
 
   // ---- wallets ----
