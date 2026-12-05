@@ -6,12 +6,17 @@ export class ArweaveGateway {
   /**
    * Talks to gateways over HTTPS, trying each in turn. Every failure is kept with its
    * cause, so a network that blocks gateways shows up plainly instead of as a hang.
+   * `chunkMissingAfter`: a chunk that many sources say they lack (4xx) is taken as a hole
+   * in the weave and the rest are not asked.
    */
   // ar-io.net and permagate.io were in this list until the live check found neither answering.
   static DEFAULT_GATEWAY_URLS = ['https://arweave.net', 'https://turbo-gateway.com'];
 
-  constructor({ gatewayUrls = ArweaveGateway.DEFAULT_GATEWAY_URLS, timeoutMs = 20000, chunkMaxSources = ArweaveGateway.CHUNK_MAX_SOURCES, chunkTimeoutMs = ArweaveGateway.CHUNK_TIMEOUT_MS, log = () => {} } = {}) {
+  constructor({ gatewayUrls = ArweaveGateway.DEFAULT_GATEWAY_URLS, timeoutMs = 20000, chunkMaxSources = ArweaveGateway.CHUNK_MAX_SOURCES, chunkTimeoutMs = ArweaveGateway.CHUNK_TIMEOUT_MS, chunkMissingAfter = ArweaveGateway.CHUNK_MISSING_AFTER, fetchImpl = (...args) => fetch(...args), log = () => {} } = {}) {
     this.chunkMaxSources = chunkMaxSources;
+    this.chunkMissingAfter = chunkMissingAfter;
+    // The HTTP call, replaceable so a test can stand in a whole network (test/fill-simulation.test.mjs).
+    this.fetchImpl = fetchImpl;
     this.chunkTimeoutMs = chunkTimeoutMs;
     // Sources are tried in three tiers: chosen first (a person's seeds, or tested sources
     // fastest first), then directly reachable nodes, then gateways.
@@ -55,18 +60,22 @@ export class ArweaveGateway {
    */
   /**
    * Asks sources in order until one answers. With `sourceRecord` (a SourceRecord), sources
-   * are asked best first by that record, and each outcome is added to it.
+   * are asked best first by that record, and each outcome is added to it. After
+   * `missingAfter` sources say they lack it (4xx), the rest are not asked; with a record,
+   * only sources that have served before count, since one that never has (a gateway with
+   * no data behind it) says it lacks everything.
    */
-  async request(path, { method = 'GET', body = undefined, headers = {}, readAs = 'json', firstGatewayOnly = false, maxSources = Infinity, timeoutMs = this.timeoutMs, sourceRecord = null } = {}) {
+  async request(path, { method = 'GET', body = undefined, headers = {}, readAs = 'json', firstGatewayOnly = false, maxSources = Infinity, timeoutMs = this.timeoutMs, sourceRecord = null, missingAfter = Infinity } = {}) {
     const failures = [];
     const ordered = sourceRecord ? sourceRecord.ranked(this.gatewayUrls) : this.gatewayUrls;
     const gatewayUrls = ordered.slice(0, firstGatewayOnly ? 1 : maxSources);
     const lackedBy = []; // sources that answered 4xx for this request
+    let trustedLacks = 0; // of those, ones whose 4xx counts towards missingAfter
     for (const gatewayUrl of gatewayUrls) {
       const url = gatewayUrl + path;
       sourceRecord?.started(gatewayUrl);
       try {
-        const response = await fetch(url, { method, body, headers, signal: AbortSignal.timeout(timeoutMs) });
+        const response = await this.fetchImpl(url, { method, body, headers, signal: AbortSignal.timeout(timeoutMs) });
         if (!response.ok) throw Object.assign(new Error(`HTTP ${response.status} ${response.statusText}: ${(await response.text()).slice(0, 300)}`), { status: response.status });
         const answer = readAs === 'bytes' ? new Uint8Array(await response.arrayBuffer())
           : readAs === 'json' ? JSON.parse(await response.text()) : await response.text();
@@ -79,11 +88,13 @@ export class ArweaveGateway {
         // A source saying it lacks the thing (4xx) is judged once the others are asked: if none has it (a hole in the weave), no one is marked.
         const lacked = error.status >= 400 && error.status < 500;
         if (lacked) lackedBy.push(gatewayUrl);
+        if (lacked && (!sourceRecord || sourceRecord.hasServed(gatewayUrl))) trustedLacks++;
         sourceRecord?.record(gatewayUrl, lacked ? null : false);
         // fetch's own message ("fetch failed") hides why; the cause says (refused, reset, DNS, certificate).
         const reason = `${method} ${url}: ${error.name}: ${error.message}${error.cause ? ` (${error.cause.code ?? ''}${error.cause.code ? ' ' : ''}${error.cause.message ?? error.cause})` : ''}`;
         failures.push(reason);
         this.log(`request failed — ${reason}`);
+        if (trustedLacks >= missingAfter) break;
       }
     }
     throw new Error(`no gateway succeeded for ${method} ${path}:\n${failures.join('\n')}`);
@@ -99,6 +110,10 @@ export class ArweaveGateway {
   // so only a few are asked, each briefly, before the caller moves on to another chunk.
   static CHUNK_MAX_SOURCES = 4;
   static CHUNK_TIMEOUT_MS = 10000;
+  // Two sources lacking a chunk is taken as a hole: asking two more (each a possible 10 s
+  // timeout) found it almost never in the fills so far, and holes were most of their time.
+  // A source that lacks what exists is still marked down when a later request finds it elsewhere.
+  static CHUNK_MISSING_AFTER = 2;
 
   /**
    * GET /chunk/{endOffset}: the chunk holding byte endOffset - 1, with its proofs and
@@ -106,7 +121,7 @@ export class ArweaveGateway {
    * whichever serve, nodes or gateways, are asked first, and ones that do not drop back.
    */
   async chunkJson(endOffset) {
-    return this.request(`/chunk/${endOffset.toString()}`, { maxSources: this.chunkMaxSources, timeoutMs: this.chunkTimeoutMs, sourceRecord: this.chunkSources });
+    return this.request(`/chunk/${endOffset.toString()}`, { maxSources: this.chunkMaxSources, timeoutMs: this.chunkTimeoutMs, missingAfter: this.chunkMissingAfter, sourceRecord: this.chunkSources });
   }
 
   // ---- wallets ----
@@ -175,7 +190,7 @@ export class ArweaveGateway {
     const peers = new Set(this.peerUrls);
     for (const gatewayUrl of this.gatewayUrls.filter((url) => !peers.has(url)).slice(0, sources)) {
       try {
-        const response = await fetch(`${gatewayUrl}/graphql`, { method: 'POST', headers: { 'content-type': 'application/json' }, body, signal: AbortSignal.timeout(this.timeoutMs) });
+        const response = await this.fetchImpl(`${gatewayUrl}/graphql`, { method: 'POST', headers: { 'content-type': 'application/json' }, body, signal: AbortSignal.timeout(this.timeoutMs) });
         if (!response.ok) throw new Error(`HTTP ${response.status}`);
         const reply = await response.json();
         if (reply.errors) throw new Error(`GraphQL: ${JSON.stringify(reply.errors.map((error) => error.message)).slice(0, 200)}`);
@@ -204,7 +219,7 @@ export class ArweaveGateway {
   async dataBytesFromEach(id) {
     return Promise.all(this.gatewayUrls.map(async (gatewayUrl) => {
       try {
-        const response = await fetch(`${gatewayUrl}/${id}`, { signal: AbortSignal.timeout(this.timeoutMs) });
+        const response = await this.fetchImpl(`${gatewayUrl}/${id}`, { signal: AbortSignal.timeout(this.timeoutMs) });
         if (!response.ok) throw new Error(`HTTP ${response.status}`);
         return { gatewayUrl, bytes: new Uint8Array(await response.arrayBuffer()) };
       } catch (error) {

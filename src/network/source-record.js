@@ -13,16 +13,18 @@ export class SourceRecord {
    * keep the order they were given in, so the caller's preference decides among equals.
    *
    * Sources are also ranked by load: a source's score is divided by one more than the
-   * requests it has in flight (started, not yet recorded), so many requests at once
-   * spread over the good sources instead of all queueing on the best one, which may limit
-   * each client's rate.
+   * requests it has in flight (started, not yet recorded) over `comfortableInFlight`, so
+   * many requests at once spread over the good sources instead of all queueing on the best
+   * one, which may limit each client's rate. Dividing by the whole count (as it first did)
+   * sank proven nodes below sources that only hang once a fill kept dozens in flight.
    *
    * More accurate would be to weigh recent results more (a source can go down or catch
    * up) and to know which byte ranges each source holds (nodes publish theirs at
    * /data_sync_record); this counts all results alike and knows nothing of ranges.
    */
 
-  constructor() {
+  constructor({ comfortableInFlight = 8 } = {}) {
+    this.comfortableInFlight = comfortableInFlight;
     this.countsBySource = new Map();
   }
 
@@ -55,9 +57,14 @@ export class SourceRecord {
     this.countsFor(sourceUrl)[served ? 'served' : 'failed']++;
   }
 
+  /** Whether `sourceUrl` has ever served what was asked: its saying it lacks something then means something. */
+  hasServed(sourceUrl) {
+    return (this.countsBySource.get(sourceUrl)?.served ?? 0) > 0;
+  }
+
   /** The score, shared by the requests in flight there: what ranks sources for the next request. */
   loadedScore(sourceUrl) {
-    return this.score(sourceUrl) / (1 + (this.countsBySource.get(sourceUrl)?.inFlight ?? 0));
+    return this.score(sourceUrl) / (1 + (this.countsBySource.get(sourceUrl)?.inFlight ?? 0) / this.comfortableInFlight);
   }
 
   /** The Laplace estimate described on the class, in 0..1. */
