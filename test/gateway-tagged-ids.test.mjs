@@ -1,6 +1,6 @@
 // test/gateway-tagged-ids.test.mjs — ArweaveGateway.taggedIds asks several gateways' GraphQL and
 // joins what they find, so one gateway whose index is down or partial does not hide an item;
-// it fails only when none answers. fetch is a stand-in. Run: node test/gateway-tagged-ids.test.mjs
+// it fails only when none answers, and gateways that refuse are passed over for the next. fetch is a stand-in. Run: node test/gateway-tagged-ids.test.mjs
 import { ArweaveGateway } from '../src/network/gateway.js';
 import { TestCase } from './test-case.mjs';
 
@@ -29,6 +29,11 @@ class GatewayTaggedIdsTest extends TestCase {
       globalThis.fetch = GatewayTaggedIdsTest.fetchFor({ 'down.test': 'down', 'partial.test': 'refused', 'full.test': 'down', 'node.test:1984': 'refused' });
       const failed = await gateway.taggedIds('Weave-Account', 'x').then(() => 'answered', (error) => error.message);
       this.report('with none answering, it fails with each one\'s reason', /temporarily unavailable/.test(failed) && /fetch failed/.test(failed), failed.split('\n')[0]);
+      // A network refusing the first gateways (a library's firewall) still gets answers from the next ones.
+      const behindFirewall = new ArweaveGateway({ gatewayUrls: ['https://a.test', 'https://b.test', 'https://c.test', 'https://d.test', 'https://e.test', 'https://f.test'] });
+      globalThis.fetch = GatewayTaggedIdsTest.fetchFor({ 'a.test': 'refused', 'b.test': 'refused', 'c.test': ['x'], 'd.test': [], 'e.test': ['y'], 'f.test': [] });
+      const past = await behindFirewall.taggedIds('Weave-Account', 'x');
+      this.report('refused gateways are passed over until four answer', past.sort().join() === 'x,y' && behindFirewall.lastTaggedSearch.answered === 4 && behindFirewall.lastTaggedSearch.asked === 6, JSON.stringify(behindFirewall.lastTaggedSearch));
     } finally {
       globalThis.fetch = realFetch;
     }

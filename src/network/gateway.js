@@ -188,7 +188,8 @@ export class ArweaveGateway {
     const failures = [];
     let answered = 0;
     const peers = new Set(this.peerUrls);
-    for (const gatewayUrl of this.gatewayUrls.filter((url) => !peers.has(url)).slice(0, sources)) {
+    const gateways = this.gatewayUrls.filter((url) => !peers.has(url));
+    const askOne = async (gatewayUrl) => {
       try {
         const response = await this.fetchImpl(`${gatewayUrl}/graphql`, { method: 'POST', headers: { 'content-type': 'application/json' }, body, signal: AbortSignal.timeout(this.timeoutMs) });
         if (!response.ok) throw new Error(`HTTP ${response.status}`);
@@ -199,11 +200,20 @@ export class ArweaveGateway {
       } catch (error) {
         failures.push(`${gatewayUrl}: ${error.message}${error.cause ? ` (${error.cause.code ?? error.cause.message ?? error.cause})` : ''}`);
       }
+    };
+    // Asked `sources` at a time until that many have answered or none are left: a network that
+    // refuses some gateways (a library's firewall) then still gets `sources` answers from others.
+    let next = 0;
+    while (next < gateways.length && answered < sources) {
+      const round = gateways.slice(next, next + sources - answered);
+      next += round.length;
+      await Promise.all(round.map(askOne));
     }
+    this.lastTaggedSearch = { answered, asked: answered + failures.length, failures };
     if (!answered) throw new Error(`no gateway's GraphQL answered for ${name}:\n${failures.join('\n')}`);
-    this.lastTaggedSearch = { answered, failures };
     return [...ids];
   }
+
 
   /** A transaction's or bundled item's data, as bytes (GET /<id>). */
   async dataBytes(id) {
