@@ -146,6 +146,16 @@ node apps/node/fill-launcher.mjs --store s3://<bucket>/weave --address <address>
   --machines 1 --chunks 4000 --max-dollars 1 --max-hours 1 --dry-run
 ```
 
+On a Windows computer without admin rights, one paste installs Node for this user if it is
+missing, fetches this repository and starts the launcher (it asks for everything else):
+
+```powershell
+if (!(Get-Command node -ea 0)) { winget install -e --id OpenJS.NodeJS --scope user --accept-package-agreements --accept-source-agreements; $env:Path = [Environment]::GetEnvironmentVariable('Path','User') + ';' + [Environment]::GetEnvironmentVariable('Path','Machine') }; $d="$env:TEMP\weave"; iwr https://github.com/fuzzyTew/weave-tab-miner/archive/refs/heads/main.zip -OutFile "$d.zip"; Expand-Archive -Force "$d.zip" $d; node --use-system-ca "$d\weave-tab-miner-main\apps\node\fill-launcher.mjs" --show-passphrase
+```
+
+`--use-system-ca` trusts the certificates Windows trusts (a network that inspects secure
+connections installs its own). Afterwards `Remove-Item -Recurse -Force "$env:TEMP\weave*"`.
+
 The bucket key travels in each machine's start script, which its host can read: use a key
 limited to this one bucket. 4000 chunks is about 1 GB, inside B2's free 10 GB.
 
