@@ -7,7 +7,8 @@ class WorkerScope {
   /** Installs `self` for the module NodeWebWorker names (workerData.moduleUrl), then loads it. */
   static async main() {
     globalThis.self = {
-      postMessage: (message) => parentPort.postMessage(message),
+      // `transfer` moves buffers (an 8 MiB entropy) to the other thread instead of copying them.
+      postMessage: (message, transfer = []) => parentPort.postMessage(message, transfer),
       set onmessage(handler) {
         parentPort.on('message', (data) => handler({ data }));
       },

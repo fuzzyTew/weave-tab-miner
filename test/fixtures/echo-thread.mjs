@@ -1,12 +1,8 @@
-// test/fixtures/echo-thread.mjs — a NodeWebWorker script for tests: answers each message with
-// itself and its workerData, through the Web Worker face that NodeWebWorker.installSelf gives.
-import { parentPort, workerData } from 'node:worker_threads';
-import { NodeWebWorker } from '../../apps/node/node-web-worker.mjs';
-
+// test/fixtures/echo-thread.mjs — a Web Worker module for tests, run through NodeWebWorker: answers
+// each message with itself, and with the byte length of any buffer it was sent.
 class EchoThread {
   static start() {
-    NodeWebWorker.installSelf(parentPort);
-    self.onmessage = ({ data }) => self.postMessage({ echoed: data, workerData });
+    self.onmessage = ({ data }) => self.postMessage({ echoed: data, bytes: data.buffer?.byteLength ?? null });
   }
 }
 

@@ -178,9 +178,8 @@ class ServerMiner {
       this.h0Hasher = new StubH0Hasher();
       this.entropySource = new StubEntropySource();
     } else {
-      const bundlePath = join(dirname(fileURLToPath(import.meta.url)), '../../vendor/randomx-arweave/randomx-arweave.iife.js');
       // RandomX in threads, one per core but one: packing uses the machine, and the main thread stays free to fetch and save (a direct host blocked it for each batch's seconds of entropy).
-      const host = NodeRandomxPool.create({ threads: options.packThreads, bundlePath });
+      const host = NodeRandomxPool.create({ threads: options.packThreads });
       this.randomxHost = host;
       console.log(`packing in ${host.parallelism} RandomX thread(s) (${NodeRandomxPool.machineSummary()})`);
       this.h0Hasher = new RandomxH0Hasher(host);

@@ -1,7 +1,7 @@
 // test/randomx-host-pool.test.mjs — RandomxHostPool spreads requests made together over its hosts;
 // ChunkPacker keeps as many entropies asked for as its source's parallelism and packs the same
 // bytes as one at a time; NodeWebWorker gives a Node thread a Web Worker's face both ways and lets
-// Node exit once idle. Stand-in hosts, so it runs in milliseconds (the real RandomX threads were
+// Node exit once idle (the VDF worker's own test is test/node-web-worker.test.mjs). Stand-in hosts, so it runs in milliseconds (the real RandomX threads were
 // checked against RandomxDirectHost by hand: equal entropies). Run: node test/randomx-host-pool.test.mjs
 import { RandomxHostPool } from '../src/mining/randomx-host-pool.js';
 import { ChunkPacker } from '../src/mining/packing.js';
@@ -56,9 +56,10 @@ class RandomxHostPoolTest extends TestCase {
     this.report('one host is asked one entropy at a time', single.mostInFlight === 1);
     this.report('a pool of four is kept busy, one entropy each', pooled.hosts.every((host) => host.mostInFlight === 1 && host.asked > 0), pooled.hosts.map((host) => host.asked).join());
 
-    const worker = new NodeWebWorker(new URL('./fixtures/echo-thread.mjs', import.meta.url), { workerData: { name: 'w1' } });
-    const reply = await new Promise((resolve) => { worker.onmessage = ({ data }) => resolve(data); worker.postMessage({ id: 1 }); });
-    this.report('a Node thread answers through a Web Worker\'s face, with its workerData', reply.echoed.id === 1 && reply.workerData.name === 'w1', JSON.stringify(reply));
+    const worker = new NodeWebWorker(new URL('./fixtures/echo-thread.mjs', import.meta.url));
+    const buffer = new Uint8Array(1024).buffer;
+    const reply = await new Promise((resolve) => { worker.onmessage = ({ data }) => resolve(data); worker.postMessage({ id: 1, buffer }, [buffer]); });
+    this.report('a Web Worker module answers through NodeWebWorker, and a transferred buffer moves rather than copies', reply.echoed.id === 1 && reply.bytes === 1024 && buffer.byteLength === 0, JSON.stringify({ id: reply.echoed.id, bytes: reply.bytes, leftHere: buffer.byteLength }));
     this.report('with nothing outstanding the thread no longer holds Node open', worker.outstanding === 0);
     this.finish();
   }
