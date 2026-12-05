@@ -52,7 +52,13 @@ export class ChunkFiller {
     const partitionStart = BigInt(partitionNumber) * ConsensusConstants.PARTITION_SIZE;
     const step = (this.runCollector?.runBuckets ?? 1) * ConsensusConstants.DATA_CHUNK_SIZE;
     const firstByte = partitionStart + BigInt(Math.floor(randomFraction * Number(ConsensusConstants.entropySectorSize) / step) * step);
-    return this.network.chunkPositions(partitionStart, Replica29Layout.entropySharingPositions(firstByte, partitionUpperBound), ConsensusConstants.DATA_CHUNK_SIZE);
+    const positions = this.network.chunkPositions(partitionStart, Replica29Layout.entropySharingPositions(firstByte, partitionUpperBound), ConsensusConstants.DATA_CHUNK_SIZE);
+    return ChunkFiller.notHeld(positions, this.storage);
+  }
+
+  /** `positions` without those whose chunk `storage` holds already, so a fill run again adds chunks rather than fetching the same ones. */
+  static *notHeld(positions, storage) {
+    for (const weaveByte of positions) if (storage.keyForByte(weaveByte) === null) yield weaveByte;
   }
 
   /**

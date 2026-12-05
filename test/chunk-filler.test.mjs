@@ -87,6 +87,18 @@ class ChunkFillerTest extends TestCase {
     }
     this.report('two slices fill disjoint chunks', ends[0].size === 30 && ends[1].size === 30 && [...ends[0]].every((end) => !ends[1].has(end)));
     this.report('with a RunCollector, every chunk of a slice is saved once', savedCounts.every(([count, distinct]) => count === 30 && distinct === 30), JSON.stringify(savedCounts));
+    // Run again over the same storage, a fill adds chunks rather than fetching the ones held.
+    const again = new HeldStorage({ loadChunk: async () => null });
+    const fetchedEnds = [];
+    const refiller = () => new ChunkFiller({
+      gateway: { chunkJson: async (endOffset) => { fetchedEnds.push(endOffset); return { chunk: Bytes.toBase64Url(new Uint8Array(ConsensusConstants.DATA_CHUNK_SIZE)) }; } },
+      identity: MiningIdentity.fromAddress('wYnRY0GUYWkoisS45Djguy5DZ5Xt3z1bE0KDPnq66c4'), entropySource: ChunkFillerTest.ZERO_ENTROPY, storage: again, batchSize: 8,
+    });
+    await refiller().fill({ partitionNumber, partitionUpperBound, wanted: 10, randomFraction: 0 });
+    const firstRun = new Set(fetchedEnds.map(String));
+    fetchedEnds.length = 0;
+    await refiller().fill({ partitionNumber, partitionUpperBound, wanted: 10, randomFraction: 0 });
+    this.report('a fill run again from the same start skips the chunks it holds', [...again.heldEndsInPartition(partitionNumber)].length === 20 && fetchedEnds.every((end) => !firstRun.has(String(end))), `${[...again.heldEndsInPartition(partitionNumber)].length} held, ${fetchedEnds.length} fetched, all new`);
     this.finish();
   }
 }
