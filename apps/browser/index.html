@@ -604,7 +604,10 @@
           <label for="downloadCapInput">Download cap for chunks, in MB a second (empty: as fast as it goes; remembered)
             <input id="downloadCapInput" type="number" min="0.1" step="0.1" placeholder="no cap" autocomplete="off">
           </label>
-          <p class="stage-note">Without a cap, the page keeps more chunk requests in flight while that raises the rate, and fewer when it stops helping; a cap holds it under the rate you set, to leave room for others on a shared connection.</p>
+          <label for="mostRequestsInput">Most chunk requests at once (remembered)
+            <input id="mostRequestsInput" type="number" min="1" max="256" step="1" placeholder="24" autocomplete="off">
+          </label>
+          <p class="stage-note">Without a cap, the page keeps more chunk requests in flight while that raises the rate, up to the most set here, and fewer when it stops helping; a cap holds it under the rate you set, to leave room for others on a shared connection.</p>
         </fieldset>
         <fieldset class="stage">
           <legend>Storage</legend>

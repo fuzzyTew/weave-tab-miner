@@ -560,6 +560,16 @@ export class HoldingPanel {
     return megabytes > 0 ? megabytes * 1e6 : null;
   }
 
+  static MOST_REQUESTS_KEY = 'weave-tab-miner.most-chunk-requests';
+  static MOST_REQUESTS_DEFAULT = 24;
+
+  /** The most chunk requests to keep in flight, as set in Settings (24 when unset). */
+  mostChunkRequests() {
+    this.mostRequestsField ??= new RememberedField({ input: this.view.elements.mostRequestsInput, key: HoldingPanel.MOST_REQUESTS_KEY });
+    const most = Math.round(Number(this.mostRequestsField.value));
+    return most >= 1 ? Math.min(most, 256) : HoldingPanel.MOST_REQUESTS_DEFAULT;
+  }
+
   /** Fetches, packs, holds and saves up to `wanted` chunks of this partition (ChunkFiller), showing progress. */
   async holdLiveChunks(wanted) {
     const partitionStart = BigInt(this.partitionNumber) * ConsensusConstants.PARTITION_SIZE;
@@ -590,8 +600,8 @@ export class HoldingPanel {
 
   /** A ChunkFiller for this identity and storage, reporting to the page and saving to this browser. */
   chunkFiller() {
-    // As many requests at once as raise the rate (a browser holds about 6 per host, so more pays only across many sources), under the person's cap.
-    this.fetchPacer = new FetchPacer({ startConcurrency: 6, maxConcurrency: 24, bytesPerSecondCap: this.downloadCapBytesPerSecond() });
+    // As many requests at once as raise the rate, up to the person's most (a browser holds about 6 per host, so more pays only across many sources), under their cap.
+    this.fetchPacer = new FetchPacer({ startConcurrency: 6, maxConcurrency: this.mostChunkRequests(), bytesPerSecondCap: this.downloadCapBytesPerSecond() });
     return new ChunkFiller({
       pacer: this.fetchPacer,
       // Packing entropies kept between batches (EntropyCache: 256 MiB); a device reporting under 4 GB goes without.
