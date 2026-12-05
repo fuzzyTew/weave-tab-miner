@@ -33,6 +33,12 @@ class StandInVast {
     machine.looks++;
     const kind = this.behaviour(machine.index);
     if (kind === 'crash') return { actual_status: 'exited' };
+    if (kind === 'fail') {
+      // It writes why it stopped where progress goes, then destroys itself.
+      this.bucket.objects.set(`weave/fill-jobs/job1/reports/slice-${machine.index}.progress.json`, new TextEncoder().encode(JSON.stringify({ chunks: 0, failed: '--fill-slices needs --fill-job' })));
+      this.instances.delete(id);
+      return null;
+    }
     if (kind === 'report' && machine.looks >= 2) {
       this.bucket.objects.set(`weave/fill-jobs/job1/reports/slice-${machine.index}.json`, new TextEncoder().encode(JSON.stringify({ chunks: 4000, seconds: 600, packSeconds: 400, mebibytesPerSecond: 1.7 })));
       this.instances.delete(id); // it destroys itself after its report
@@ -71,6 +77,14 @@ class FillLauncherTest extends TestCase {
     const reports = await mixed.launcher.run(mixedOffer);
     this.report('the cheapest offers are rented, one per machine', mixed.hosts.machines.map((machine) => machine.offer.id).join() === '101,102,100');
     this.report('a report in the bucket counts its slice; the time cap ends the wait for the rest', reports.length === 1 && reports[0].slice === 0 && reports[0].chunks === 4000);
+    // A machine that fails says why, and with every machine ended the launcher stops waiting.
+    const failing = FillLauncherTest.launcher({ prices: [0.6], behaviour: () => 'fail', machines: 1, maxDollars: 2, maxHours: 1 });
+    const failLines = [];
+    failing.launcher.print = (line) => failLines.push(line);
+    await failing.launcher.run(await failing.hosts.offer(failing.launcher.plan, 1));
+    const ending = failLines.find((line) => /every machine has ended/.test(line)) ?? '';
+    this.report('when every machine has ended without its report, the launcher stops at once and says why', /\(up 1m 00s,/.test(ending) && /stopped with an error: --fill-slices needs --fill-job/.test(ending), ending);
+
     // A report an earlier launch left in the bucket does not end this one.
     const earlier = FillLauncherTest.launcher({ prices: [0.6], behaviour: () => 'hang', machines: 1, maxDollars: 2, maxHours: 0.5 });
     earlier.launcher.bucket.objects.set('weave/fill-jobs/job0/reports/slice-0.json', new TextEncoder().encode(JSON.stringify({ chunks: 4000, seconds: 776, packSeconds: 139, mebibytesPerSecond: 1.3 })));

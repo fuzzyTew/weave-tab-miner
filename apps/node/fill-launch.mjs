@@ -93,7 +93,13 @@ export class VastHosts {
       });
       if (record === null) {
         machine.gone = true; // it destroyed itself, its fill done or failed
-      } else if (record && VastClient.TERMINAL_STATES.includes(record.actual_status)) {
+        this.log(`instance ${machine.instanceId} has ended`);
+      } else if (record?.actual_status && record.actual_status !== machine.lastStatus) {
+        // Each change is said once (loading, running…), so a slow start shows where it is.
+        machine.lastStatus = record.actual_status;
+        if (!VastClient.TERMINAL_STATES.includes(record.actual_status)) this.log(`instance ${machine.instanceId}: ${record.actual_status}`);
+      }
+      if (record && VastClient.TERMINAL_STATES.includes(record.actual_status)) {
         this.log(`instance ${machine.instanceId}: Vast.ai says ${record.actual_status}; it will not run, so it is destroyed`);
         await this.destroy(machine);
       }
@@ -111,6 +117,11 @@ export class VastHosts {
 
   async stopAll() {
     for (const machine of this.machines.filter((candidate) => !candidate.gone)) await this.destroy(machine);
+  }
+
+  /** How many machines are still up (false once every one has ended or been destroyed). */
+  get liveCount() {
+    return this.machines.filter((machine) => !machine.gone).length;
   }
 }
 
@@ -176,6 +187,11 @@ export class AkashHosts {
   }
 
   async check() {}
+
+  /** Unknown: Akash's machines are watched in Akash Console, not from here. */
+  get liveCount() {
+    return null;
+  }
 
   async stopAll() {
     this.log('close the deployment in Akash Console now: its machines idle once their slices are done, and still bill until closed');
@@ -251,6 +267,11 @@ export class FillLauncher {
         await this.sleep(this.pollMs);
         await this.collectReports();
         await this.hosts.check();
+        if (this.hosts.liveCount === 0 && this.reports.size < this.plan.machines) {
+          // Every machine ended (each ends itself after its fill), yet slices lack reports: say why, and stop waiting.
+          this.log(`every machine has ended with ${this.reports.size} of ${this.plan.machines} slices reported; ${await this.progressSummary()}`);
+          break;
+        }
         if (this.now() - lastStatusAt >= this.statusEveryMs) {
           lastStatusAt = this.now();
           this.log(`still filling: ${this.reports.size} of ${this.plan.machines} slices reported; ${await this.progressSummary()}; stops by itself at ${this.maxHours} h`);
@@ -274,6 +295,8 @@ export class FillLauncher {
       const body = await this.bucket.get(this.job.progressKey(slice)).catch(() => null);
       if (body) progress.push(JSON.parse(new TextDecoder().decode(body)));
     }
+    const failures = progress.filter((entry) => entry.failed);
+    if (failures.length) return `${failures.length} machine(s) stopped with an error: ${failures[0].failed}`;
     if (!progress.length) return 'no machine has saved a batch yet';
     const chunks = progress.reduce((total, entry) => total + entry.chunks, 0);
     const skipped = progress.reduce((total, entry) => total + (entry.skipped ?? 0), 0);
