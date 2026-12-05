@@ -5,6 +5,7 @@ import { ConsensusConstants } from '../../src/core/constants.js';
 import { ArweaveGateway } from '../../src/network/gateway.js';
 import { ArweaveSources } from '../../src/network/arweave-sources.js';
 import { VastClient } from './vast-client.mjs';
+import { FillThroughputModel } from './fill-throughput.mjs';
 import { TerminalPrompt } from './terminal-prompt.mjs';
 import { CommandLine } from './command-line.mjs';
 import { ProgressLine } from './progress-line.mjs';
@@ -58,13 +59,14 @@ export class FillMachineScript {
 
 export class VastHosts {
   /**
-   * Machines rented from Vast.ai (`client`, a VastClient): the cheapest offers matching
-   * `offerFilter`, one per machine, each running the script as its start command and
+   * Machines rented from Vast.ai (`client`, a VastClient): of the offers matching
+   * `offerFilter`, the cheapest per chunk by `model` (a FillThroughputModel; by price an
+   * hour without one), one per machine, each running the script as its start command and
    * destroying itself after. check() destroys a machine Vast.ai says will never run;
    * stopAll() destroys whatever is left.
    */
-  constructor({ client, offerFilter, image = 'node:22', diskGb = 16, log = console.log }) {
-    Object.assign(this, { client, offerFilter, image, diskGb, log });
+  constructor({ client, offerFilter, model = null, image = 'node:22', diskGb = 16, log = console.log }) {
+    Object.assign(this, { client, offerFilter, model, image, diskGb, log });
     this.machines = []; // { offer, instanceId, gone }
     this.chosen = null;
   }
@@ -75,11 +77,12 @@ export class VastHosts {
 
   /** What renting `plan` would take, for the person to approve: { lines, dollarsPerHour, dollarsCap } over `maxHours`. */
   async offer(plan, maxHours) {
-    const offers = (await this.client.searchOffers(this.offerFilter)).sort((left, right) => left.dph_total - right.dph_total);
+    const found = await this.client.searchOffers(this.offerFilter);
+    const offers = this.model ? this.model.ranked(found, plan.chunksPerMachine) : found.sort((left, right) => left.dph_total - right.dph_total);
     this.chosen = offers.slice(0, plan.machines);
     if (this.chosen.length < plan.machines) throw new Error(`only ${this.chosen.length} offers match, for ${plan.machines} machines: loosen the filters`);
     const dollarsPerHour = this.chosen.reduce((total, offer) => total + offer.dph_total, 0);
-    const lines = this.chosen.map((offer) => `offer ${offer.id}: $${offer.dph_total.toFixed(3)}/h, ${offer.cpu_cores_effective ?? '?'} cores, ${offer.inet_up ?? '?'}/${offer.inet_down ?? '?'} Mbps up/down, ${offer.geolocation ?? '?'}`);
+    const lines = this.chosen.map((offer) => `offer ${offer.id}: $${offer.dph_total.toFixed(3)}/h, ${offer.cpu_cores_effective ?? '?'} cores, ${offer.cpu_ram ? `${(offer.cpu_ram / 1000).toFixed(0)} GB, ` : ''}${offer.inet_up ?? '?'}/${offer.inet_down ?? '?'} Mbps up/down, ${offer.geolocation ?? '?'}${this.model ? `; ${this.model.describe(offer, plan.chunksPerMachine)}` : ''}`);
     return { lines, dollarsPerHour, dollarsCap: dollarsPerHour * maxHours };
   }
 
@@ -542,13 +545,27 @@ export class FillLauncherCommand {
     return { partition: Math.floor(random() * wholePartitions), why: `chosen at random among partitions 0 to ${wholePartitions - 1}` };
   }
 
+  /** The newest `count` fill reports in the bucket (fill-jobs/<job>/reports/slice-<n>.json), unreadable ones left out. */
+  static async earlierReports(bucket, prefix, count = 50) {
+    const { keys } = await bucket.list({ prefix: `${prefix}${FillJob.FOLDER}` }).catch(() => ({ keys: [] }));
+    const reportKeys = keys.filter((key) => /\/reports\/slice-\d+\.json$/.test(key)).sort().slice(-count);
+    const reports = await Promise.all(reportKeys.map(async (key) => {
+      try {
+        return JSON.parse(new TextDecoder().decode(await bucket.get(key)));
+      } catch {
+        return null;
+      }
+    }));
+    return reports.filter(Boolean);
+  }
+
   static parse(argv) {
     return CommandLine.parse(argv, FillLauncherCommand.DEFAULTS);
   }
 
   /** The hosts `options.hosts` names, set up from the options. */
-  static hostsFor(options, env) {
-    if (options.hosts === 'vast') return new VastHosts({ client: new VastClient({ apiKey: env.VAST_API_KEY }), offerFilter: FillLauncherCommand.offerFilter(options) });
+  static hostsFor(options, env, model = null) {
+    if (options.hosts === 'vast') return new VastHosts({ client: new VastClient({ apiKey: env.VAST_API_KEY }), offerFilter: FillLauncherCommand.offerFilter(options), model });
     if (options.hosts === 'akash') return new AkashHosts({ path: join(tmpdir(), 'weave-fill-akash.yaml'), cpu: Number(options.minCores), maxUaktPerBlock: Number(options.akashMaxUaktPerBlock), writeFile });
     throw new Error(`unknown hosts ${options.hosts}: vast or akash`);
   }
@@ -559,7 +576,8 @@ export class FillLauncherCommand {
       rentable: { eq: true }, rented: { eq: false }, type: 'on-demand',
       cpu_cores_effective: { gte: Number(options.minCores) }, inet_up: { gte: Number(options.minMbps) }, inet_down: { gte: Number(options.minMbps) },
       dph_total: { lte: Number(options.maxDollarsPerHour) }, disk_space: { gte: 16 },
-      order: [['dph_total', 'asc']], limit: 50,
+      // Many, not just the cheapest an hour: a dearer machine with more cores can cost less per chunk (FillThroughputModel).
+      order: [['dph_total', 'asc']], limit: 400,
     };
   }
 
@@ -590,7 +608,10 @@ export class FillLauncherCommand {
         console.log(`partition ${partition}: ${why} (give --partition to choose)`);
       }
       const plan = new FillPlan({ machines: Number(options.machines), chunksPerMachine: Number(options.chunks), partition: Number(options.partition) });
-      const hosts = FillLauncherCommand.hostsFor(options, env);
+      // Offers are ranked by what a chunk would cost on them, from what this bucket's earlier fills measured.
+      const model = FillThroughputModel.fromReports(await FillLauncherCommand.earlierReports(bucket, prefix));
+      console.log(`estimating speed from ${model.calibratedFrom.packing} report(s) for packing (${model.packChunksPerThreadSecond.toFixed(1)} chunks a thread-second) and ${model.calibratedFrom.sources} for sources (${(model.sourceBytesPerSecond / 2 ** 20).toFixed(1)} MiB/s a machine)`);
+      const hosts = FillLauncherCommand.hostsFor(options, env, model);
       const job = new FillJob({ prefix });
       const script = FillMachineScript.build({ repoUrl: options.repo, ref: options.ref, store: options.store, address: options.address, plan, job, maxHours: Number(options.maxHours), env: bucketEnv, runBufferGib: options.runBuffer, afterwards: hosts.afterwards, fetchConcurrency: options.fetchConcurrency, downloadCap: options.downloadCap });
       const meter = new ProgressLine();
