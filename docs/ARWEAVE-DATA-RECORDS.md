@@ -80,3 +80,24 @@ lists the chunk. test/fill-simulation.test.mjs
 compares this with asking blind over sparse simulated nodes. Asking blind wasted about 500
 asks on nodes that lacked the chunk and marked real chunks as holes before these rules;
 knowing holdings wastes none and is about 1.5 times faster there.
+
+## Why a node lists a chunk and still answers 404 (2026-12-05)
+
+A fill asked node 165.254.143.16:1984 for 4001 chunks and got none, though its footprint
+record put it first. The node's `handle_get_chunk` (ar_http_iface_middleware.erl at
+933a8a99) explains it:
+
+- `GET /chunk/{offset}` reads the header `x-packing`, **defaulting to `unpacked`**.
+- If the node stores the chunk in another packing (replica 2.9, for its own address), it
+  answers **404** unless its operator turned on `features.pack_served_chunks`, which
+  unpacks (and repacks) on request.
+- `x-packing: any` makes it answer with the chunk as stored; the reply's `packing` field
+  says which (`"replica_2_9_<address>"`, from `ar_serialize:encode_packing`).
+- `/footprints` and `/data_sync_record` list data in **any** packing, so a node holding a
+  partition in replica 2.9 lists chunks it will not serve unpacked.
+
+So the node was not lying. Fills now ask nodes with `x-packing: any`, and
+`ChunkPacker.unpacked` undoes a replica 2.9 packing with that address's entropies (XOR,
+the same as packing) before packing the chunk for us. That costs entropies for the node's
+address as well as ours: 32 per footprint per address, shared by its 1024 chunks. Other
+packings (spora_2_6, spora_2_5) cannot be undone here, so those chunks are skipped.
