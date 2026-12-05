@@ -66,10 +66,10 @@ export class ArweaveGateway {
    * are asked best first by that record, and each outcome is added to it. After
    * `missingAfter` sources say they lack it (4xx), the rest are not asked; with a record,
    * only sources that have served before count, since one that never has (a gateway with
-   * no data behind it) says it lacks everything, and a node (a peer) counts only when it
-   * said it holds the thing (`holders`), since it stores only part of the weave. With
-   * `lacksTrusted` (nodes said none holds it), every gateway's 4xx counts. Sources in `skip` are not asked; those in
-   * `holders` (said to hold it) are asked first, and their 4xx counts towards missingAfter.
+   * no data behind it) says it lacks everything, and a node's (a peer's) never counts, since
+   * a node stores only part of the weave. With `lacksTrusted` (nodes' records say none holds
+   * it), every gateway's 4xx counts. Sources in `skip` are not asked; those in `holders`
+   * (said to hold it) are asked first.
    */
   async request(path, { method = 'GET', body = undefined, headers = {}, readAs = 'json', firstGatewayOnly = false, maxSources = Infinity, timeoutMs = this.timeoutMs, sourceRecord = null, missingAfter = Infinity, skip = new Set(), holders = new Set(), lacksTrusted = false } = {}) {
     const failures = [];
@@ -96,9 +96,10 @@ export class ArweaveGateway {
         // A source saying it lacks the thing (4xx) is judged once the others are asked: if none has it (a hole in the weave), no one is marked.
         const lacked = error.status >= 400 && error.status < 500;
         if (lacked) lackedBy.push(gatewayUrl);
-        // A node stores only part of the weave, so its 404 says it lacks the chunk, not that the
-        // weave does, unless it said it holds it; a gateway that has served fetches from many nodes.
-        const trusted = holders.has(gatewayUrl) || (!peers.has(gatewayUrl) && (lacksTrusted || !sourceRecord || sourceRecord.hasServed(gatewayUrl)));
+        // A node stores only part of the weave, so its 404 says it lacks the chunk, never that the
+        // weave does; a gateway fetches from many nodes, so its 404 counts once it has served (or
+        // the nodes' records say none holds the chunk: lacksTrusted).
+        const trusted = !peers.has(gatewayUrl) && (lacksTrusted || !sourceRecord || sourceRecord.hasServed(gatewayUrl));
         if (lacked && trusted) trustedLacks++;
         sourceRecord?.record(gatewayUrl, lacked ? null : false);
         // fetch's own message ("fetch failed") hides why; the cause says (refused, reset, DNS, certificate).

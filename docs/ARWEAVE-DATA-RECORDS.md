@@ -73,9 +73,10 @@ chunks.
 `SourceHoldings` (src/network/source-holdings.js) asks each known node `GET
 /footprints/{partition}/{footprint}` once per footprint a fill reaches, and `ArweaveGateway`
 then skips nodes that said they lack a chunk and asks those that hold it first. A node's 404
-for a chunk counts towards calling it a hole only if that node said it holds it: a node
-stores only part of the weave, so its 404 alone says nothing about the weave. When several
-nodes answered and none holds a chunk, a gateway's 404 is believed. test/fill-simulation.test.mjs
+never makes a chunk a hole: a node stores only part of the weave, so its 404 says nothing
+about the weave (and a node that lists a chunk serves it). Holes are called from gateways'
+answers: a gateway's 404 counts once it has served, or when several nodes answered and none
+lists the chunk. test/fill-simulation.test.mjs
 compares this with asking blind over sparse simulated nodes. Asking blind wasted about 500
 asks on nodes that lacked the chunk and marked real chunks as holes before these rules;
 knowing holdings wastes none and is about 1.5 times faster there.
