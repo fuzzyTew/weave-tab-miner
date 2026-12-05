@@ -74,7 +74,10 @@ export class ArweaveGateway {
   async request(path, { method = 'GET', body = undefined, headers = {}, readAs = 'json', firstGatewayOnly = false, maxSources = Infinity, timeoutMs = this.timeoutMs, sourceRecord = null, missingAfter = Infinity, skip = new Set(), holders = new Set(), lacksTrusted = false } = {}) {
     const failures = [];
     const ranked = (sourceRecord ? sourceRecord.ranked(this.gatewayUrls) : this.gatewayUrls).filter((url) => !skip.has(url));
-    const ordered = [...ranked.filter((url) => holders.has(url)), ...ranked.filter((url) => !holders.has(url))];
+    // A source that said it holds the thing goes first, unless its record says it keeps failing:
+    // a node can list chunks it will not serve (replica 2.9 data it does not unpack, seen live).
+    const trustedHolder = (url) => holders.has(url) && (!sourceRecord || sourceRecord.score(url) >= SourceRecord.UNTRIED_SCORE);
+    const ordered = [...ranked.filter(trustedHolder), ...ranked.filter((url) => !trustedHolder(url))];
     const gatewayUrls = ordered.slice(0, firstGatewayOnly ? 1 : maxSources);
     const lackedBy = []; // sources that answered 4xx for this request
     let trustedLacks = 0; // of those, ones whose 4xx counts towards missingAfter

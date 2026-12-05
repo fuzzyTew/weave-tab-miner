@@ -15,7 +15,8 @@ class GatewayOrderTest extends TestCase {
       const serves = url.startsWith('http://node-2.example:1984/chunk/');
       return new Response(serves ? '{"chunk":""}' : '', { status: serves ? 200 : 404, statusText: serves ? 'OK' : 'Not Found' });
     };
-    const gateway = new ArweaveGateway({ gatewayUrls: ['https://gateway-a.example', 'https://gateway-b.example'] });
+    // Holdings off: this stand-in answers 404 to everything, /footprints included, which would rule the nodes out (test/source-holdings.test.mjs covers that).
+    const gateway = new ArweaveGateway({ gatewayUrls: ['https://gateway-a.example', 'https://gateway-b.example'], learnHoldings: false });
     gateway.preferPeers(['http://node-1.example:1984', 'http://node-2.example:1984']);
     gateway.preferFirst(['http://node-3.example:1984']);
 
@@ -62,6 +63,29 @@ class GatewayOrderTest extends TestCase {
     // An ar.io error page comes down to its one line of text.
     const page = '<!DOCTYPE html>\n<html>\n<head>\n<title>Error</title>\n</head>\n<body>\n<pre>verified chunk retrieval failed: Upstream request timed out\nChunk offset: 5</pre>\n</body>\n</html>\n';
     this.report('an HTML error page is told in one line of its text', ArweaveGateway.briefBody(page) === 'verified chunk retrieval failed: Upstream request timed out Chunk offset: 5', ArweaveGateway.briefBody(page));
+    // However busy a good source is, failing or untried ones are not asked ahead of it (a fill asked twenty failing gateways ~15 times each).
+    const busy = new SourceRecord();
+    for (let request = 0; request < 50; request++) busy.record('https://good.test', true);
+    for (let request = 0; request < 3; request++) busy.record('https://failing.test', false);
+    for (let request = 0; request < 40; request++) busy.started('https://good.test');
+    const busyOrder = busy.ranked(['https://failing.test', 'https://good.test']);
+    this.report('a busy good source stays ahead of a failing idle one', busyOrder[0] === 'https://good.test', busyOrder.join());
+    const fresh = new SourceRecord();
+    for (let request = 0; request < 50; request++) fresh.record('https://good.test', true);
+    for (let request = 0; request < 40; request++) fresh.started('https://good.test');
+    this.report('an untried source still gets its turn among the good ones when they are busy', fresh.ranked(['https://good.test', 'https://new.test'])[0] === 'https://new.test');
+
+    // A node that lists a chunk but never serves it (seen live: 0 of 4001) loses its place at the front.
+    const holderAsked = [];
+    const holderGateway = new ArweaveGateway({ gatewayUrls: ['https://gateway.test'], learnHoldings: false, fetchImpl: async (url) => {
+      holderAsked.push(new URL(url).host);
+      return new URL(url).host === 'gateway.test' ? new Response(JSON.stringify({ chunk: '' })) : new Response('', { status: 404 });
+    } });
+    holderGateway.preferPeers(['http://node.test:1984']);
+    const holderRecord = new SourceRecord();
+    for (let request = 0; request < 5; request++) holderRecord.record('http://node.test:1984', false);
+    await holderGateway.request('/chunk/1', { sourceRecord: holderRecord, holders: new Set(['http://node.test:1984']) });
+    this.report('a holder that keeps failing is no longer asked first', holderAsked[0] === 'gateway.test', holderAsked.join());
     this.finish();
   }
 }

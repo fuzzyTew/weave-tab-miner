@@ -16,15 +16,24 @@ export class SourceRecord {
    * requests it has in flight (started, not yet recorded) over `comfortableInFlight`, so
    * many requests at once spread over the good sources instead of all queueing on the best
    * one, which may limit each client's rate. Dividing by the whole count (as it first did)
-   * sank proven nodes below sources that only hang once a fill kept dozens in flight.
+   * sank proven nodes below sources that only hang once a fill kept dozens in flight. And
+   * load only reorders the good sources, those whose optimistic score (untried counts as
+   * perfect) is at least `goodShare` of the best score:
+   * the rest come after them by score alone, so however busy the good ones are, a source
+   * that keeps failing (or is untried) is not asked ahead of them (a fill of 2026-12-05
+   * asked twenty failing gateways some fifteen times each that way).
    *
    * More accurate would be to weigh recent results more (a source can go down or catch
    * up) and to know which byte ranges each source holds (nodes publish theirs at
    * /data_sync_record); this counts all results alike and knows nothing of ranges.
    */
 
-  constructor({ comfortableInFlight = 8 } = {}) {
+  // The score of a source never asked (the Laplace estimate with nothing counted).
+  static UNTRIED_SCORE = 0.5;
+
+  constructor({ comfortableInFlight = 8, goodShare = 0.8 } = {}) {
     this.comfortableInFlight = comfortableInFlight;
+    this.goodShare = goodShare;
     this.countsBySource = new Map();
   }
 
@@ -67,17 +76,30 @@ export class SourceRecord {
     return this.score(sourceUrl) / (1 + (this.countsBySource.get(sourceUrl)?.inFlight ?? 0) / this.comfortableInFlight);
   }
 
+  /** The best the source's record allows: (served + 1) / (served + failed + 1), 1 until it first fails. */
+  optimisticScore(sourceUrl) {
+    const counts = this.countsBySource.get(sourceUrl);
+    return counts ? (counts.served + 1) / (counts.served + counts.failed + 1) : 1;
+  }
+
   /** The Laplace estimate described on the class, in 0..1. */
   score(sourceUrl) {
     const counts = this.countsBySource.get(sourceUrl);
-    return counts ? (counts.served + 1) / (counts.served + counts.failed + 2) : 0.5;
+    return counts ? (counts.served + 1) / (counts.served + counts.failed + 2) : SourceRecord.UNTRIED_SCORE;
   }
 
-  /** `sourceUrls` best first by loaded score; equal scores keep their given order. */
+  /** `sourceUrls` best first: the good ones by loaded score, then the rest by score; equals keep their given order. */
   ranked(sourceUrls) {
+    const best = Math.max(0, ...sourceUrls.map((sourceUrl) => this.score(sourceUrl)));
     return sourceUrls
-      .map((sourceUrl, index) => ({ sourceUrl, index, score: this.loadedScore(sourceUrl) }))
-      .sort((left, right) => right.score - left.score || left.index - right.index)
+      .map((sourceUrl, index) => {
+        const score = this.score(sourceUrl);
+        // Judged optimistically, so an untried source, or one that has never failed, gets its chance; one failure without a success drops it.
+        const good = this.optimisticScore(sourceUrl) >= best * this.goodShare;
+        // Good sources share the load among themselves; the rest wait their turn by score.
+        return { sourceUrl, index, good, rank: good ? this.loadedScore(sourceUrl) : score };
+      })
+      .sort((left, right) => Number(right.good) - Number(left.good) || right.rank - left.rank || left.index - right.index)
       .map((entry) => entry.sourceUrl);
   }
 
