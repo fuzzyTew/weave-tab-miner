@@ -59,6 +59,9 @@ class FetchPacerTest extends TestCase {
     let got = 0;
     for await (const batch of fetcher.batches(positions, { wanted: 12, batchSize: 4 })) got += batch.length;
     this.report('ChunkFetcher keeps in flight what its pacer says', got === 12 && most === 3, `${got} chunks, at most ${most} at once`);
+    const missing = new Error('no gateway succeeded for GET /chunk/1:\nGET https://a.test/chunk/1: Error: HTTP 404 Not Found: \nGET https://b.test/chunk/1: Error: HTTP 400 Bad Request: ');
+    const unreachable = new Error('no gateway succeeded for GET /chunk/1:\nGET https://a.test/chunk/1: Error: HTTP 404 Not Found: \nGET https://b.test/chunk/1: TimeoutError: The operation was aborted due to timeout');
+    this.report('a chunk every source lacks is a hole in the weave, not overload; one timed out is', ChunkFetcher.isMissingEverywhere(missing) && !ChunkFetcher.isMissingEverywhere(unreachable));
     this.finish();
   }
 }

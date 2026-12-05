@@ -39,6 +39,12 @@ export class ChunkFetcher {
     Object.assign(this, { gateway, pacer });
   }
 
+  /** Whether a failed chunk request failed only because each source answered that it lacks the chunk (HTTP 4xx), not for want of an answer. */
+  static isMissingEverywhere(error) {
+    const reasons = String(error?.message ?? '').split('\n').slice(1).filter(Boolean);
+    return reasons.length > 0 && reasons.every((reason) => /HTTP 4\d\d/.test(reason));
+  }
+
   /**
    * Yields batches of { bytes, endOffset } as each fills to `batchSize`, then the rest.
    * `positions` is an iterator of weave bytes (e.g. Replica29Layout.entropySharingPositions).
@@ -67,7 +73,8 @@ export class ChunkFetcher {
         this.pacer.finished(bytes.length, true);
       }, (error) => {
         progress.skipped++;
-        this.pacer.finished(0, false);
+        // A chunk every source said it lacks (the weave has holes) is no sign of overload; timeouts and refused connections are.
+        this.pacer.finished(0, ChunkFetcher.isMissingEverywhere(error));
         onSkip(weaveByte, error);
       }).finally(() => {
         inFlight--;
