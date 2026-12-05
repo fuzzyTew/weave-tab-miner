@@ -37,11 +37,22 @@ export class SourceRecord {
     this.countsFor(sourceUrl).inFlight++;
   }
 
-  /** Notes one request's outcome: `served` true when the source answered with the thing asked for. */
+  /**
+   * Notes one request's outcome: `served` true when the source answered with the thing
+   * asked for, false when it failed (no answer, an error), null when it answered that it
+   * lacks the thing (HTTP 4xx): no mark either way, since where the weave has holes every
+   * source lacks those chunks, and counting that against whoever was asked first would rank
+   * slow sources above prompt ones.
+   */
   record(sourceUrl, served) {
     const counts = this.countsFor(sourceUrl);
-    counts[served ? 'served' : 'failed']++;
+    if (served !== null) counts[served ? 'served' : 'failed']++;
     counts.inFlight = Math.max(0, counts.inFlight - 1);
+  }
+
+  /** Marks one outcome for `sourceUrl` without ending a request in flight (judged after the fact: a 4xx that another source showed to be a real lack). */
+  counted(sourceUrl, served) {
+    this.countsFor(sourceUrl)[served ? 'served' : 'failed']++;
   }
 
   /** The score, shared by the requests in flight there: what ranks sources for the next request. */

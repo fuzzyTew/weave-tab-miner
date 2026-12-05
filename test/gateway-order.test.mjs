@@ -54,6 +54,11 @@ class GatewayOrderTest extends TestCase {
     const before = loaded.countsFor('https://best.example').inFlight;
     loaded.record('https://best.example', true);
     this.report('a recorded answer ends its request in flight', loaded.countsFor('https://best.example').inFlight === before - 1);
+    const holes = new SourceRecord();
+    for (let request = 0; request < 5; request++) holes.record('https://prompt.example', true);
+    for (let request = 0; request < 20; request++) holes.record('https://prompt.example', null);
+    holes.record('https://slow.example', false);
+    this.report('answers that a chunk is missing (holes in the weave) do not lower a source', holes.ranked(['https://slow.example', 'https://prompt.example'])[0] === 'https://prompt.example' && holes.score('https://prompt.example') > 0.8);
     this.finish();
   }
 }

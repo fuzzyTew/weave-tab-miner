@@ -61,19 +61,25 @@ export class ArweaveGateway {
     const failures = [];
     const ordered = sourceRecord ? sourceRecord.ranked(this.gatewayUrls) : this.gatewayUrls;
     const gatewayUrls = ordered.slice(0, firstGatewayOnly ? 1 : maxSources);
+    const lackedBy = []; // sources that answered 4xx for this request
     for (const gatewayUrl of gatewayUrls) {
       const url = gatewayUrl + path;
       sourceRecord?.started(gatewayUrl);
       try {
         const response = await fetch(url, { method, body, headers, signal: AbortSignal.timeout(timeoutMs) });
-        if (!response.ok) throw new Error(`HTTP ${response.status} ${response.statusText}: ${(await response.text()).slice(0, 300)}`);
+        if (!response.ok) throw Object.assign(new Error(`HTTP ${response.status} ${response.statusText}: ${(await response.text()).slice(0, 300)}`), { status: response.status });
         const answer = readAs === 'bytes' ? new Uint8Array(await response.arrayBuffer())
           : readAs === 'json' ? JSON.parse(await response.text()) : await response.text();
         this.lastAnsweredBy = gatewayUrl;
         sourceRecord?.record(gatewayUrl, true);
+        // Another source has it, so those that said they lack it (4xx) lacked what exists: that counts against them.
+        for (const lacking of lackedBy) sourceRecord?.counted(lacking, false);
         return answer;
       } catch (error) {
-        sourceRecord?.record(gatewayUrl, false);
+        // A source saying it lacks the thing (4xx) is judged once the others are asked: if none has it (a hole in the weave), no one is marked.
+        const lacked = error.status >= 400 && error.status < 500;
+        if (lacked) lackedBy.push(gatewayUrl);
+        sourceRecord?.record(gatewayUrl, lacked ? null : false);
         // fetch's own message ("fetch failed") hides why; the cause says (refused, reset, DNS, certificate).
         const reason = `${method} ${url}: ${error.name}: ${error.message}${error.cause ? ` (${error.cause.code ?? ''}${error.cause.code ? ' ' : ''}${error.cause.message ?? error.cause})` : ''}`;
         failures.push(reason);
