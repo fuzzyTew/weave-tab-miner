@@ -48,7 +48,7 @@ export class FillMachineScript {
     return [
       exports,
       'echo "$(date -u +%T) fill machine starting"',
-      `git init /w && cd /w && git fetch --depth 1 ${quote(repoUrl)} ${quote(ref)} && git checkout FETCH_HEAD && git log -1 --format='code at %H'`,
+      `git init /w && cd /w && git fetch --depth 1 ${quote(repoUrl)} ${quote(ref)} && git checkout FETCH_HEAD && git log -1 --format='code at %H' && export WEAVE_CODE_REVISION=$(git rev-parse HEAD)`,
       `timeout ${Math.round(maxHours * 3600)} node apps/node/miner.mjs --address ${quote(address)} --partition ${plan.partition} --chunks ${plan.chunksPerMachine} --fill-only --fill-slices ${plan.machines} --fill-job ${job.jobId} --log-times --fetch-concurrency ${fetchConcurrency}${downloadCap ? ` --download-cap ${downloadCap}` : ''} --run-buffer ${runBufferGib} --store ${quote(store)} 2>&1 | tee /root/fill.log`,
       'echo "$(date -u +%T) fill ended with status ${PIPESTATUS[0]}"',
       afterwards,
@@ -319,7 +319,7 @@ export class FillLauncher {
   async progressSummary() {
     const progress = [...(await this.readProgress()).values()];
     const failures = progress.filter((entry) => entry.failed);
-    if (failures.length) return `${failures.length} machine(s) stopped with an error: ${failures[0].failed}`;
+    if (failures.length) return `${failures.length} machine(s) stopped with an error: ${failures[0].failed}${failures[0].logKey ? ` (whole log: ${failures[0].logKey} in the bucket)` : ''}`;
     if (!progress.length) return 'no machine has saved a batch yet';
     const chunks = progress.reduce((total, entry) => total + entry.chunks, 0);
     const skipped = progress.reduce((total, entry) => total + (entry.skipped ?? 0), 0);
@@ -365,7 +365,8 @@ export class FillLauncher {
       });
     }
     for (const [slice, entry] of progress) {
-      const tail = entry.logTail ?? [];
+      // Its first lines (how it started: revision, threads, sources) and its newest, each shown once.
+      const tail = [...new Set([...(entry.firstLines ?? []), ...(entry.logTail ?? [])])];
       const shown = this.shownLogLines.get(slice) ?? new Set();
       for (const line of tail.filter((candidate) => !shown.has(candidate))) this.print(`  [slice ${slice}] ${line}`);
       this.shownLogLines.set(slice, new Set(tail));
@@ -386,7 +387,7 @@ export class FillLauncher {
       if (!body) continue;
       const report = JSON.parse(new TextDecoder().decode(body));
       this.reports.set(slice, report);
-      this.log(`slice ${slice}: filled ${report.chunks} chunks in ${Math.round(report.seconds)} s (${report.mebibytesPerSecond.toFixed(1)} MiB/s; packing ${Math.round(report.packSeconds)} s${report.packThreads ? ` on ${report.packThreads} thread(s) of ${report.machine}` : ''}${report.fetchConcurrency ? `; fetches at once: ${report.fetchConcurrency}` : ''})${report.sources ? `\n  sources: ${report.sources}` : ''}`);
+      this.log(`slice ${slice}: filled ${report.chunks} chunks in ${Math.round(report.seconds)} s (${report.mebibytesPerSecond.toFixed(1)} MiB/s; packing ${Math.round(report.packSeconds)} s${report.code ? `; code ${report.code.slice(0, 10)}` : ''}${report.packThreads ? ` on ${report.packThreads} thread(s) of ${report.machine}` : ''}${report.fetchConcurrency ? `; fetches at once: ${report.fetchConcurrency}` : ''})${report.sources ? `\n  sources: ${report.sources}` : ''}${report.logKey ? `\n  its whole log: ${report.logKey} in the bucket` : ''}`);
     }
   }
 }

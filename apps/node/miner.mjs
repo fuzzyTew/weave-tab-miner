@@ -130,6 +130,8 @@ class ServerMiner {
     try {
       const options = CommandLineOptions.parse(argv);
       const timestamped = options.logTimes ? new TimestampedConsole().install() : null;
+      // The revision running, so a launcher's reader knows which code a report comes from (set by the fill machine's script).
+      if (process.env.WEAVE_CODE_REVISION) console.log(`code at ${process.env.WEAVE_CODE_REVISION}`);
       miner = new ServerMiner(options, await ServerMiner.identityFor(options));
       miner.timestampedConsole = timestamped;
       await miner.run();
@@ -292,7 +294,7 @@ class ServerMiner {
     const started = performance.now();
     const { held } = await filler.fill({ partitionNumber: this.partitionNumber, partitionUpperBound: this.session.partitionUpperBound, wanted, randomFraction }).finally(() => clearInterval(this.progressTimer));
     await this.weaveHoles?.save().catch((error) => console.error(`warn: holes not saved: ${error.message}`));
-    this.fillSummary = { chunks: held, seconds: (performance.now() - started) / 1000, packSeconds: this.packSeconds ?? 0, randomFraction, partition: this.partitionNumber, packThreads: this.randomxHost?.parallelism ?? null, machine: NodeRandomxPool.machineSummary(), fetchConcurrency: `${fetchConcurrency}, ended at ${this.fetchPacer.concurrency}`, sources: this.gateway.chunkSources.summary() };
+    this.fillSummary = { chunks: held, seconds: (performance.now() - started) / 1000, packSeconds: this.packSeconds ?? 0, randomFraction, partition: this.partitionNumber, code: process.env.WEAVE_CODE_REVISION ?? null, packThreads: this.randomxHost?.parallelism ?? null, machine: NodeRandomxPool.machineSummary(), fetchConcurrency: `${fetchConcurrency}, ended at ${this.fetchPacer.concurrency}`, sources: this.gateway.chunkSources.summary() };
   }
 
   /**
@@ -304,7 +306,7 @@ class ServerMiner {
     const bucket = this.fillBucket;
     if (!bucket) return;
     await this.weaveHoles?.save().catch((error) => console.error(`warn: holes not saved: ${error.message}`));
-    const progress = { chunks: this.heldSoFar ?? 0, fetched: this.fetchProgress?.fetched ?? 0, packSeconds: this.packSeconds ?? 0, skipped: this.skippedChunks ?? 0, lastSkipReason: this.lastSkipReason ?? null, fetchConcurrency: this.fetchPacer?.concurrency ?? null, bytesPerSecond: this.fetchPacer?.bytesPerSecond ?? null, logTail: this.timestampedConsole?.recent() ?? [], at: Date.now() };
+    const progress = { chunks: this.heldSoFar ?? 0, fetched: this.fetchProgress?.fetched ?? 0, packSeconds: this.packSeconds ?? 0, skipped: this.skippedChunks ?? 0, lastSkipReason: this.lastSkipReason ?? null, fetchConcurrency: this.fetchPacer?.concurrency ?? null, bytesPerSecond: this.fetchPacer?.bytesPerSecond ?? null, code: process.env.WEAVE_CODE_REVISION ?? null, firstLines: this.timestampedConsole?.first() ?? [], logTail: this.timestampedConsole?.recent() ?? [], at: Date.now() };
     await bucket.store.client.put(this.fillReportKey(bucket, { progress: true }), new TextEncoder().encode(JSON.stringify(progress)));
   }
 
@@ -322,7 +324,23 @@ class ServerMiner {
     const upload = bucket?.store.client.transfers.summary('up') ?? null;
     const report = { ...summary, mebibytesPerSecond: summary.seconds ? mebibytes / summary.seconds : 0, bucketUploadBytesPerSecond: upload?.bytesPerSecond ?? null, bucketUploadFailures: upload?.failures ?? null };
     console.log(`FILL-SUMMARY ${JSON.stringify(report)}`);
-    if (bucket) await bucket.store.client.put(this.fillReportKey(bucket), new TextEncoder().encode(JSON.stringify(report)));
+    if (!bucket) return;
+    // The log first, so the report (which ends a launcher's wait) names a log already there.
+    report.logKey = await this.saveFullLog(bucket);
+    await bucket.store.client.put(this.fillReportKey(bucket), new TextEncoder().encode(JSON.stringify(report)));
+  }
+
+  /** Saves the whole log (TimestampedConsole.all) beside the report; resolves its key, or null without --log-times or on failure (said why). */
+  async saveFullLog(bucket) {
+    if (!this.timestampedConsole) return null;
+    const key = this.fillJob ? this.fillJob.logKey(this.fillSlice) : `${bucket.store.prefix}fill-reports/${bucket.store.writerId}.log`;
+    try {
+      await bucket.store.client.put(key, new TextEncoder().encode(this.timestampedConsole.all()));
+      return key;
+    } catch (error) {
+      console.error(`warn: the log could not be saved at ${key}: ${error.message}`);
+      return null;
+    }
   }
 
   /**
@@ -332,7 +350,8 @@ class ServerMiner {
   async reportFillFailure(error) {
     const bucket = this.fillBucket;
     if (!bucket) return;
-    const progress = { chunks: this.heldSoFar ?? 0, failed: error.message.slice(0, 500), logTail: this.timestampedConsole?.recent() ?? [], at: Date.now() };
+    const logKey = await this.saveFullLog(bucket);
+    const progress = { chunks: this.heldSoFar ?? 0, failed: error.message.slice(0, 500), logKey, code: process.env.WEAVE_CODE_REVISION ?? null, firstLines: this.timestampedConsole?.first() ?? [], logTail: this.timestampedConsole?.recent() ?? [], at: Date.now() };
     await bucket.store.client.put(this.fillReportKey(bucket, { progress: true }), new TextEncoder().encode(JSON.stringify(progress)));
   }
 

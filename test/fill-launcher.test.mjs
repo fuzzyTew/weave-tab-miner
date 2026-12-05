@@ -103,6 +103,13 @@ class FillLauncherTest extends TestCase {
     setTail(['17:31:48 claimed slice 0 of 1', '17:32:10 packed and held 256 chunks in 40 s']);
     await streaming.launcher.showNewLogLines();
     this.report('the machine\'s log is streamed, each line once', streamed.join('|') === '  [slice 0] 17:31:48 claimed slice 0 of 1|  [slice 0] 17:32:10 packed and held 256 chunks in 40 s', streamed.join('|'));
+    // Its first lines arrive even when a busy log has pushed them out of the newest before the launcher looks.
+    const busy = FillLauncherTest.launcher({ prices: [0.6], behaviour: () => 'hang', machines: 1, maxDollars: 5, maxHours: 1 });
+    const busyLines = [];
+    busy.launcher.print = (line) => busyLines.push(line);
+    busy.launcher.bucket.objects.set(progressKey, new TextEncoder().encode(JSON.stringify({ chunks: 0, firstLines: ['18:22:50 code at abc', '18:22:51 packing in 7 RandomX thread(s)'], logTail: ['18:23:49 chunk at 1 failed'] })));
+    await busy.launcher.showNewLogLines();
+    this.report('a machine\'s first lines are shown though its newest have moved on', busyLines.join('|') === '  [slice 0] 18:22:50 code at abc|  [slice 0] 18:22:51 packing in 7 RandomX thread(s)|  [slice 0] 18:23:49 chunk at 1 failed', busyLines.join('|'));
 
     // A report an earlier launch left in the bucket does not end this one.
     const earlier = FillLauncherTest.launcher({ prices: [0.6], behaviour: () => 'hang', machines: 1, maxDollars: 2, maxHours: 0.5 });
@@ -123,6 +130,7 @@ class FillLauncherTest extends TestCase {
     const script = FillMachineScript.build({ repoUrl: 'https://example.test/repo', ref: 'abc123', store: 's3://bucket/weave', address: 'A'.repeat(43), plan, job: new FillJob({ prefix: 'weave/', jobId: 'job9' }), maxHours: 2, env: { AWS_SECRET_ACCESS_KEY: "se'cret" }, runBufferGib: 2, afterwards: 'sleep infinity' });
     this.report('the script passes keys by environment, quoted, never as arguments', script.includes("export AWS_SECRET_ACCESS_KEY='se'\\''cret'") && !/miner\.mjs[^\n]*cret/.test(script));
     this.report('every machine runs the same script, claiming one of the slices, under a time limit, then the hosts\' last step', /timeout 7200 node apps\/node\/miner\.mjs .*--fill-slices 4 --fill-job job9 /.test(script) && script.endsWith('sleep infinity'));
+    this.report('the machine passes the revision it checked out to the miner', script.includes('export WEAVE_CODE_REVISION=$(git rev-parse HEAD)'));
     this.report('it fits Vast.ai\'s 4048-character limit', script.length < 4048, `${script.length} characters`);
 
     const written = new Map();
