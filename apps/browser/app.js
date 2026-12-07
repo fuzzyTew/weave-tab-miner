@@ -15,6 +15,8 @@ import { NetworkTarget } from '../../src/network/network-target.js';
 import { ArweaveWallet } from '../../src/wallet/wallet.js';
 import { ChunkShareBridge } from '../../src/storage/chunk-share.js';
 import { RandomxWorkerHost, RandomxH0Hasher, RandomxSquaredEntropySource } from '../../src/mining/randomx.js';
+import { RandomxHostPool } from '../../src/mining/randomx-host-pool.js';
+import { RememberedField } from './remembered-field.js';
 import { ChainStateStore } from '../../src/storage/chain-state-store.js';
 import { BundledResources, RunYourself } from './resources.js';
 import { PageView } from './page-view.js';
@@ -92,14 +94,17 @@ class BrowserNodeApp {
   async startRandomx() {
     this.view.setText('randomxStatus', 'building the 512 MiB cache…');
     try {
-      const host = new RandomxWorkerHost(() => BundledResources.worker('randomxWorkerSource'));
+      // Several RandomX workers pack in parallel (each holds its own 512 MiB cache), as many as the setting says or this device allows.
+      const threads = this.packingThreads();
+      const workers = Array.from({ length: threads }, () => new RandomxWorkerHost(() => BundledResources.worker('randomxWorkerSource')));
+      const host = threads > 1 ? new RandomxHostPool(workers) : workers[0];
       await host.ready();
       this.randomxHost = host;
       this.h0Hasher = new RandomxH0Hasher(host);
       // 32 entropies (8 MiB each, 256 MiB) cover one chunk's sub-chunks, so batches of chunks
       // sharing a bucket position reuse them instead of recomputing per batch.
       this.entropySource = new RandomxSquaredEntropySource(host, { keepEntropies: HoldingPanel.KEPT_ENTROPIES });
-      this.view.setText('randomxStatus', 'real (Arweave\'s RandomX in WebAssembly)');
+      this.view.setText('randomxStatus', `real (Arweave's RandomX in WebAssembly, ${threads} worker${threads === 1 ? '' : 's'})`);
       this.view.log('RandomX ready: H0 and packing are real', 'good');
       return true;
     } catch (error) {
@@ -107,6 +112,22 @@ class BrowserNodeApp {
       this.view.log(`RandomX unavailable, so H0 and packing fall back to stand-ins that find nothing real: ${error.message}`, 'error');
       return false;
     }
+  }
+
+  static PACKING_THREADS_KEY = 'weave-tab-miner.packing-threads';
+  // A tab's ceiling when the setting is empty: each worker holds 512 MiB, and a tab past a few GiB may be closed by the browser.
+  static AUTO_MOST_PACKING_THREADS = 4;
+
+  /**
+   * RandomX workers to pack with: the Settings value if set, else RandomxHostPool.threadsFor
+   * this device (navigator.deviceMemory is rounded and capped at 8 GiB, and missing outside
+   * Chromium, where 4 GiB is assumed).
+   */
+  packingThreads() {
+    this.packingThreadsField ??= new RememberedField({ input: this.view.elements.packingThreadsInput, key: BrowserNodeApp.PACKING_THREADS_KEY });
+    const chosen = Math.round(Number(this.packingThreadsField.value));
+    if (chosen >= 1) return Math.min(chosen, 64);
+    return RandomxHostPool.threadsFor({ cores: navigator.hardwareConcurrency || 2, memoryBytes: (navigator.deviceMemory ?? 4) * 2 ** 30, maxThreads: BrowserNodeApp.AUTO_MOST_PACKING_THREADS });
   }
 
   get usingRealRandomx() {

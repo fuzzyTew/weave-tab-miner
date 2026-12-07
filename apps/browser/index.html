@@ -608,6 +608,9 @@
           <label for="mostRequestsInput">Most chunk requests at once (remembered)
             <input id="mostRequestsInput" type="number" min="1" max="256" step="1" placeholder="24" autocomplete="off">
           </label>
+          <label for="packingThreadsInput">RandomX workers for packing (empty: as this device allows, up to 4; each takes 512 MiB; remembered, used from the next load)
+            <input id="packingThreadsInput" type="number" min="1" max="64" step="1" placeholder="auto" autocomplete="off">
+          </label>
           <p class="stage-note">Without a cap, the page keeps more chunk requests in flight while that raises the rate, up to the most set here, and fewer when it stops helping; a cap holds it under the rate you set, to leave room for others on a shared connection.</p>
         </fieldset>
         <fieldset class="stage">
