@@ -203,19 +203,18 @@ export class S3Client {
    * storage is freed, up to `concurrency` deletes at a time. When the service asks to slow
    * down (503 SlowDown, after the usual tries), that delete waits `slowDownMs`, doubling up
    * to `longestWaitMs`, and the deletes at once are halved; they creep back up by one every
-   * `concurrency` deletes that go through. More than `slowDownsInARow` asks in a row with
-   * nothing deleted between gives up. `onProgress(done, total)` after each delete; `sleep`
+   * `concurrency` deletes that go through. One delete asked to slow down more than
+   * `slowDownsInARow` times (about five minutes of waiting by default) gives up. `onProgress(done, total)` after each delete, `onSlowDown(waitMs, allowed)` on each ask; `sleep`
    * is injectable so tests run quickly. Answers { objects, bytes } removed.
    */
-  async deleteEverything({ prefix = '', concurrency = 16, slowDownMs = 2000, longestWaitMs = 60_000, slowDownsInARow = 8, onProgress = () => {}, sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)) } = {}) {
+  async deleteEverything({ prefix = '', concurrency = 16, slowDownMs = 2000, longestWaitMs = 60_000, slowDownsInARow = 8, onProgress = () => {}, onSlowDown = () => {}, sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)) } = {}) {
     const versions = await this.listVersions({ prefix });
     const queue = [...versions];
-    const pace = { allowed: concurrency, running: 0, wait: slowDownMs, slowDowns: 0, sinceSlowDown: 0, done: 0 };
+    const pace = { allowed: concurrency, wait: slowDownMs, sinceSlowDown: 0, done: 0 };
     const deleteOne = async (version) => {
-      for (;;) {
+      for (let slowDowns = 0; ; slowDowns++) {
         try {
           await this.delete(version.key, { versionId: version.versionId });
-          pace.slowDowns = 0;
           pace.wait = slowDownMs;
           if (++pace.sinceSlowDown >= concurrency && pace.allowed < concurrency) {
             pace.allowed++;
@@ -224,11 +223,13 @@ export class S3Client {
           onProgress(++pace.done, versions.length);
           return;
         } catch (error) {
-          if (!/\b503\b|SlowDown/.test(error.message) || ++pace.slowDowns > slowDownsInARow) throw error;
+          if (!/\b503\b|SlowDown/.test(error.message) || slowDowns >= slowDownsInARow) throw error;
           pace.allowed = Math.max(1, Math.floor(pace.allowed / 2));
           pace.sinceSlowDown = 0;
-          await sleep(pace.wait);
-          pace.wait = Math.min(longestWaitMs, pace.wait * 2);
+          const wait = Math.max(pace.wait, Math.min(longestWaitMs, slowDownMs * 2 ** slowDowns));
+          pace.wait = Math.min(longestWaitMs, wait * 2);
+          onSlowDown(wait, pace.allowed);
+          await sleep(wait);
         }
       }
     };
