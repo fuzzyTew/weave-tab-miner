@@ -9,12 +9,21 @@ export class EntropyCache {
    * every batch of one position set (1024 chunks share them, packed 128 at a time), so
    * keeping 32 (256 MiB) computes them once instead of eight times. With fewer than 32 kept,
    * a batch's 32 keys would push each other out, so 0 is the useful alternative.
+   *
+   * `spill` (optional) is a second, larger tier, such as a disk (DiskEntropyStore):
+   * { has(keyHex), read(keyHex) → Promise of bytes or null, write(keyHex, bytes) → Promise }.
+   * An entropy pushed out of memory is written there, and one missing from memory is read
+   * back from there before it is computed again: reading 8 MiB from a disk takes
+   * hundredths of a second, computing it with RandomX whole seconds, so a machine with
+   * little memory can still unpack from several node packings.
    */
-  constructor({ source, maxEntries = 32 }) {
-    Object.assign(this, { source, maxEntries });
+  constructor({ source, maxEntries = 32, spill = null }) {
+    Object.assign(this, { source, maxEntries, spill });
     this.entries = new Map(); // key hex -> Promise of entropy, oldest first
     this.computed = 0;
     this.reused = 0;
+    this.readBack = 0;
+    this.spillFailures = 0;
   }
 
   /**
@@ -45,11 +54,31 @@ export class EntropyCache {
       this.entries.set(keyHex, held); // most recently used last
       return held;
     }
-    this.computed++;
-    const pending = Promise.resolve(this.source.entropy(key));
+    const pending = this.spill?.has(keyHex) ? this.readSpilled(key, keyHex) : this.compute(key);
     pending.catch(() => this.entries.delete(keyHex)); // a failure is not kept
     this.entries.set(keyHex, pending);
-    while (this.entries.size > this.maxEntries) this.entries.delete(this.entries.keys().next().value);
+    while (this.entries.size > this.maxEntries) this.evictOldest();
     return pending;
+  }
+
+  compute(key) {
+    this.computed++;
+    return Promise.resolve(this.source.entropy(key));
+  }
+
+  /** An entropy read back from the spill tier, computed after all if it cannot be read. */
+  async readSpilled(key, keyHex) {
+    const bytes = await this.spill.read(keyHex).catch(() => null);
+    if (!bytes) return this.compute(key);
+    this.readBack++;
+    return bytes;
+  }
+
+  /** Drops the least recently used entropy from memory, writing it to the spill tier if there is one. */
+  evictOldest() {
+    const [keyHex, pending] = this.entries.entries().next().value;
+    this.entries.delete(keyHex);
+    if (!this.spill || this.spill.has(keyHex)) return;
+    pending.then((bytes) => this.spill.write(keyHex, bytes)).catch(() => { this.spillFailures++; });
   }
 }

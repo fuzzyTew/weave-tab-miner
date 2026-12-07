@@ -5,7 +5,7 @@
 //                       [--vdf server|local|replay] [--sample data/sample-block.json]
 //                       [--stub-randomx] [--test-ease 1000000000] [--aim-at-held]
 //                       [--store /path/to/folder | s3://bucket/prefix]... [--run-buffer GiB] [--medium nvme|hard-drive|usb-flash|disc-library]
-//                       [--fill-only] [--fill-start 0.25 | --fill-slices 8 --fill-job <id>] [--log-times] [--fetch-concurrency auto|32] [--most-fetches 256] [--download-cap MB/s] [--progress-seconds 30] [--pack-threads auto|4] [--entropy-cache auto|160]
+//                       [--fill-only] [--fill-start 0.25 | --fill-slices 8 --fill-job <id>] [--log-times] [--fetch-concurrency auto|32] [--most-fetches 256] [--download-cap MB/s] [--progress-seconds 30] [--pack-threads auto|4] [--entropy-cache auto|160] [--entropy-disk auto|0]
 //
 // --keyfile is an Arweave wallet (JWK JSON): it mines for the wallet's address and, with live
 // VDF steps and no test options, turns each solution into a block, signs it and posts it to
@@ -63,6 +63,7 @@ import { Bytes } from '../../src/core/bytes.js';
 import { ConsensusConstants } from '../../src/core/constants.js';
 import { SliceClaims } from '../../src/storage/slice-claims.js';
 import { FillJob } from '../../src/storage/fill-job.js';
+import { DiskEntropyStore } from './disk-entropy-store.mjs';
 import { NodeRandomxPool } from './node-web-worker.mjs';
 import { WeaveHoles } from '../../src/storage/weave-holes.js';
 import { ChunkFetcher } from '../../src/network/chunk-fetcher.js';
@@ -101,7 +102,7 @@ class CommandLineOptions {
   /**
    * `--name value` pairs and bare `--flag`s, with defaults.
    */
-  static DEFAULTS = { partition: null, chunks: '8', vdf: 'server', sample: null, testEase: '1', aimAtHeld: false, stubRandomx: false, address: null, keyfile: null, localnet: null, readBudget: null, state: join(homedir(), '.weave-tab-miner'), store: [], medium: null, runBuffer: '0', fillOnly: false, fillStart: null, fillSlices: null, fetchConcurrency: null, downloadCap: null, fillJob: null, logTimes: false, progressSeconds: '30', packThreads: 'auto', mostFetches: '256', entropyCache: 'auto' };
+  static DEFAULTS = { partition: null, chunks: '8', vdf: 'server', sample: null, testEase: '1', aimAtHeld: false, stubRandomx: false, address: null, keyfile: null, localnet: null, readBudget: null, state: join(homedir(), '.weave-tab-miner'), store: [], medium: null, runBuffer: '0', fillOnly: false, fillStart: null, fillSlices: null, fetchConcurrency: null, downloadCap: null, fillJob: null, logTimes: false, progressSeconds: '30', packThreads: 'auto', mostFetches: '256', entropyCache: 'auto', entropyDisk: 'auto' };
 
   static parse(argv) {
     const options = CommandLine.parse(argv, CommandLineOptions.DEFAULTS);
@@ -259,10 +260,16 @@ class ServerMiner {
     const entropyCacheEntries = this.options.entropyCache === 'auto'
       ? NodeRandomxPool.autoEntropyCache(this.randomxHost?.parallelism ?? 1)
       : Number(this.options.entropyCache);
-    this.gateway.packingAffinity.addressesPerFootprint = Math.max(1, Math.floor(entropyCacheEntries / 32) - 1);
-    console.log(`keeping ${entropyCacheEntries} entropies (${(entropyCacheEntries / 128).toFixed(1)} GiB): up to ${this.gateway.packingAffinity.addressesPerFootprint} node packing(s) a footprint`);
+    // More on disk (DiskEntropyStore), as many as its free space allows: read back in hundredths of a second, not recomputed in seconds.
+    const entropyDirectory = join(this.options.state, 'entropies');
+    const diskEntries = this.options.entropyDisk === 'auto' ? await DiskEntropyStore.autoMaxEntries(entropyDirectory) : Number(this.options.entropyDisk);
+    const entropySpill = diskEntries > 0 ? await DiskEntropyStore.open({ directory: entropyDirectory, maxEntries: diskEntries }) : null;
+    this.entropySpill = entropySpill;
+    this.gateway.packingAffinity.addressesPerFootprint = Math.max(1, Math.floor((entropyCacheEntries + diskEntries) / 32) - 1);
+    console.log(`keeping ${entropyCacheEntries} entropies in memory (${(entropyCacheEntries / 128).toFixed(1)} GiB) and ${diskEntries} on disk (${(diskEntries / 128).toFixed(1)} GiB): up to ${this.gateway.packingAffinity.addressesPerFootprint} node packing(s) a footprint`);
     const filler = new ChunkFiller({
       entropyCacheEntries,
+      entropySpill,
       pacer: this.fetchPacer,
       knownHoles: this.weaveHoles ?? null,
       onProgress: (progress) => { this.fetchProgress = progress; },
@@ -291,6 +298,11 @@ class ServerMiner {
         this.reportFillProgress().catch((error) => console.error(`warn: progress not saved: ${error.message}`));
       },
     });
+    // For the report: how the entropies were come by, so a run shows whether the disk tier paid off.
+    this.entropySummary = () => {
+      const cache = filler.entropySource;
+      return { computed: cache.computed, reusedInMemory: cache.reused, readFromDisk: cache.readBack, writtenToDisk: entropySpill?.writes ?? 0, diskWriteFailures: cache.spillFailures };
+    };
     if (this.options.sample) {
       // The saved block's two chunks, from its own proofs, unless the store has them already.
       const chunks = ['poa', 'poa2'].map((proof, index) => ({
@@ -311,7 +323,7 @@ class ServerMiner {
     const started = performance.now();
     const { held } = await filler.fill({ partitionNumber: this.partitionNumber, partitionUpperBound: this.session.partitionUpperBound, wanted, randomFraction }).finally(() => clearInterval(this.progressTimer));
     await this.weaveHoles?.save().catch((error) => console.error(`warn: holes not saved: ${error.message}`));
-    this.fillSummary = { chunks: held, seconds: (performance.now() - started) / 1000, packSeconds: this.packSeconds ?? 0, randomFraction, partition: this.partitionNumber, code: process.env.WEAVE_CODE_REVISION ?? null, packThreads: this.randomxHost?.parallelism ?? null, peakFetchBytesPerSecond: this.peakFetchBytesPerSecond ?? null, machine: NodeRandomxPool.machineSummary(), fetchConcurrency: `${fetchConcurrency}, ended at ${this.fetchPacer.concurrency}`, sources: this.gateway.chunkSources.summary() };
+    this.fillSummary = { chunks: held, seconds: (performance.now() - started) / 1000, packSeconds: this.packSeconds ?? 0, randomFraction, partition: this.partitionNumber, code: process.env.WEAVE_CODE_REVISION ?? null, packThreads: this.randomxHost?.parallelism ?? null, peakFetchBytesPerSecond: this.peakFetchBytesPerSecond ?? null, machine: NodeRandomxPool.machineSummary(), fetchConcurrency: `${fetchConcurrency}, ended at ${this.fetchPacer.concurrency}`, sources: this.gateway.chunkSources.summary(), entropies: this.entropySummary?.() ?? null };
   }
 
   /**

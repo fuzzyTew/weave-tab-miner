@@ -42,7 +42,7 @@ export class ChunkFiller {
    */
   constructor({
     gateway, network = NetworkTarget.MAINNET, identity, entropySource, storage, save = async () => false,
-    concurrency = ChunkFiller.CONCURRENCY, pacer = null, knownHoles = null, saveConcurrency = 4, checkProofs = true, placeProofs = true, batchSize = ChunkFiller.BATCH_SIZE, entropyCacheEntries = 32, runCollector = null,
+    concurrency = ChunkFiller.CONCURRENCY, pacer = null, knownHoles = null, saveConcurrency = 4, checkProofs = true, placeProofs = true, batchSize = ChunkFiller.BATCH_SIZE, entropyCacheEntries = 32, entropySpill = null, runCollector = null,
     onProgress = () => {}, onSkip = () => {}, onPackProgress = () => {}, onBatchHeld = () => {}, onSaving = () => {}, onProofsUnplaced = () => {},
   }) {
     Object.assign(this, { gateway, network, identity, storage, save, concurrency, pacer, knownHoles, saveConcurrency, checkProofs, placeProofs, batchSize, runCollector, onProgress, onSkip, onPackProgress, onBatchHeld, onSaving, onProofsUnplaced });
@@ -50,7 +50,7 @@ export class ChunkFiller {
     this.collecting = null; // the runCollector while a fill large enough to complete runs uses it
     this.savesInFlight = new Set();
     this.saveError = null;
-    this.entropySource = new EntropyCache({ source: entropySource, maxEntries: entropyCacheEntries });
+    this.entropySource = new EntropyCache({ source: entropySource, maxEntries: entropyCacheEntries, spill: entropySpill });
   }
 
   /** Requests at once: enough to hide each request's latency, few enough to be polite. */
