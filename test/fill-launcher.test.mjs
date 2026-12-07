@@ -215,6 +215,28 @@ class FillLauncherTest extends TestCase {
     ]);
     this.report('backups are joined: the newest\'s fields, and every bucket any of them holds', joinedAccount.memberKey === 'm' && joinedAccount.buckets.length === 1 && joinedAccount.buckets[0].secret === 's' && joinedAccount.fillLauncher?.hosts === 'vast');
     this.report('a B2 endpoint names its region', S3Client.regionOf('https://s3.us-east-005.backblazeb2.com') === 'us-east-005' && S3Client.regionOf('https://acct.r2.cloudflarestorage.com') === 'auto');
+    // A launcher-only account: a new passphrase opens only the bucket in use, its keys and the launcher's field; no member key or shares.
+    const onlyBackup = new AccountBackup({ iterations: 1000 });
+    const published = [];
+    onlyBackup.publish = async (publishedDerived, publishedAccount) => { published.push({ publishedDerived, publishedAccount }); return 'launcher-item'; };
+    const mainAccount = new LauncherAccount({ backup: onlyBackup, sources: null, sharedWallet: async () => null });
+    mainAccount.account = {
+      memberKey: 'secret member key', keyShares: { one: 'share' },
+      buckets: [
+        { endpoint: 'https://s3.test', bucket: 'fills', prefix: 'weave', keyId: 'id1', secret: 'key1' },
+        { endpoint: 'https://s3.test', bucket: 'other', prefix: '', keyId: 'id2', secret: 'key2' },
+      ],
+      fillLauncher: { hosts: 'vast', address: 'a'.repeat(43), vastApiKey: 'vast key' },
+    };
+    const made = await mainAccount.makeLauncherOnly({ store: 's3://fills/weave', hosts: 'vast', address: 'a'.repeat(43) }, { VAST_API_KEY: 'vast key' });
+    const sealedFor = published[0];
+    const reopened = await onlyBackup.open(await onlyBackup.derive(made.passphrase), (await onlyBackup.seal(sealedFor.publishedDerived, sealedFor.publishedAccount)).sealed);
+    this.report('a launcher-only account holds the bucket in use, its keys and the Vast.ai key, and no member key or shares',
+      /^launcher-[A-Za-z0-9_-]{32}$/.test(made.passphrase) && reopened.account.buckets.length === 1 && reopened.account.buckets[0].bucket === 'fills'
+      && reopened.account.fillLauncher.vastApiKey === 'vast key' && !('memberKey' in reopened.account) && !('keyShares' in reopened.account) && reopened.account.launcherOnly === true,
+      JSON.stringify(reopened.account).slice(0, 200));
+    const nothingToCopy = await mainAccount.makeLauncherOnly({ store: 's3://nowhere/x' }, {}).then(() => 'made', (error) => error.message);
+    this.report('it refuses when the store has no bucket with keys to copy', /no bucket with keys/.test(nothingToCopy), nothingToCopy);
     this.finish();
   }
 }

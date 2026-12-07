@@ -14,6 +14,7 @@ import { AccountBackup } from '../../src/group/account-backup.js';
 import { ArweaveWallet } from '../../src/wallet/wallet.js';
 import { UploadBudget } from '../../src/wallet/bundle.js';
 import { MemoryStorage } from '../../src/core/memory-storage.js';
+import { Bytes } from '../../src/core/bytes.js';
 import { FillJob } from '../../src/storage/fill-job.js';
 import { readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -418,8 +419,9 @@ export class LauncherAccount {
    * Asks for the passphrase (Enter skips; shown as typed with `show`, for typing it
    * carefully where no one is looking) and opens the newest backup; resolves whether one opened.
    */
-  async open(prompt, { show = false } = {}) {
-    const passphrase = await prompt.ask(`Account passphrase, as in the page (Enter to skip${show ? '' : '; --show-passphrase shows it as you type'})`, { secret: !show });
+  async open(prompt, { show = false, passphrase = null } = {}) {
+    // Given (a launcher-only account's, from WEAVE_LAUNCHER_PASSPHRASE, where no one types), else asked.
+    passphrase ??= await prompt.ask(`Account passphrase, as in the page (Enter to skip${show ? '' : '; --show-passphrase shows it as you type'})`, { secret: !show });
     if (!passphrase) return false;
     console.log('opening the account (a few seconds)…');
     this.derived = await this.backup.derive(passphrase);
@@ -484,6 +486,27 @@ export class LauncherAccount {
     return { fillLauncher, buckets, changed };
   }
 
+  /**
+   * Makes a launcher-only account from the opened one: a new random passphrase (24 random
+   * bytes, about 190 bits), under which only what fills need is sealed and published (the
+   * bucket in use with its keys, and the launcher's own field: hosts, address, Vast.ai key),
+   * none of the cloud's member key or key shares. Resolves { passphrase, check, itemId }.
+   * Given to a workflow as one secret (WEAVE_LAUNCHER_PASSPHRASE), it can run fills and no more:
+   * the bucket key is limited to the bucket, and the Vast.ai key can rent.
+   */
+  async makeLauncherOnly(options, env, { randomBytes = (count) => crypto.getRandomValues(new Uint8Array(count)) } = {}) {
+    if (!this.account) throw new Error('open your account first (its passphrase), so there is something to copy');
+    const { fillLauncher, buckets } = this.wanted(options, env);
+    const [, bucket, prefix = ''] = /^s3:\/\/([^/?]+)\/?([^?]*)/.exec(options.store ?? '') ?? [];
+    const inUse = buckets.filter((settings) => settings.bucket === bucket && (settings.prefix ?? '').replace(/^\/+|\/+$/g, '') === prefix.replace(/\/+$/, '') && settings.keyId);
+    if (!inUse.length) throw new Error(`no bucket with keys for ${options.store ?? 'the store'} to copy: give --store, or keep the bucket's keys in your account first`);
+    if (!fillLauncher.vastApiKey) throw new Error('no Vast.ai key to copy: type it once (VAST_API_KEY, or when asked) and keep it in your account first');
+    const passphrase = `launcher-${Bytes.toBase64Url(randomBytes(24))}`;
+    const derived = await this.backup.derive(passphrase);
+    const itemId = await this.backup.publish(derived, { launcherOnly: true, buckets: inUse, fillLauncher }, { wallet: await this.sharedWallet(), budget: new UploadBudget({ storage: new MemoryStorage() }) });
+    return { passphrase, check: AccountBackup.checkOf(derived), itemId };
+  }
+
   /** Offers to keep what was typed in the account, sealed under its passphrase; sends a new copy if asked. */
   async offerToSave(options, env, prompt) {
     if (!this.account) return;
@@ -497,7 +520,7 @@ export class LauncherAccount {
 
 export class FillLauncherCommand {
   /** The command line: options as in the file's header, keys from the environment. */
-  static DEFAULTS = { store: null, address: null, partition: null, machines: '1', chunks: '4000', maxDollars: '2', maxHours: '2', maxDollarsPerHour: '0.3', minCores: '8', minMbps: '500', ref: 'main', repo: 'https://github.com/fuzzyTew/weave-tab-miner', runBuffer: '2', dryRun: false, yes: false, hosts: null, akashMaxUaktPerBlock: '1000', showPassphrase: false, fetchConcurrency: 'auto', downloadCap: null };
+  static DEFAULTS = { store: null, address: null, partition: null, machines: '1', chunks: '4000', maxDollars: '2', maxHours: '2', maxDollarsPerHour: '0.3', minCores: '8', minMbps: '500', ref: 'main', repo: 'https://github.com/fuzzyTew/weave-tab-miner', runBuffer: '2', dryRun: false, yes: false, hosts: null, akashMaxUaktPerBlock: '1000', showPassphrase: false, fetchConcurrency: 'auto', downloadCap: null, makeLauncherAccount: false };
 
   /** What the command asks for when it is not given: [option or environment name, question, default, secret]. */
   static QUESTIONS = [
@@ -605,8 +628,18 @@ export class FillLauncherCommand {
       const sources = new ArweaveSources({ gateway: new ArweaveGateway(), log: (message) => console.log(`sources: ${message}`) });
       const account = new LauncherAccount({ sources, sharedWallet: async () => ArweaveWallet.fromJwk(JSON.parse(await readFile(new URL('../../data/public-key.json', import.meta.url), 'utf8')).jwk) });
       const typed = { ...processEnv };
-      if (prompt.interactive && await account.open(prompt, { show: options.showPassphrase })) await account.applyTo(options, typed, prompt);
+      // A launcher-only account's passphrase in the environment opens it with no one typing (a workflow's secret).
+      const givenPassphrase = processEnv.WEAVE_LAUNCHER_PASSPHRASE || null;
+      if ((givenPassphrase || prompt.interactive) && await account.open(prompt, { show: options.showPassphrase, passphrase: givenPassphrase })) await account.applyTo(options, typed, prompt);
       const env = await FillLauncherCommand.complete(options, typed, prompt);
+      if (options.makeLauncherAccount) {
+        const made = await account.makeLauncherOnly(options, env);
+        console.log(`made a launcher-only account (backup ${made.itemId}; check ${made.check}): only the bucket in use, its keys, and the Vast.ai key and launcher settings; no member key or key shares.`);
+        console.log(`its passphrase, shown once (copy it now; it is not kept anywhere else):\n\n  ${made.passphrase}\n`);
+        console.log('add it as the repository secret WEAVE_LAUNCHER_PASSPHRASE (GitHub: Settings → Secrets and variables → Actions → New repository secret); the Test fill workflow then needs nothing else.');
+        console.log('it may take a few minutes before gateways find the new backup.');
+        return;
+      }
       await account.offerToSave(options, env, prompt);
       const [, bucketName, prefixPath = ''] = /^s3:\/\/([^/?]+)\/?([^?]*)/.exec(options.store) ?? [];
       if (!bucketName) throw new Error('--store must be s3://bucket/prefix');
