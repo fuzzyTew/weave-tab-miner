@@ -155,6 +155,12 @@ missing, fetches this repository and starts the launcher (it asks for everything
 if (!(Get-Command node -ea 0)) { winget install -e --id OpenJS.NodeJS --scope user --accept-package-agreements --accept-source-agreements; $env:Path = [Environment]::GetEnvironmentVariable('Path','User') + ';' + [Environment]::GetEnvironmentVariable('Path','Machine') }; $d="$env:TEMP\weave"; iwr https://github.com/fuzzyTew/weave-tab-miner/archive/refs/heads/main.zip -OutFile "$d.zip"; Expand-Archive -Force "$d.zip" $d; node --use-system-ca "$d\weave-tab-miner-main\apps\node\fill-launcher.mjs" --show-passphrase
 ```
 
+**Without anyone at a terminal**, the `Test fill` workflow (.github/workflows/test-fill.yml)
+runs the same launcher from GitHub, started from the Actions tab or with `gh workflow run
+test-fill.yml -f chunks=4000 -f max_dollars=0.10`. It needs six repository secrets (listed at the
+top of the workflow: the Vast.ai key, the bucket-limited key and its secret, the endpoint, the
+store and the address), never prints them, refuses a cap over $0.50, and runs one fill at a time.
+
 `--use-system-ca` trusts the certificates Windows trusts (a network that inspects secure
 connections installs its own). Afterwards `Remove-Item -Recurse -Force "$env:TEMP\weave*"`.
 

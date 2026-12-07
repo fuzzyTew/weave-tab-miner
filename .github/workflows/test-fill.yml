@@ -1,0 +1,80 @@
+# One small fill on one rented machine, started by hand (or by `gh workflow run test-fill.yml`), so
+# a fill can be measured without someone at a terminal. Nothing runs until the repository has these
+# secrets (Settings → Secrets and variables → Actions), and none of them is ever printed:
+#   VAST_API_KEY         a Vast.ai API key
+#   WEAVE_BUCKET_KEY_ID  an application key id limited to the one bucket (B2)
+#   WEAVE_BUCKET_KEY     its secret
+#   WEAVE_S3_ENDPOINT    e.g. https://s3.us-east-005.backblazeb2.com
+#   WEAVE_STORE          e.g. s3://<bucket>/weave
+#   WEAVE_ADDRESS        the mining address to pack for (43 characters)
+# The bucket key travels to the machine in its start script, which the host can read: it must be
+# limited to this bucket. Each run is capped by `max_dollars` (at most WORST_CASE_CAP below), and
+# the machine ends itself within an hour whatever happens here.
+name: Test fill
+
+on:
+  workflow_dispatch:
+    inputs:
+      chunks:
+        description: Chunks to fill (4000 is about 1 GB)
+        default: '4000'
+      max_dollars:
+        description: Most this run may cost, in dollars (at most 0.50)
+        default: '0.10'
+      partition:
+        description: Partition (empty continues the bucket's)
+        default: ''
+
+# One test fill at a time: a second waits rather than renting beside the first.
+concurrency:
+  group: test-fill
+  cancel-in-progress: false
+
+jobs:
+  fill:
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    env:
+      WORST_CASE_CAP: '0.50'
+      VAST_API_KEY: ${{ secrets.VAST_API_KEY }}
+      AWS_ACCESS_KEY_ID: ${{ secrets.WEAVE_BUCKET_KEY_ID }}
+      AWS_SECRET_ACCESS_KEY: ${{ secrets.WEAVE_BUCKET_KEY }}
+      WEAVE_S3_ENDPOINT: ${{ secrets.WEAVE_S3_ENDPOINT }}
+      WEAVE_STORE: ${{ secrets.WEAVE_STORE }}
+      WEAVE_ADDRESS: ${{ secrets.WEAVE_ADDRESS }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Check the secrets are set and the cap is within bounds
+        env:
+          MAX_DOLLARS: ${{ inputs.max_dollars }}
+          CHUNKS: ${{ inputs.chunks }}
+        run: |
+          missing=""
+          for name in VAST_API_KEY AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY WEAVE_S3_ENDPOINT WEAVE_STORE WEAVE_ADDRESS; do
+            [ -n "${!name}" ] || missing="$missing $name"
+          done
+          if [ -n "$missing" ]; then echo "::error::missing secrets:$missing (see the top of .github/workflows/test-fill.yml)"; exit 1; fi
+          node -e 'const [max, cap, chunks] = process.argv.slice(1).map(Number); if (!(max > 0 && max <= cap)) { console.error(`max_dollars ${max} is not within (0, ${cap}]`); process.exit(1); } if (!(chunks > 0 && chunks <= 100000)) { console.error(`chunks ${chunks} is not within (0, 100000]`); process.exit(1); }' "$MAX_DOLLARS" "$WORST_CASE_CAP" "$CHUNKS"
+
+      - name: Fill
+        env:
+          MAX_DOLLARS: ${{ inputs.max_dollars }}
+          CHUNKS: ${{ inputs.chunks }}
+          PARTITION: ${{ inputs.partition }}
+        run: |
+          node apps/node/fill-launcher.mjs --store "$WEAVE_STORE" --address "$WEAVE_ADDRESS" \
+            --machines 1 --chunks "$CHUNKS" --max-dollars "$MAX_DOLLARS" --max-hours 1 --yes \
+            ${PARTITION:+--partition "$PARTITION"} 2>&1 | tee fill-launch.log
+          exit "${PIPESTATUS[0]}"
+
+      - name: Keep the launcher's output
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: fill-launch-log
+          path: fill-launch.log
+          if-no-files-found: ignore
