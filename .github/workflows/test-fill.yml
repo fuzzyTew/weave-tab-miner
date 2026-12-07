@@ -13,7 +13,7 @@
 #   WEAVE_STORE          e.g. s3://<bucket>/weave
 #   WEAVE_ADDRESS        the mining address to pack for (43 characters)
 # The bucket key travels to the machine in its start script, which the host can read: it must be
-# limited to this bucket. Each run is capped by `max_dollars` (at most WORST_CASE_CAP below), and
+# limited to this bucket. Each run is capped by `max_dollars` (at most WORST_CASE_CAP below, $0.05), and
 # the machine ends itself within an hour whatever happens here.
 name: Test fill
 
@@ -24,8 +24,8 @@ on:
         description: Chunks to fill (4000 is about 1 GB)
         default: '4000'
       max_dollars:
-        description: Most this run may cost, in dollars (at most 0.50)
-        default: '0.10'
+        description: Most this run may cost, in dollars (at most 0.05)
+        default: '0.05'
       partition:
         description: Partition (empty continues the bucket's)
         default: ''
@@ -40,7 +40,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 75
     env:
-      WORST_CASE_CAP: '0.50'
+      WORST_CASE_CAP: '0.05'
       WEAVE_LAUNCHER_PASSPHRASE: ${{ secrets.WEAVE_LAUNCHER_PASSPHRASE }}
       VAST_API_KEY: ${{ secrets.VAST_API_KEY }}
       AWS_ACCESS_KEY_ID: ${{ secrets.WEAVE_BUCKET_KEY_ID }}

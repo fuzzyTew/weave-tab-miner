@@ -161,7 +161,7 @@ test-fill.yml -f chunks=4000 -f max_dollars=0.10`. It needs one repository secre
 `--make-launcher-account`, type your account's passphrase, and it makes a launcher-only account
 (the bucket in use, its keys and the Vast.ai key; none of the cloud's member key or key shares)
 under a new random passphrase it shows once. Six separate secrets also work (listed at the top of
-the workflow). It never prints them, refuses a cap over $0.50, and runs one fill at a time.
+the workflow). It never prints them, refuses a cap over $0.05, and runs one fill at a time.
 
 `--use-system-ca` trusts the certificates Windows trusts (a network that inspects secure
 connections installs its own). Afterwards `Remove-Item -Recurse -Force "$env:TEMP\weave*"`.
