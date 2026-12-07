@@ -303,6 +303,7 @@
       <section class="stage" aria-labelledby="placesHeading">
         <h2 id="placesHeading">Where chunks are kept</h2>
         <p class="stage-note">Chunks fill these in order, each up to its own amount, and mining reads each chunk where it is. A bucket is S3-compatible storage (Backblaze B2, Cloudflare R2, MinIO) with the same layout as the command-line miner's <code>--store s3://</code>, so a bucket filled here can be mined from a server or another browser, and the reverse.</p>
+        <p class="stage-note">Lowering an amount, or unticking a place, only stops adding chunks: nothing already kept is deleted, and an unticked bucket stays listed so it can be ticked again. To remove chunks on purpose, delete them in the bucket's own console, or clear this site's data in the browser for the browser's own chunks. Backblaze B2 refuses every write once a bucket passes its account's storage cap (10 GB on the free tier unless raised in Caps &amp; Alerts).</p>
         <ol class="storage-places" id="storagePlaces"></ol>
         <details class="more" id="addBucketDetails"><summary>Add a bucket</summary>
           <p class="stage-note">The bucket needs a CORS rule allowing this page (docs/HOSTING.md). On a public machine, use a key limited to one bucket, untick "remember", and delete the key afterwards.</p>
