@@ -73,6 +73,29 @@ class S3ChunkStoreTest extends TestCase {
     const singlesLeft = [...fake.objects.keys()].filter((key) => key.startsWith(`runs/${address}/chunks/`)).length;
     this.report('compact turns a run of single chunks into one object, deleting the singles', runsWritten === 1 && singlesLeft === 0 && Bytes.equal(await new S3ChunkStore({ client, prefix: 'runs/', runBuckets }).loadOne(address, loose[5]), chunkFor(loose[5])));
 
+    // A batch of chunks not forming runs (a small fill's) goes up as one pack, read back by range, also after a restart.
+    const scattered = Array.from({ length: 12 }, (_, index) => HeldStorage.bucketEnd(4096 + index * runBuckets)); // each in its own run
+    const packer = new S3ChunkStore({ client, prefix: 'packs/', runBuckets, writerId: 'filler' });
+    const putsBefore = [...fake.objects.keys()].length;
+    await packer.save(address, scattered.map((end) => [end, chunkFor(end)]));
+    const packKeys = [...fake.objects.keys()].filter((key) => key.startsWith(`packs/${address}/packs/`));
+    this.report('a batch that forms no run is saved as one pack and its directory, not one object a chunk', packKeys.length === 2 && ![...fake.objects.keys()].some((key) => key.startsWith(`packs/${address}/chunks/`)), `${[...fake.objects.keys()].length - putsBefore} objects: ${packKeys.join(' ')}`);
+    const packReader = new S3ChunkStore({ client, prefix: 'packs/', runBuckets });
+    const fromPack = await packReader.loadSome(address, scattered);
+    this.report('each packed chunk reads back whole, from a new store', fromPack.length === 12 && fromPack.every(([end, chunk]) => Bytes.equal(chunk, chunkFor(end))));
+
+    // Packs filling one run compact into it, and the spent packs go.
+    const runFromPacks = Array.from({ length: runBuckets }, (_, index) => HeldStorage.bucketEnd(8192 + index));
+    const halves = [runFromPacks.filter((_, index) => index % 2 === 0), runFromPacks.filter((_, index) => index % 2 === 1)];
+    const twoPacker = new S3ChunkStore({ client, prefix: 'packed-run/', runBuckets, packMinimum: 2 });
+    for (const half of halves) await twoPacker.save(address, half.map((end) => [end, chunkFor(end)]));
+    const packsBefore = [...fake.objects.keys()].filter((key) => /packed-run\/.*\/packs\/main\//.test(key)).length;
+    const compacted = await twoPacker.compact(address);
+    const packsAfter = [...fake.objects.keys()].filter((key) => /packed-run\/.*\/packs\/main\//.test(key)).length;
+    const compactedReader = new S3ChunkStore({ client, prefix: 'packed-run/', runBuckets });
+    this.report('packs that fill a run compact into it, and the spent packs are deleted', packsBefore === 2 && compacted === 1 && packsAfter === 0
+      && (await compactedReader.loadSome(address, runFromPacks)).every(([end, chunk]) => Bytes.equal(chunk, chunkFor(end))), `${packsBefore} packs, then ${packsAfter}`);
+
     // Two writers at once, each its own index: a reader sees both writers' chunks.
     const hostA = new S3ChunkStore({ client, prefix: 'shared/', runBuckets, writerId: 'host-a' });
     const hostB = new S3ChunkStore({ client, prefix: 'shared/', runBuckets, writerId: 'host-b' });

@@ -15,6 +15,9 @@ export class S3ChunkStore extends BucketedChunkStore {
    *                                            r·runBuckets … r·runBuckets + runBuckets − 1)
    *   <prefix><address>/chunks/<bucket number> one packed chunk (256 KiB), for a chunk
    *                                            saved without the rest of its run
+   *   <prefix><address>/packs/<writer>/<id>    a batch of chunks saved without their runs,
+   *                                            in bucket order (`packMinimum` or more)
+   *   <prefix><address>/packs/<writer>.json    that writer's packs: { packs: { id: [bucket] } }
    *   <prefix><address>/index/<writer>/page-<n>.bits      BucketSet pages: which chunks
    *   <prefix><address>/index/<writer>/run-page-<n>.bits  BucketSet pages: which runs
    *
@@ -24,16 +27,23 @@ export class S3ChunkStore extends BucketedChunkStore {
    * of ten. A run is written whole when one save has every chunk of it, as a filler packing
    * consecutive positions does; compact() turns single chunks into runs afterwards.
    *
+   * A fill too small to complete runs (a run needs 64 positions of all 1024 sectors) would
+   * otherwise write each chunk as its own object: thousands of PUTs (B2 slowed one-object
+   * writes to 7–11 MiB/s) and of deletes to clear them. Such a batch goes up as one pack
+   * instead, read a chunk at a time by range, as a single chunk is.
+   *
    * Several hosts may fill one bucket at once: each keeps its own index pages under its
    * `writerId`, and a reader joins every writer's pages (a bit set by any is set), so no
    * writer can overwrite another's. Pages are found by listing the index folder; the
    * earlier layout's index (index/page-<n>.bits with index/pages.json) is read too.
    */
-  constructor({ client, prefix = '', concurrency = 8, runBuckets = 64, writerId = 'main', log = () => {} }) {
+  constructor({ client, prefix = '', concurrency = 8, runBuckets = 64, packMinimum = 8, writerId = 'main', log = () => {} }) {
     super({ log });
-    Object.assign(this, { client, prefix: S3ChunkStore.folder(prefix), concurrency, runBuckets });
+    Object.assign(this, { client, prefix: S3ChunkStore.folder(prefix), concurrency, runBuckets, packMinimum });
     this.useWriter(writerId);
     this.runIndexes = new Map(); // address -> BucketSet of run numbers written whole
+    this.packIndexes = new Map(); // address -> Promise of { located: Map(bucket -> { id, writer, position }), directories: Map(writer -> { packs }) }
+    this.packsWritten = 0;
   }
 
   /** Writes this store's index pages as `writerId` from now on (a machine that learns its name late: SliceClaims). */
@@ -122,7 +132,53 @@ export class S3ChunkStore extends BucketedChunkStore {
       }
       await this.writeIndexPages(address, [...touched].map((page) => [page, runIndex.pages.get(page)]), 'run-');
     }
-    await this.forEach(rest, ([end, chunk]) => this.client.put(this.key(address, `chunks/${HeldStorage.bucketNumber(end)}`), chunk));
+    if (rest.length >= this.packMinimum) await this.writePack(address, rest);
+    else await this.forEach(rest, ([end, chunk]) => this.client.put(this.key(address, `chunks/${HeldStorage.bucketNumber(end)}`), chunk));
+  }
+
+  /** Chunks as one pack object, then this writer's pack directory naming its buckets. */
+  async writePack(address, entries) {
+    const sorted = [...entries].sort(([left], [right]) => (left < right ? -1 : 1));
+    // Time and a count, so a writer restarted under the same name never reuses an id.
+    const id = `${Date.now().toString(36)}-${(this.packsWritten++).toString(36)}`;
+    await this.client.put(this.key(address, `packs/${this.writerId}/${id}`), S3ChunkStore.joined(sorted.map(([, chunk]) => chunk)));
+    const index = await this.packIndex(address);
+    const directory = index.directories.get(this.writerId) ?? { packs: {} };
+    index.directories.set(this.writerId, directory);
+    directory.packs[id] = sorted.map(([end]) => HeldStorage.bucketNumber(end));
+    directory.packs[id].forEach((bucket, position) => index.located.set(bucket, { id, writer: this.writerId, position }));
+    await this.writePackDirectory(address, this.writerId, directory);
+  }
+
+  writePackDirectory(address, writer, directory) {
+    return this.client.put(this.key(address, `packs/${writer}.json`), new TextEncoder().encode(JSON.stringify(directory)));
+  }
+
+  /** Where each packed bucket is, from every writer's pack directory (read once per address). */
+  packIndex(address) {
+    if (!this.packIndexes.has(address)) {
+      this.packIndexes.set(address, (async () => {
+        const index = { located: new Map(), directories: new Map() };
+        const { keys } = await this.client.list({ prefix: this.key(address, 'packs/'), delimiter: '/' });
+        for (const key of keys) {
+          const writer = /\/packs\/([A-Za-z0-9_-]+)\.json$/.exec(key)?.[1];
+          const bytes = writer && await this.client.get(key);
+          if (!bytes) continue;
+          const directory = JSON.parse(new TextDecoder().decode(bytes));
+          index.directories.set(writer, directory);
+          for (const [id, buckets] of Object.entries(directory.packs ?? {})) buckets.forEach((bucket, position) => index.located.set(bucket, { id, writer, position }));
+        }
+        return index;
+      })());
+      this.packIndexes.get(address).catch(() => this.packIndexes.delete(address));
+    }
+    return this.packIndexes.get(address);
+  }
+
+  /** One chunk out of a pack, by range. */
+  readFromPack(address, { id, writer, position }) {
+    const size = ConsensusConstants.DATA_CHUNK_SIZE;
+    return this.client.get(this.key(address, `packs/${writer}/${id}`), { first: position * size, last: (position + 1) * size - 1 });
   }
 
   static joined(parts) {
@@ -154,6 +210,8 @@ export class S3ChunkStore extends BucketedChunkStore {
   async readChunk(address, end) {
     const bucket = HeldStorage.bucketNumber(end);
     if ((await this.runIndex(address)).has(Math.floor(bucket / this.runBuckets))) return this.readFromRun(address, bucket, bucket);
+    const packed = (await this.packIndex(address)).located.get(bucket);
+    if (packed) return this.readFromPack(address, packed);
     return this.client.get(this.key(address, `chunks/${bucket}`));
   }
 
@@ -203,13 +261,33 @@ export class S3ChunkStore extends BucketedChunkStore {
     for (const run of whole) {
       const firstBucket = run * this.runBuckets;
       const entries = [];
-      for (let bucket = firstBucket; bucket < firstBucket + this.runBuckets; bucket++) entries.push([HeldStorage.bucketEnd(bucket), await this.client.get(this.key(address, `chunks/${bucket}`))]);
+      for (let bucket = firstBucket; bucket < firstBucket + this.runBuckets; bucket++) entries.push([HeldStorage.bucketEnd(bucket), await this.readChunk(address, HeldStorage.bucketEnd(bucket))]);
       if (entries.some(([, chunk]) => !chunk)) continue; // a chunk listed but missing: leave this run as it is
       await this.writeChunks(address, entries);
-      await this.forEach(entries, ([end]) => this.client.delete(this.key(address, `chunks/${HeldStorage.bucketNumber(end)}`)));
+      const packIndex = await this.packIndex(address);
+      const singles = entries.filter(([end]) => !packIndex.located.has(HeldStorage.bucketNumber(end)));
+      await this.forEach(singles, ([end]) => this.client.delete(this.key(address, `chunks/${HeldStorage.bucketNumber(end)}`)));
       onProgress(++done, whole.length);
     }
+    await this.dropPacksInRuns(address);
     return done;
+  }
+
+  /** Deletes packs whose every chunk is now in a whole run, and their directory entries. */
+  async dropPacksInRuns(address) {
+    const runIndex = await this.runIndex(address);
+    const index = await this.packIndex(address);
+    for (const [writer, directory] of index.directories) {
+      const spent = Object.entries(directory.packs).filter(([, buckets]) => buckets.every((bucket) => runIndex.has(Math.floor(bucket / this.runBuckets))));
+      if (!spent.length) continue;
+      // The directory first, so no reader is pointed at a pack being deleted.
+      for (const [id, buckets] of spent) {
+        delete directory.packs[id];
+        for (const bucket of buckets) index.located.delete(bucket);
+      }
+      await this.writePackDirectory(address, writer, directory);
+      await this.forEach(spent, ([id]) => this.client.delete(this.key(address, `packs/${writer}/${id}`)));
+    }
   }
 
   async listAddresses() {
@@ -223,5 +301,6 @@ export class S3ChunkStore extends BucketedChunkStore {
     await this.forEach(keys.filter((key) => !key.includes('/index/')), (key) => this.client.delete(key));
     await this.forEach(keys.filter((key) => key.includes('/index/')), (key) => this.client.delete(key));
     this.runIndexes.delete(address);
+    this.packIndexes.delete(address);
   }
 }
