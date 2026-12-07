@@ -8,7 +8,7 @@ import { Sha256 } from '../core/sha256.js';
 import { Difficulty } from '../mining/difficulty.js';
 import { MiningMath } from '../mining/mining-math.js';
 import { Replica29Layout } from '../mining/packing.js';
-import { MerklePath } from './merkle-path.js';
+import { ChunkProof } from '../network/chunk-proof.js';
 import { NetworkRules } from './network-rules.js';
 import { BlockSolution } from './solution.js';
 
@@ -124,14 +124,9 @@ export class BlockSolutionCheck {
   async provenChunk(chunk) {
     const bounds = await this.boundsForByte(chunk.recallByte);
     if (!bounds) return { problem: `no block found holding byte ${chunk.recallByte}` };
-    const blockOffset = chunk.recallByte - bounds.start;
-    const transaction = MerklePath.validate(bounds.txRoot, blockOffset, 0n, bounds.end - bounds.start, Bytes.fromBase64Url(chunk.proof.tx_path));
-    if (transaction.problem) return { problem: `tx_path: ${transaction.problem}` };
-    const data = MerklePath.validate(transaction.leaf, blockOffset - transaction.start, 0n, transaction.end - transaction.start, Bytes.fromBase64Url(chunk.proof.data_path));
-    if (data.problem) return { problem: `data_path: ${data.problem}` };
-    const chunkLength = Number(data.end - data.start);
-    if (chunkLength > chunk.unpacked.length || !Bytes.equal(Sha256.hash(chunk.unpacked.subarray(0, chunkLength)), data.leaf)) return { problem: 'the proofs prove a different chunk' };
-    if (chunk.unpacked.subarray(chunkLength).some((byte) => byte !== 0)) return { problem: 'the padding after the chunk is not zeros' };
-    return { absoluteEndOffset: bounds.start + transaction.start + data.end };
+    const checked = ChunkProof.check({ unpacked: chunk.unpacked, txPath: chunk.proof.tx_path, dataPath: chunk.proof.data_path, bounds, byte: chunk.recallByte });
+    // A rebased path passes ChunkProof unchecked (a fill keeps such real data); a solution must be proven.
+    if (!checked.problem && checked.absoluteEndOffset === undefined) return { problem: 'its proofs use a rebased path, which is not followed here' };
+    return checked;
   }
 }
