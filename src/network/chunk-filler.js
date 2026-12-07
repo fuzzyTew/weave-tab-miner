@@ -36,7 +36,7 @@ export class ChunkFiller {
    * from the tx_root of the block holding it (the gateway's weaveBlockIndex), so forged
    * proofs are refused. Where the block index cannot be read, or the chunk is newer than its
    * tip, the proofs are checked against themselves only, and `onProofsUnplaced(error)` says
-   * why (once per reason). `knownHoles` (anything with has(weaveByte): WeaveHoles) are
+   * why (once per reason); once the index has failed to answer, it is not asked again. `knownHoles` (anything with has(weaveByte): WeaveHoles) are
    * positions no source has, skipped without asking. The slower of fetching and packing sets the pace: a batch is
    * fetched while the last packs, and no further ahead.
    */
@@ -124,10 +124,12 @@ export class ChunkFiller {
 
   /** The gateway's block index for placing proofs, or null (not asked for, or unreadable: said through onProofsUnplaced). */
   async placingIndex() {
-    if (!this.placeProofs || !this.gateway.weaveBlockIndex) return null;
+    // Once the index failed to answer, it is not asked again: every chunk would wait out its sources' timeouts.
+    if (!this.placeProofs || !this.gateway.weaveBlockIndex || this.indexFailed) return null;
     try {
       return await this.gateway.weaveBlockIndex();
     } catch (error) {
+      this.indexFailed = true;
       return this.noteUnplaced(error);
     }
   }
@@ -161,8 +163,8 @@ export class ChunkFiller {
       if (!chunk) continue;
       // The byte asked for (which the chunk holds), else its stored end's last byte.
       const byte = chunk.weaveByte ?? chunk.endOffset - 1n;
-      const bounds = blockIndex ? await blockIndex.boundsForByte(byte).catch((error) => this.noteUnplaced(error)) : null;
-      if (blockIndex && bounds === null) this.noteUnplaced(new Error(`a chunk is newer than the block index's tip`));
+      const bounds = blockIndex && !this.indexFailed ? await blockIndex.boundsForByte(byte).catch((error) => { this.indexFailed = true; return this.noteUnplaced(error); }) : null;
+      if (blockIndex && !this.indexFailed && bounds === null) this.noteUnplaced(new Error(`a chunk is newer than the block index's tip`));
       const problem = checkProofs ? ChunkProof.check({ unpacked: chunk.bytes, txPath: chunk.txPath, dataPath: chunk.dataPath, bounds: bounds ?? null, byte }).problem : null;
       if (problem) this.onSkip(byte, new Error(`refused: ${problem}`));
       else checked.push(chunk);

@@ -168,15 +168,16 @@ class ChunkFillerTest extends TestCase {
     this.report('placed, chunks whose tx_path does not start from their block\'s tx_root are refused', placedSaves.length === 4 && placedSkips.length === 4 && placedSkips.every((reason) => /refused: tx_path/.test(reason)), `${placedSaves.length} kept, skipped: ${placedSkips[0]}`);
     const unplaced = [];
     const unreadableSaves = [];
+    let indexAsked = 0;
     await new ChunkFiller({
       gateway: {
         chunkJson: async () => ({ chunk: Bytes.toBase64Url(good), tx_path: Bytes.toBase64Url(txLeaf), data_path: Bytes.toBase64Url(dataLeaf) }),
-        weaveBlockIndex: async () => { throw new Error('GET /block_index2: HTTP 404'); },
+        weaveBlockIndex: async () => { indexAsked++; throw new Error('GET /block_index2: HTTP 404'); },
       },
       identity: MiningIdentity.fromAddress('wYnRY0GUYWkoisS45Djguy5DZ5Xt3z1bE0KDPnq66c4'), entropySource: ChunkFillerTest.ZERO_ENTROPY, storage: new HeldStorage({ loadChunk: async () => null }), batchSize: 4,
       save: async (entries) => { unreadableSaves.push(...entries); return true; }, onProofsUnplaced: (error) => unplaced.push(error.message),
     }).fill({ partitionNumber, partitionUpperBound, wanted: 8, randomFraction: 0 });
-    this.report('with the block index unreadable, chunks are checked against their own proofs and the reason said once', unreadableSaves.length === 8 && unplaced.length === 1 && /block_index2/.test(unplaced[0]), `${unreadableSaves.length} kept, ${unplaced.length} note(s): ${unplaced[0]}`);
+    this.report('with the block index unreadable, chunks are checked against their own proofs and the reason said once', unreadableSaves.length === 8 && unplaced.length === 1 && /block_index2/.test(unplaced[0]) && indexAsked === 1, `${unreadableSaves.length} kept, ${unplaced.length} note(s), index asked ${indexAsked} time(s): ${unplaced[0]}`);
     const collector = new RunCollector({ runBuckets: 64 });
     this.report('runs complete only in fills of a run\'s positions in every sector (64 × 1024 chunks)', !collector.completesRuns(4000) && !collector.completesRuns(65_535) && collector.completesRuns(65_536));
     this.report('with a RunCollector, every chunk of a slice is saved once', savedCounts.every(([count, distinct]) => count === 30 && distinct === 30), JSON.stringify(savedCounts));
