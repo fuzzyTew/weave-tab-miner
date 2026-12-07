@@ -49,6 +49,17 @@ class PackingAffinityTest extends TestCase {
     const ends = Array.from({ length: 40 }, (_, sector) => Replica29Layout.paddedEndOffset(partitionStart + (BigInt(sector + 2) * sectorChunks + 5n) * BigInt(ConsensusConstants.DATA_CHUNK_SIZE)));
     for (let start = 0; start < ends.length; start += 4) await Promise.all(ends.slice(start, start + 4).map((end) => gateway.chunkJson(end)));
     this.report('a footprint\'s chunks from eight nodes of eight addresses come in at most three packings', packingsUsed.size <= 3, [...packingsUsed].map((packing) => packing.slice(12, 13)).join());
+    // A node whose holdings are unknown (it answers /footprints 400, as one older than release 89 does) waits behind the gateways.
+    const chunkAsks = [];
+    const mixed = new ArweaveGateway({ gatewayUrls: ['https://gateway.test'], fetchImpl: async (url) => {
+      const { host, pathname } = new URL(url);
+      if (pathname.startsWith('/footprints/')) return new Response('Request type not found.', { status: 400 });
+      chunkAsks.push(host);
+      return new Response(JSON.stringify({ chunk: '', packing: 'unpacked' }));
+    } });
+    mixed.preferPeers(['http://old.test:1984']);
+    await mixed.chunkJson(ends[0]);
+    this.report('a node whose holdings are unknown is asked after the gateways', chunkAsks[0] === 'gateway.test', chunkAsks.join());
     this.finish();
   }
 }

@@ -181,7 +181,11 @@ export class ArweaveGateway {
     const headers = (sourceUrl) => (peers.has(sourceUrl) ? { 'x-packing': 'any' } : {});
     // Holders in an order that keeps each footprint's chunks to few node packings (PackingAffinity).
     const footprintKey = SourceHoldings.footprintKey(Replica29Layout.footprintLocation(endOffset));
-    const { first, deferred } = this.packingAffinity.order([...holders], footprintKey);
+    const { first, deferred: crowded } = this.packingAffinity.order([...holders], footprintKey);
+    // Nodes whose holdings are unknown (no /footprints answer: older, or it failed) come after the gateways too:
+    // asked first, four of them could use every try on 404s for a chunk the gateways have (Dec 7).
+    const unknownNodes = this.sourceHoldings ? this.peerUrls.filter((url) => !skip.has(url) && !holders.has(url)) : [];
+    const deferred = [...crowded, ...unknownNodes];
     const reply = await this.request(`/chunk/${endOffset.toString()}`, { headers, maxSources: this.chunkMaxSources, timeoutMs: this.chunkTimeoutMs, missingAfter: this.chunkMissingAfter, sourceRecord: this.chunkSources, skip, holders: first, deferred, lacksTrusted: noNodeHoldsIt });
     if (reply.servedBy && peers.has(reply.servedBy)) this.packingAffinity.served(reply.servedBy, footprintKey, reply.packing);
     return reply;
