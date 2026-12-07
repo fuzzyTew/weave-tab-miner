@@ -1,7 +1,9 @@
 // scripts/mainnet-capture.mjs — saves a stretch of live mainnet for offline checks: one block's
 // whole state (every account, its reward and block-time histories, the 50 blocks before
 // it), then the next blocks with their transactions and the chunks their solutions prove,
-// then the transactions pending at the end.
+// then the transactions pending at the end; and, for those blocks' proof chunks, what nodes say
+// they hold (GET /footprints) and a chunk as a node sends it in its own packing (x-packing: any),
+// for checking footprint geometry and unpacking against chunks the blocks carry unpacked.
 // test/mainnet-follow.test.mjs replays it offline in seconds; the daily workflow captures it
 // and commits it to the mainnet-fixtures branch. Every request has a time limit, and the
 // whole capture a deadline, so a slow network fails it with the cause instead of hanging.
@@ -11,6 +13,7 @@ import { gzipSync } from 'node:zlib';
 import { Bytes } from '../src/core/bytes.js';
 import { ChainState } from '../src/blocks/assembler.js';
 import { NodeClient } from '../src/network/node-client.js';
+import { Replica29Layout } from '../src/mining/packing.js';
 import { ArweaveGateway } from '../src/network/gateway.js';
 import { PendingTransactionPool } from '../src/network/pending-transactions.js';
 
@@ -45,15 +48,15 @@ class MainnetCapture {
 
   /** A node from the gateways' peer list serving the start block's accounts and histories. */
   async stateFromSomeNode(start) {
-    const peers = (await this.get('/peers')).slice(0, 20).map((peer) => `http://${peer}`);
-    for (const url of peers) {
+    const allPeers = (await this.get('/peers')).map((peer) => `http://${peer}`);
+    for (const url of allPeers.slice(0, 20)) {
       const node = new NodeClient(url, { timeoutMs: MainnetCapture.REQUEST_TIMEOUT_MS });
       try {
         const wallets = await node.walletList(start.wallet_list);
         const rewardHistory = await node.rewardHistory(start.indep_hash);
         const blockTimeHistory = await node.blockTimeHistory(start.indep_hash);
         console.log(`${wallets.length} accounts and both histories from ${url}`);
-        return { node: url, wallets, rewardHistory, blockTimeHistory, peers };
+        return { node: url, wallets, rewardHistory, blockTimeHistory, peers: allPeers };
       } catch (error) {
         console.log(`${url}: ${error.cause?.message ?? error.message}`.slice(0, 200));
       }
@@ -97,6 +100,54 @@ class MainnetCapture {
     return { parent, historyOffset: Number(start.height) - (height - 1), child: { height: child.height, nonce_limiter_info: child.nonce_limiter_info } };
   }
   static PENDING_ATTEMPTS = 3;
+  static HOLDING_PEERS = 60;
+  static HOLDINGS_BUDGET_MS = 4 * 60_000;
+  static HOLDING_TIMEOUT_MS = 10_000;
+
+  /** A node's answer as { status, json } within HOLDING_TIMEOUT_MS, or { error }: these are probes, never fatal. */
+  static async probe(url, headers = {}) {
+    try {
+      const response = await fetch(url, { headers, signal: AbortSignal.timeout(MainnetCapture.HOLDING_TIMEOUT_MS) });
+      const text = await response.text();
+      let json = null;
+      try { json = JSON.parse(text); } catch { /* not JSON: an error page or older node */ }
+      return { status: response.status, json };
+    } catch (error) {
+      return { error: error.cause?.code ?? error.message };
+    }
+  }
+
+  /**
+   * For each captured block's two proof chunks: every probed node's GET /footprints answer for
+   * the chunk's footprint, and the chunk from the first node listing it, asked with x-packing:
+   * any (a replica 2.9 node sends its own packing). Within HOLDINGS_BUDGET_MS; whatever is
+   * gathered by then is kept.
+   */
+  async nodeHoldings(blocks, peers) {
+    const nodes = peers.slice(0, MainnetCapture.HOLDING_PEERS);
+    const found = [];
+    for (const { block } of blocks) {
+      for (const [proof, byteField] of [['poa', 'recall_byte'], ['poa2', 'recall_byte2']]) {
+        if (Date.now() - this.startedAt > MainnetCapture.DEADLINE_MS - 60_000 || !block[byteField] || !block[proof]?.unpacked_chunk) continue;
+        if (Date.now() - this.holdingsStarted > MainnetCapture.HOLDINGS_BUDGET_MS) return found;
+        const endOffset = BigInt(block[byteField]) + 1n;
+        const location = Replica29Layout.footprintLocation(endOffset);
+        const answers = await Promise.all(nodes.map(async (node) => [node, await MainnetCapture.probe(`${node}/footprints/${location.partition}/${location.footprint}`)]));
+        const holders = answers.filter(([, answer]) => answer.status === 200 && Replica29Layout.footprintPositions(answer.json?.intervals ?? [], location.partition, location.footprint).has(location.position)).map(([node]) => node);
+        let packed = null;
+        for (const node of holders) {
+          const answer = await MainnetCapture.probe(`${node}/chunk/${endOffset}`, { 'x-packing': 'any' });
+          if (answer.status === 200 && answer.json?.chunk) {
+            packed = { node, reply: answer.json };
+            break;
+          }
+        }
+        found.push({ height: block.height, proof, endOffset: String(endOffset), location, footprints: Object.fromEntries(answers.map(([node, answer]) => [node, answer.status === 200 ? answer.json : answer])), holders, packed });
+        console.log(`block ${block.height} ${proof}: ${holders.length} of ${nodes.length} nodes list it${packed ? `; ${packed.reply.packing} from ${packed.node}` : ''}`);
+      }
+    }
+    return found;
+  }
 
   /** One block with its transactions and the chunks a rebuild from its solution fetches again. */
   async capturedBlock(height, sources) {
@@ -155,6 +206,9 @@ class MainnetCapture {
     writeFileSync(`${this.outputDirectory}/pending.json.gz`, gzipSync(JSON.stringify(pending)));
     writeFileSync(`${this.outputDirectory}/vdf_retarget.json`, JSON.stringify(await this.vdfRetarget(start, sources)));
     writeFileSync(`${this.outputDirectory}/blocks.json.gz`, gzipSync(JSON.stringify(blocks)));
+    this.holdingsStarted = Date.now();
+    const holdings = await this.nodeHoldings(blocks, peers).catch((error) => { console.log(`node holdings not captured: ${error.message}`); return []; });
+    writeFileSync(`${this.outputDirectory}/node_holdings.json.gz`, gzipSync(JSON.stringify(holdings)));
     console.log(`captured blocks ${startHeight}–${tip} in ${Math.round((Date.now() - this.startedAt) / 1000)} s`);
   }
 }
