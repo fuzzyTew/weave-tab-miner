@@ -5,7 +5,7 @@
 //                       [--vdf server|local|replay] [--sample data/sample-block.json]
 //                       [--stub-randomx] [--test-ease 1000000000] [--aim-at-held]
 //                       [--store /path/to/folder | s3://bucket/prefix]... [--run-buffer GiB] [--medium nvme|hard-drive|usb-flash|disc-library]
-//                       [--fill-only] [--fill-start 0.25 | --fill-slices 8 --fill-job <id>] [--log-times] [--fetch-concurrency auto|32] [--most-fetches 256] [--download-cap MB/s] [--progress-seconds 30] [--pack-threads auto|4] [--entropy-cache 160]
+//                       [--fill-only] [--fill-start 0.25 | --fill-slices 8 --fill-job <id>] [--log-times] [--fetch-concurrency auto|32] [--most-fetches 256] [--download-cap MB/s] [--progress-seconds 30] [--pack-threads auto|4] [--entropy-cache auto|160]
 //
 // --keyfile is an Arweave wallet (JWK JSON): it mines for the wallet's address and, with live
 // VDF steps and no test options, turns each solution into a block, signs it and posts it to
@@ -101,7 +101,7 @@ class CommandLineOptions {
   /**
    * `--name value` pairs and bare `--flag`s, with defaults.
    */
-  static DEFAULTS = { partition: null, chunks: '8', vdf: 'server', sample: null, testEase: '1', aimAtHeld: false, stubRandomx: false, address: null, keyfile: null, localnet: null, readBudget: null, state: join(homedir(), '.weave-tab-miner'), store: [], medium: null, runBuffer: '0', fillOnly: false, fillStart: null, fillSlices: null, fetchConcurrency: null, downloadCap: null, fillJob: null, logTimes: false, progressSeconds: '30', packThreads: 'auto', mostFetches: '256', entropyCache: '160' };
+  static DEFAULTS = { partition: null, chunks: '8', vdf: 'server', sample: null, testEase: '1', aimAtHeld: false, stubRandomx: false, address: null, keyfile: null, localnet: null, readBudget: null, state: join(homedir(), '.weave-tab-miner'), store: [], medium: null, runBuffer: '0', fillOnly: false, fillStart: null, fillSlices: null, fetchConcurrency: null, downloadCap: null, fillJob: null, logTimes: false, progressSeconds: '30', packThreads: 'auto', mostFetches: '256', entropyCache: 'auto' };
 
   static parse(argv) {
     const options = CommandLine.parse(argv, CommandLineOptions.DEFAULTS);
@@ -254,9 +254,15 @@ class ServerMiner {
     const reportProgress = () => this.reportFillProgress().catch((error) => console.error(`warn: progress not saved: ${error.message}`));
     if (bucket) reportProgress();
     this.progressTimer = bucket ? setInterval(reportProgress, Number(this.options.progressSeconds) * 1000) : null;
+    // Entropies kept, from the memory the packing threads leave (8 MiB each): ours (32 a footprint) and 32 for each
+    // node address unpacked from, so the node packings allowed per footprint follow from it (PackingAffinity).
+    const entropyCacheEntries = this.options.entropyCache === 'auto'
+      ? NodeRandomxPool.autoEntropyCache(this.randomxHost?.parallelism ?? 1)
+      : Number(this.options.entropyCache);
+    this.gateway.packingAffinity.addressesPerFootprint = Math.max(1, Math.floor(entropyCacheEntries / 32) - 1);
+    console.log(`keeping ${entropyCacheEntries} entropies (${(entropyCacheEntries / 128).toFixed(1)} GiB): up to ${this.gateway.packingAffinity.addressesPerFootprint} node packing(s) a footprint`);
     const filler = new ChunkFiller({
-      // Room for our 32 entropies and 32 for each of several node addresses unpacked from (8 MiB each).
-      entropyCacheEntries: Number(this.options.entropyCache),
+      entropyCacheEntries,
       pacer: this.fetchPacer,
       knownHoles: this.weaveHoles ?? null,
       onProgress: (progress) => { this.fetchProgress = progress; },

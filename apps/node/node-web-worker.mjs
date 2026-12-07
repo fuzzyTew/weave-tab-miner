@@ -53,6 +53,15 @@ export class NodeRandomxPool {
 
   static BYTES_PER_THREAD = 640 * 2 ** 20;
 
+  /**
+   * Entropies to keep (8 MiB each) for `threads` RandomX threads: half the memory left after
+   * the threads and `reserveBytes`, between 32 (one address's set for a footprint) and 1024.
+   */
+  static autoEntropyCache(threads, reserveBytes = 2 * 2 ** 30) {
+    const left = freemem() - reserveBytes - threads * NodeRandomxPool.BYTES_PER_THREAD;
+    return Math.max(32, Math.min(1024, Math.floor(left / 2 / (8 * 2 ** 20))));
+  }
+
   /** What 'auto' sees, for logs and reports: cores, and free of total memory. */
   static machineSummary() {
     return `${availableParallelism()} cores, ${(freemem() / 2 ** 30).toFixed(1)} of ${(totalmem() / 2 ** 30).toFixed(1)} GiB free`;
