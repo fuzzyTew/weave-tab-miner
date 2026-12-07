@@ -61,7 +61,7 @@ grouped by area; each file holds one concern and opens with a line saying what i
 | `apps/node/miner.mjs` | Server mode, same library |
 | `apps/node/cloud.mjs` | A mining cloud's optional server: keeps the cloud's log and relays (`cloud-server.mjs`) |
 | `scripts/` | The single-file build (follows imports, so new modules need no list), source gathering, the live network check, the localnet workflow's capture, post, and page run (with the proxy a page needs to reach a localnet node), page screenshots |
-| `test/` | Tests (`*.test.mjs`, run by `npm test`; the localnet ones read the `localnet-fixtures` branch, `mainnet-blocks.test.mjs` needs the network), the page check, and `fixtures/` |
+| `test/` | Tests (`*.test.mjs`, run by `npm test`; the localnet ones read the `localnet-fixtures` branch, the mainnet replay and real chunk proofs the `mainnet-fixtures` branch, `mainnet-blocks.test.mjs` needs the network), the page check, and `fixtures/`. `node scripts/dev-data.mjs` fetches both branches' data into `mainnet_fixtures/` and `localnet_fixtures/`, no git needed |
 | `data/` | Build inputs: the sample block, gathered sources, the shared key, the page's permaweb id |
 | `vendor/randomx-arweave/` | randomx.js built for Arweave, with its patch and build notes |
 | `docs/TODO.md` | Larger tasks, each opening to its steps |
