@@ -168,8 +168,52 @@ export class S3Client {
     }
   }
 
-  async delete(key) {
-    await this.request('DELETE', key);
+  /**
+   * Deletes a key; with `versionId`, that version for good. Without one, a bucket that keeps
+   * versions (B2's default) only hides the key behind a delete marker and keeps its bytes,
+   * which still count toward the storage cap: deleteEverything removes every version.
+   */
+  async delete(key, { versionId = null } = {}) {
+    await this.request('DELETE', key, versionId ? { query: { versionId } } : {});
+  }
+
+  /**
+   * Every version under `prefix`, delete markers included (ListObjectVersions, all pages):
+   * [{ key, versionId, size }] (size 0 for a marker).
+   */
+  async listVersions({ prefix = '' } = {}) {
+    const versions = [];
+    let markers = null;
+    do {
+      const query = { versions: '', prefix, ...(markers ? { 'key-marker': markers.key, 'version-id-marker': markers.versionId } : {}) };
+      const response = await this.request('GET', '', { query });
+      if (!response) throw new Error(`S3 list versions: 404 NoSuchBucket: no bucket ${this.bucket} at ${this.endpoint}`);
+      const xml = await response.text();
+      const field = (entry, name) => S3Client.xmlText(new RegExp(`<${name}>([\\s\\S]*?)</${name}>`).exec(entry)?.[1] ?? '');
+      for (const [, kind, entry] of xml.matchAll(/<(Version|DeleteMarker)>([\s\S]*?)<\/\1>/g)) {
+        versions.push({ key: field(entry, 'Key'), versionId: field(entry, 'VersionId'), size: kind === 'Version' ? Number(field(entry, 'Size')) : 0 });
+      }
+      markers = /<IsTruncated>true<\/IsTruncated>/.test(xml) ? { key: field(xml, 'NextKeyMarker'), versionId: field(xml, 'NextVersionIdMarker') } : null;
+    } while (markers);
+    return versions;
+  }
+
+  /**
+   * Removes every version of every key under `prefix` (the whole bucket by default), so its
+   * storage is freed, `concurrency` deletes at a time. `onProgress(done, total)` after each.
+   * Answers { objects, bytes } removed.
+   */
+  async deleteEverything({ prefix = '', concurrency = 16, onProgress = () => {} } = {}) {
+    const versions = await this.listVersions({ prefix });
+    let done = 0;
+    const queue = [...versions];
+    await Promise.all(Array.from({ length: Math.min(concurrency, queue.length) }, async () => {
+      for (let version = queue.shift(); version; version = queue.shift()) {
+        await this.delete(version.key, { versionId: version.versionId });
+        onProgress(++done, versions.length);
+      }
+    }));
+    return { objects: versions.length, bytes: versions.reduce((sum, version) => sum + version.size, 0) };
   }
 
   /**
