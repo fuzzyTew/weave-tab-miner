@@ -157,9 +157,11 @@ if (!(Get-Command node -ea 0)) { winget install -e --id OpenJS.NodeJS --scope us
 
 **Without anyone at a terminal**, the `Test fill` workflow (.github/workflows/test-fill.yml)
 runs the same launcher from GitHub, started from the Actions tab or with `gh workflow run
-test-fill.yml -f chunks=4000 -f max_dollars=0.10`. It needs six repository secrets (listed at the
-top of the workflow: the Vast.ai key, the bucket-limited key and its secret, the endpoint, the
-store and the address), never prints them, refuses a cap over $0.50, and runs one fill at a time.
+test-fill.yml -f chunks=4000 -f max_dollars=0.10`. It needs one repository secret, `WEAVE_LAUNCHER_PASSPHRASE`: run the launcher once with
+`--make-launcher-account`, type your account's passphrase, and it makes a launcher-only account
+(the bucket in use, its keys and the Vast.ai key; none of the cloud's member key or key shares)
+under a new random passphrase it shows once. Six separate secrets also work (listed at the top of
+the workflow). It never prints them, refuses a cap over $0.50, and runs one fill at a time.
 
 `--use-system-ca` trusts the certificates Windows trusts (a network that inspects secure
 connections installs its own). Afterwards `Remove-Item -Recurse -Force "$env:TEMP\weave*"`.
