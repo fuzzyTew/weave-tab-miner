@@ -256,9 +256,12 @@ export class ArweaveGateway {
     };
     // Asked `sources` at a time until that many have answered or none are left: a network that
     // refuses some gateways (a library's firewall) then still gets `sources` answers from others.
+    // While those that answered found nothing, more are asked: a gateway's index is often
+    // partial, and four that answered with nothing left a backup unfound (Dec 7).
     let next = 0;
-    while (next < gateways.length && answered < sources) {
-      const round = gateways.slice(next, next + sources - answered);
+    while (next < gateways.length && (answered < sources || ids.size === 0)) {
+      // Enough to make up `sources` answers; once there, `sources` more at a time while nothing is found.
+      const round = gateways.slice(next, next + (answered < sources ? sources - answered : sources));
       next += round.length;
       await Promise.all(round.map(askOne));
     }

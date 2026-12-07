@@ -34,6 +34,11 @@ class GatewayTaggedIdsTest extends TestCase {
       globalThis.fetch = GatewayTaggedIdsTest.fetchFor({ 'a.test': 'refused', 'b.test': 'refused', 'c.test': ['x'], 'd.test': [], 'e.test': ['y'], 'f.test': [] });
       const past = await behindFirewall.taggedIds('Weave-Account', 'x');
       this.report('refused gateways are passed over until four answer', past.sort().join() === 'x,y' && behindFirewall.lastTaggedSearch.answered === 4 && behindFirewall.lastTaggedSearch.asked === 6, JSON.stringify(behindFirewall.lastTaggedSearch));
+      // Four that answer with nothing are not the end: more are asked until one finds it.
+      const partial = new ArweaveGateway({ gatewayUrls: ['https://a.test', 'https://b.test', 'https://c.test', 'https://d.test', 'https://e.test', 'https://f.test', 'https://g.test'] });
+      globalThis.fetch = GatewayTaggedIdsTest.fetchFor({ 'a.test': [], 'b.test': [], 'c.test': [], 'd.test': [], 'e.test': [], 'f.test': ['found'], 'g.test': [] });
+      const found = await partial.taggedIds('Weave-Account', 'x');
+      this.report('while those that answered found nothing, more gateways are asked', found.join() === 'found', `${found.join()} after ${JSON.stringify(partial.lastTaggedSearch)}`);
     } finally {
       globalThis.fetch = realFetch;
     }
