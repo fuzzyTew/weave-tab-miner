@@ -53,7 +53,8 @@ export class FillMachineScript {
       'echo "$(date -u +%T) fill machine starting"',
       `git init /w && cd /w && git fetch --depth 1 ${quote(repoUrl)} ${quote(ref)} && git checkout FETCH_HEAD && git log -1 --format='code at %H' && export WEAVE_CODE_REVISION=$(git rev-parse HEAD)`,
       `timeout ${Math.round(maxHours * 3600)} node apps/node/miner.mjs --address ${quote(address)} --partition ${plan.partition} --chunks ${plan.chunksPerMachine} --fill-only --fill-slices ${plan.machines} --fill-job ${job.jobId} --log-times --fetch-concurrency ${fetchConcurrency}${downloadCap ? ` --download-cap ${downloadCap}` : ''} --run-buffer ${runBufferGib} --store ${quote(store)} 2>&1 | tee /root/fill.log`,
-      'echo "$(date -u +%T) fill ended with status ${PIPESTATUS[0]}"',
+      // The status stays in FILL_STATUS for the hosts' last step (a failed Vast.ai machine waits for its log to be read).
+      'FILL_STATUS=${PIPESTATUS[0]}; echo "$(date -u +%T) fill ended with status $FILL_STATUS"',
       afterwards,
     ].join('\n');
   }
@@ -75,7 +76,17 @@ export class VastHosts {
 
   name = 'Vast.ai';
   // Says if Vast.ai gave the container no key or id to end itself with (then the launcher's own watch ends it).
-  afterwards = 'if [ -z "$CONTAINER_API_KEY" ] || [ -z "$CONTAINER_ID" ]; then echo "no CONTAINER_API_KEY or CONTAINER_ID here: cannot end itself"; else curl -sS -X DELETE -H "Authorization: Bearer $CONTAINER_API_KEY" "https://console.vast.ai/api/v0/instances/$CONTAINER_ID/" || curl -sS -X DELETE -H "Authorization: Bearer $CONTAINER_API_KEY" "https://cloud.vast.ai/api/v0/instances/$CONTAINER_ID/"; echo " (asked Vast.ai to end this instance)"; fi';
+  // Ends itself with its own instance key; after a failure it first labels itself weave-fill-failed-<status> and waits
+  // FAILED_WAIT_SECONDS, so the launcher sees the label and reads its log (instanceLogs) before it is gone.
+  static FAILED_WAIT_SECONDS = 180;
+  afterwards = [
+    'if [ -z "$CONTAINER_API_KEY" ] || [ -z "$CONTAINER_ID" ]; then echo "no CONTAINER_API_KEY or CONTAINER_ID here: cannot end itself"; else',
+    // vast METHOD PATH [JSON]: the instance's own API call, at console.vast.ai or else cloud.vast.ai.
+    'vast() { curl -sS -X "$1" -H "Authorization: Bearer $CONTAINER_API_KEY" -H "Content-Type: application/json" ${3:+-d "$3"} "https://console.vast.ai/api/v0/instances/$2" || curl -sS -X "$1" -H "Authorization: Bearer $CONTAINER_API_KEY" -H "Content-Type: application/json" ${3:+-d "$3"} "https://cloud.vast.ai/api/v0/instances/$2"; echo; }',
+    'if [ "${FILL_STATUS:-1}" != 0 ]; then vast PUT "$CONTAINER_ID/" "{\\"label\\":\\"weave-fill-failed-${FILL_STATUS:-1}\\"}"; '
+      + `echo "$(date -u +%T) waiting ${VastHosts.FAILED_WAIT_SECONDS} s so the launcher can read this log"; sleep ${VastHosts.FAILED_WAIT_SECONDS}; fi`,
+    'vast DELETE "$CONTAINER_ID/"; echo " (asked Vast.ai to end this instance)"; fi',
+  ].join('\n');
 
   /** What renting `plan` would take, for the person to approve: { lines, dollarsPerHour, dollarsCap } over `maxHours`. */
   async offer(plan, maxHours) {
@@ -109,6 +120,15 @@ export class VastHosts {
         // Each change is said once (loading, running…), so a slow start shows where it is.
         machine.lastStatus = record.actual_status;
         if (!VastClient.TERMINAL_STATES.includes(record.actual_status)) this.log(`instance ${machine.instanceId}: ${record.actual_status}`);
+      }
+      // A machine whose fill failed labels itself and waits: its log is read now, then it is destroyed.
+      if (record?.label?.startsWith('weave-fill-failed') && !machine.logShown) {
+        machine.logShown = true;
+        this.log(`instance ${machine.instanceId}: its fill failed (${record.label}); its log:`);
+        const text = await this.client.instanceLogs(machine.instanceId).catch((error) => `(could not read it: ${error.message})`);
+        for (const line of (text ?? '(Vast.ai gave no log)').trim().split('\n')) this.log(`  [instance ${machine.instanceId}] ${line}`);
+        await this.destroy(machine);
+        continue;
       }
       if (record && VastClient.TERMINAL_STATES.includes(record.actual_status)) {
         this.log(`instance ${machine.instanceId}: Vast.ai says ${record.actual_status}; it will not run, so it is destroyed`);

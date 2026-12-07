@@ -237,6 +237,17 @@ class FillLauncherTest extends TestCase {
       JSON.stringify(reopened.account).slice(0, 200));
     const nothingToCopy = await mainAccount.makeLauncherOnly({ store: 's3://nowhere/x' }, {}).then(() => 'made', (error) => error.message);
     this.report('it refuses when the store has no bucket with keys to copy', /no bucket with keys/.test(nothingToCopy), nothingToCopy);
+    // A machine whose fill failed labels itself and waits: the launcher shows its log, then destroys it.
+    const failedLines = [];
+    const destroyed = [];
+    const vast = new VastHosts({ client: {
+      instance: async () => ({ actual_status: 'running', label: 'weave-fill-failed-1' }),
+      instanceLogs: async () => 'fill machine starting\nfatal: could not read from remote repository',
+      destroy: async (id) => destroyed.push(id),
+    }, offerFilter: {}, log: (line) => failedLines.push(line) });
+    vast.machines = [{ instanceId: 42 }];
+    await vast.check();
+    this.report('a failed machine\'s log is shown, and the machine destroyed', failedLines.some((line) => line.includes('[instance 42] fatal: could not read')) && destroyed.join() === '42', failedLines.join(' | '));
     this.finish();
   }
 }
