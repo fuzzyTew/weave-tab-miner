@@ -6,7 +6,7 @@ import { ConsensusConstants } from '../core/constants.js';
 import { EntropyCache } from '../mining/entropy-cache.js';
 import { ChunkPacker, Replica29Layout } from '../mining/packing.js';
 import { ChunkFetcher } from './chunk-fetcher.js';
-import { ChunkProof } from './chunk-proof.js';
+import { ChunkProof } from '../blocks/chunk-proof.js';
 import { NetworkTarget } from './network-target.js';
 
 export class ChunkFiller {

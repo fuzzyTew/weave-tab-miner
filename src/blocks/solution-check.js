@@ -8,7 +8,7 @@ import { Sha256 } from '../core/sha256.js';
 import { Difficulty } from '../mining/difficulty.js';
 import { MiningMath } from '../mining/mining-math.js';
 import { Replica29Layout } from '../mining/packing.js';
-import { ChunkProof } from '../network/chunk-proof.js';
+import { ChunkProof } from './chunk-proof.js';
 import { NetworkRules } from './network-rules.js';
 import { BlockSolution } from './solution.js';
 

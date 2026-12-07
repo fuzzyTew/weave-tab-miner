@@ -5,7 +5,7 @@
 // With a mainnet capture (scripts/mainnet-capture.mjs; the mainnet-fixtures branch), every
 // captured block's proof chunks are checked too, and a changed byte must fail on them.
 // Run: node test/chunk-proof.test.mjs [fixtures directory]   (default: ./mainnet_fixtures, if there)
-import { ChunkProof } from '../src/network/chunk-proof.js';
+import { ChunkProof } from '../src/blocks/chunk-proof.js';
 import { MerklePath } from '../src/blocks/merkle-path.js';
 import { DataMerkle } from '../src/wallet/transaction.js';
 import { Bytes } from '../src/core/bytes.js';

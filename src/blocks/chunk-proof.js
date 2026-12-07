@@ -1,7 +1,7 @@
-// src/network/chunk-proof.js — whether a fetched chunk agrees with the Merkle proofs sent with it.
+// src/blocks/chunk-proof.js — whether a fetched chunk agrees with the Merkle proofs sent with it.
 import { Bytes } from '../core/bytes.js';
 import { Sha256 } from '../core/sha256.js';
-import { MerklePath } from '../blocks/merkle-path.js';
+import { MerklePath } from './merkle-path.js';
 
 export class ChunkProof {
   /**

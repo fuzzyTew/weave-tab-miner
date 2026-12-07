@@ -93,7 +93,7 @@ export * from './network/tip-follower.js';
 export * from './network/source-record.js';
 export * from './network/source-holdings.js';
 export * from './network/packing-affinity.js';
-export * from './network/chunk-proof.js';
+export * from './blocks/chunk-proof.js';
 export * from './network/local-key-party.js';
 export * from './network/threshold-block-party.js';
 export * from './network/vdf-client.js';
