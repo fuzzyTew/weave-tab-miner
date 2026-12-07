@@ -222,7 +222,12 @@ next, so a run of 64 consecutive chunks is whole only after 64 positions. Add
 `--run-buffer <GiB>` to hold chunks in memory until their run is whole and write each run
 in one request: a whole partition's runs need 16 GiB, so give a large rented machine
 `--run-buffer 16`; with less, the runs waiting longest go as single chunks, and
-`bucket-compact` joins them afterwards.
+`bucket-compact` joins them afterwards. A fill smaller than 64 positions of every sector
+(65,536 chunks), such as a 4,000-chunk test fill, completes no run, so it saves every chunk
+as its own file: packing a run's consecutive chunks first would cost a RandomX entropy per
+chunk instead of one per 1,024. Those files are what a clean-up deletes one by one
+(`fill-launcher.mjs --clear-bucket`, or the Clear bucket workflow); a B2 lifecycle rule on
+the folder clears them with no requests at all.
 
 ## 1b. The web page, with chunks in a bucket
 
