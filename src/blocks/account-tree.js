@@ -13,9 +13,17 @@ export class AccountTree {
    * Accounts keyed by address bytes. Mirrors the node's tree node for node, so its root
    * matches whatever order accounts were inserted in.
    *
-   * Keys are kept as "byte strings" (one character per byte, codes 0–255): JavaScript
-   * compares those exactly as Erlang orders binaries (byte by byte, a prefix first), which
-   * is the order the node hashes children in (gb_sets).
+   * Nodes live in an arena: parallel typed arrays indexed by node number (0 is the root)
+   * rather than one object each, so 300,000 accounts are a few dozen large arrays, which the
+   * garbage collector passes over, instead of millions of small objects it must trace (that
+   * took half of a followed block's time). A node's suffix and account are byte ranges in
+   * one growing byte heap; replaced bytes are left behind there and the heap is compacted
+   * once they outweigh the live bytes. A node is found from its parent by its head: the one
+   * byte that sets it apart from its siblings (the byte after its parent's key and suffix),
+   * through one Map from (parent, head) to node, and siblings are linked in head order, the
+   * order the node hashes children in (gb_sets of keys that differ only in that byte).
+   * An account with an empty address (the localnet has one) is the root's child with no
+   * head, NO_HEAD, which sorts first, as an empty key does.
    *
    * `sha384(bytes)` may return a Uint8Array or a Promise of one; the default is the
    * library's synchronous Sha384 (about 50 s for 300,000 accounts in Node); Node's own
@@ -23,134 +31,361 @@ export class AccountTree {
    * Hashing pauses every `leavesPerPause` leaves, letting other work run (a page stays
    * responsive and its miner on pace); fewer means smoother, at some cost in speed.
    */
-  static ROOT = 'root';
+  static ROOT = 0;
+  static NONE = -1;
+  static NO_HEAD = -1;
+  static HASH_LENGTH = 48;
+  // Bits of a node's flags.
+  static IN_USE = 1;
+  static HAS_HASH = 2;
+  static HAS_ACCOUNT = 4;
+  static MINING_ALLOWED = 8;
 
-  constructor({ sha384 = Sha384.hash, leavesPerPause = 2000 } = {}) {
+  constructor({ sha384 = Sha384.hash, leavesPerPause = 2000, initialNodes = 1024 } = {}) {
     Object.assign(this, { sha384, leavesPerPause });
-    this.nodes = new Map([[AccountTree.ROOT, { parent: null, children: [], hash: null, suffix: null, value: undefined }]]);
     this.size = 0;
     this.leavesSinceYield = 0;
     this.tagHashes = new Map();
+    this.capacity = 0;
+    this.nodeCount = 0; // node numbers handed out, freed ones included
+    this.freeNodes = [];
+    this.childByHead = new Map(); // parent * 257 + head + 1 -> node
+    this.heap = new Uint8Array(1 << 16);
+    this.heapUsed = 0;
+    this.heapGarbage = 0;
+    this.grow(initialNodes);
+    this.newNode(AccountTree.NONE, AccountTree.NO_HEAD, 0, 0);
   }
 
-  static toByteString(bytes) {
-    let text = '';
-    for (const byte of bytes) text += String.fromCharCode(byte);
-    return text;
+  /** Makes room for `capacity` nodes, keeping what the arrays hold. */
+  grow(capacity) {
+    const grown = (Type, old, width = 1) => {
+      const array = new Type(capacity * width);
+      if (old) array.set(old);
+      return array;
+    };
+    this.parent = grown(Int32Array, this.parent);
+    this.firstChild = grown(Int32Array, this.firstChild);
+    this.nextSibling = grown(Int32Array, this.nextSibling);
+    this.head = grown(Int16Array, this.head);
+    this.flags = grown(Uint8Array, this.flags);
+    this.suffixStart = grown(Uint32Array, this.suffixStart);
+    this.suffixLength = grown(Uint16Array, this.suffixLength);
+    this.accountStart = grown(Uint32Array, this.accountStart);
+    this.accountLength = grown(Uint16Array, this.accountLength);
+    this.denomination = grown(Uint32Array, this.denomination); // 0: the short form
+    this.hashes = grown(Uint8Array, this.hashes, AccountTree.HASH_LENGTH);
+    this.capacity = capacity;
   }
 
-  static fromByteString(text) {
-    return Uint8Array.from(text, (character) => character.charCodeAt(0));
+  /** A new childless node, its suffix the heap's bytes at suffixStart; not yet linked to its parent. */
+  newNode(parent, head, suffixStart, suffixLength) {
+    let node = this.freeNodes.pop();
+    if (node === undefined) {
+      if (this.nodeCount === this.capacity) this.grow(this.capacity * 2);
+      node = this.nodeCount++;
+    }
+    this.parent[node] = parent;
+    this.firstChild[node] = AccountTree.NONE;
+    this.nextSibling[node] = AccountTree.NONE;
+    this.head[node] = head;
+    this.flags[node] = AccountTree.IN_USE;
+    this.suffixStart[node] = suffixStart;
+    this.suffixLength[node] = suffixLength;
+    this.accountLength[node] = 0;
+    this.denomination[node] = 0;
+    return node;
   }
 
-  static commonPrefixLength(left, right) {
-    const limit = Math.min(left.length, right.length);
+  static childKey(parent, head) {
+    return parent * 257 + head + 1;
+  }
+
+  child(parent, head) {
+    return this.childByHead.get(AccountTree.childKey(parent, head)) ?? AccountTree.NONE;
+  }
+
+  /** Puts `node` among its parent's children, in head order. */
+  linkChild(node) {
+    const parent = this.parent[node];
+    const head = this.head[node];
+    this.childByHead.set(AccountTree.childKey(parent, head), node);
+    let previous = AccountTree.NONE;
+    let current = this.firstChild[parent];
+    while (current !== AccountTree.NONE && this.head[current] < head) {
+      previous = current;
+      current = this.nextSibling[current];
+    }
+    this.nextSibling[node] = current;
+    if (previous === AccountTree.NONE) this.firstChild[parent] = node;
+    else this.nextSibling[previous] = node;
+  }
+
+  /** Takes `node` out of its parent's children. */
+  unlinkChild(node) {
+    const parent = this.parent[node];
+    this.childByHead.delete(AccountTree.childKey(parent, this.head[node]));
+    if (this.firstChild[parent] === node) {
+      this.firstChild[parent] = this.nextSibling[node];
+      return;
+    }
+    let previous = this.firstChild[parent];
+    while (this.nextSibling[previous] !== node) previous = this.nextSibling[previous];
+    this.nextSibling[previous] = this.nextSibling[node];
+  }
+
+  /** A node's children, in hashing order. */
+  childrenOf(node) {
+    const children = [];
+    for (let child = this.firstChild[node]; child !== AccountTree.NONE; child = this.nextSibling[child]) children.push(child);
+    return children;
+  }
+
+  /** Copies bytes into the heap; answers where they start. Compacts first when garbage outweighs the live bytes. */
+  storeBytes(...parts) {
+    const length = parts.reduce((sum, part) => sum + part.length, 0);
+    if (this.heapUsed + length > this.heap.length) {
+      if (this.heapGarbage > this.heapUsed / 2) this.compactHeap();
+      if (this.heapUsed + length > this.heap.length) {
+        let size = this.heap.length * 2;
+        while (size < this.heapUsed + length) size *= 2;
+        const grown = new Uint8Array(size);
+        grown.set(this.heap.subarray(0, this.heapUsed));
+        this.heap = grown;
+      }
+    }
+    const start = this.heapUsed;
+    for (const part of parts) {
+      this.heap.set(part, this.heapUsed);
+      this.heapUsed += part.length;
+    }
+    return start;
+  }
+
+  /** Copies every live node's suffix and account into a fresh heap, leaving the garbage behind. */
+  compactHeap() {
+    const old = this.heap;
+    this.heap = new Uint8Array(old.length);
+    this.heapUsed = 0;
+    for (let node = 0; node < this.nodeCount; node++) {
+      if (!(this.flags[node] & AccountTree.IN_USE)) continue;
+      const suffixStart = this.suffixStart[node];
+      this.suffixStart[node] = this.storeBytes(old.subarray(suffixStart, suffixStart + this.suffixLength[node]));
+      if (this.flags[node] & AccountTree.HAS_ACCOUNT) {
+        const accountStart = this.accountStart[node];
+        this.accountStart[node] = this.storeBytes(old.subarray(accountStart, accountStart + this.accountLength[node]));
+      }
+    }
+    this.heapGarbage = 0;
+  }
+
+  suffixOf(node) {
+    return this.heap.subarray(this.suffixStart[node], this.suffixStart[node] + this.suffixLength[node]);
+  }
+
+  /** The number of bytes `node`'s suffix and `key` from `offset` have in common. */
+  commonSuffixLength(node, key, offset) {
+    const start = this.suffixStart[node];
+    const limit = Math.min(this.suffixLength[node], key.length - offset);
     let index = 0;
-    while (index < limit && left[index] === right[index]) index++;
+    while (index < limit && this.heap[start + index] === key[offset + index]) index++;
     return index;
   }
 
-  /** Children are kept sorted, as the node's gb_sets are. */
-  static addChild(children, key) {
-    let low = 0;
-    let high = children.length;
-    while (low < high) {
-      const middle = (low + high) >> 1;
-      if (children[middle] < key) low = middle + 1; else high = middle;
-    }
-    if (children[low] !== key) children.splice(low, 0, key);
+  /**
+   * Stores an account on a node: its balance as the unsigned big-endian bytes the hash takes
+   * and its last transaction, each with a length byte; the long form's denomination and
+   * mining permission beside them.
+   */
+  setAccount(node, account) {
+    if (this.flags[node] & AccountTree.HAS_ACCOUNT) this.heapGarbage += this.accountLength[node];
+    const balance = AccountTree.unsignedBytes(account.balance);
+    this.storeAccountBytes(node, balance, account.lastTx, account.denomination ?? 0, account.miningPermission);
   }
 
-  invalidate(key) {
-    for (let current = key; current !== null; current = this.nodes.get(current).parent) this.nodes.get(current).hash = null;
+  storeAccountBytes(node, balanceBytes, lastTx, denomination, miningPermission) {
+    if (balanceBytes.length > 255 || lastTx.length > 255) throw new Error('an account field longer than 255 bytes');
+    this.accountStart[node] = this.storeBytes([balanceBytes.length], balanceBytes, [lastTx.length], lastTx);
+    this.accountLength[node] = 2 + balanceBytes.length + lastTx.length;
+    this.denomination[node] = denomination;
+    this.flags[node] = (this.flags[node] & ~AccountTree.MINING_ALLOWED) | AccountTree.HAS_ACCOUNT | (denomination && miningPermission ? AccountTree.MINING_ALLOWED : 0);
+  }
+
+  clearAccount(node) {
+    this.heapGarbage += this.accountLength[node];
+    this.accountLength[node] = 0;
+    this.flags[node] &= ~(AccountTree.HAS_ACCOUNT | AccountTree.MINING_ALLOWED);
+  }
+
+  /** A node's stored balance bytes and last transaction, as views into the heap (valid until the next change). */
+  accountBytes(node) {
+    const start = this.accountStart[node];
+    const balanceLength = this.heap[start];
+    const lastTxLength = this.heap[start + 1 + balanceLength];
+    return {
+      balance: this.heap.subarray(start + 1, start + 1 + balanceLength),
+      lastTx: this.heap.subarray(start + 2 + balanceLength, start + 2 + balanceLength + lastTxLength),
+    };
+  }
+
+  /** A node's account as { balance, lastTx } (plus { denomination, miningPermission } in the long form), or undefined. */
+  accountOf(node) {
+    if (!(this.flags[node] & AccountTree.HAS_ACCOUNT)) return undefined;
+    const { balance, lastTx } = this.accountBytes(node);
+    const account = { balance: AccountTree.bigIntFrom(balance), lastTx: lastTx.slice() };
+    if (this.denomination[node]) Object.assign(account, { denomination: this.denomination[node], miningPermission: Boolean(this.flags[node] & AccountTree.MINING_ALLOWED) });
+    return account;
+  }
+
+  /** Big-endian unsigned bytes as a BigInt; small ones without a BigInt per byte. */
+  static bigIntFrom(bytes) {
+    if (bytes.length <= 6) {
+      let value = 0;
+      for (const byte of bytes) value = value * 256 + byte;
+      return BigInt(value);
+    }
+    let hex = '0x';
+    for (const byte of bytes) hex += (byte < 16 ? '0' : '') + byte.toString(16);
+    return BigInt(hex);
+  }
+
+  /** The hash cached on a node (a view, valid until the node changes), or null. */
+  hashOf(node) {
+    if (!(this.flags[node] & AccountTree.HAS_HASH)) return null;
+    return this.hashes.subarray(node * AccountTree.HASH_LENGTH, (node + 1) * AccountTree.HASH_LENGTH);
+  }
+
+  setHash(node, hash) {
+    this.hashes.set(hash, node * AccountTree.HASH_LENGTH);
+    this.flags[node] |= AccountTree.HAS_HASH;
+    return this.hashOf(node);
+  }
+
+  /** Forgets the hashes of `node` and every node above it. */
+  invalidate(node) {
+    for (let current = node; current !== AccountTree.NONE; current = this.parent[current]) this.flags[current] &= ~AccountTree.HAS_HASH;
+  }
+
+  /** The whole key (address) a node's account is stored under: each head and suffix from the root down. */
+  fullKey(node) {
+    const parts = [];
+    let length = 0;
+    for (let current = node; current !== AccountTree.ROOT; current = this.parent[current]) {
+      parts.push(this.suffixOf(current));
+      length += this.suffixLength[current];
+      if (this.head[current] !== AccountTree.NO_HEAD) {
+        parts.push([this.head[current]]);
+        length++;
+      }
+    }
+    const key = new Uint8Array(length);
+    let offset = 0;
+    for (let index = parts.length - 1; index >= 0; index--) {
+      key.set(parts[index], offset);
+      offset += parts[index].length;
+    }
+    return key;
   }
 
   /**
    * Adds or replaces an account. `account` is { balance (BigInt), lastTx (Uint8Array) } for
    * old-style accounts, plus { denomination, miningPermission } for new-style ones.
+   * Follows the node's insert: walk down by heads while a node's suffix begins the rest of
+   * the key, then add a leaf, or split the node where the key and its suffix part ways.
    */
   insert(addressBytes, account) {
-    const key = AccountTree.toByteString(addressBytes);
-    let level = 1;
+    const key = addressBytes;
+    let level = 1; // the key's bytes up to here are the next node's parent's key, suffix and its head
     let parent = AccountTree.ROOT;
     for (;;) {
-      const keyPrefix = key.slice(0, level);
-      const keySuffix = key.slice(level);
-      const node = this.nodes.get(keyPrefix);
-      if (!node) {
-        this.nodes.set(keyPrefix, { parent, children: [], hash: null, suffix: keySuffix, value: account });
-        AccountTree.addChild(this.nodes.get(parent).children, keyPrefix);
+      const head = level <= key.length ? key[level - 1] : AccountTree.NO_HEAD;
+      const node = this.child(parent, head);
+      const restLength = Math.max(0, key.length - level);
+      if (node === AccountTree.NONE) {
+        const leaf = this.newNode(parent, head, this.storeBytes(key.subarray(level)), restLength);
+        this.setAccount(leaf, account);
+        this.linkChild(leaf);
         this.size++;
         this.invalidate(parent);
         return;
       }
-      const commonLength = AccountTree.commonPrefixLength(keySuffix, node.suffix);
-      const common = keySuffix.slice(0, commonLength);
-      if (keySuffix === node.suffix) {
-        if (node.value === undefined) this.size++;
-        node.value = account;
-        node.hash = null;
-        this.invalidate(node.parent);
+      const suffixLength = this.suffixLength[node];
+      const commonLength = this.commonSuffixLength(node, key, level);
+      if (commonLength === suffixLength && restLength === suffixLength) {
+        if (!(this.flags[node] & AccountTree.HAS_ACCOUNT)) this.size++;
+        this.setAccount(node, account);
+        this.invalidate(node);
         return;
       }
-      if (common === node.suffix) {
+      if (commonLength === suffixLength) {
         // The node's suffix begins the key's: go below it.
-        level += node.suffix.length + 1;
-        parent = keyPrefix;
+        level += suffixLength + 1;
+        parent = node;
         continue;
       }
-      // Split the node where the key and its suffix part ways.
-      const nodeHeadKey = keyPrefix + common + node.suffix[commonLength];
-      const movedNode = { parent: keyPrefix, children: node.children, hash: node.hash, suffix: node.suffix.slice(commonLength + 1), value: node.value };
-      this.nodes.set(nodeHeadKey, movedNode);
-      for (const child of movedNode.children) this.nodes.get(child).parent = nodeHeadKey;
-      if (common === keySuffix) {
+      // Split: a new node takes this one's place with the shared part of its suffix, and
+      // this node (keeping its children, hash and account) moves below it, headed by the
+      // first byte they differ in.
+      const split = this.newNode(parent, head, this.suffixStart[node], commonLength);
+      this.unlinkChild(node);
+      this.linkChild(split);
+      this.parent[node] = split;
+      this.head[node] = this.heap[this.suffixStart[node] + commonLength];
+      this.suffixStart[node] += commonLength + 1;
+      this.suffixLength[node] = suffixLength - commonLength - 1;
+      this.linkChild(node);
+      if (commonLength === restLength) {
         // The key ends inside the node's suffix: the key's account sits at the split.
-        this.nodes.set(keyPrefix, { parent: node.parent, children: [nodeHeadKey], hash: null, suffix: keySuffix, value: account });
+        this.setAccount(split, account);
       } else {
-        const newKey = keyPrefix + common + keySuffix[commonLength];
-        this.nodes.set(newKey, { parent: keyPrefix, children: [], hash: null, suffix: keySuffix.slice(commonLength + 1), value: account });
-        const children = [];
-        AccountTree.addChild(children, newKey);
-        AccountTree.addChild(children, nodeHeadKey);
-        this.nodes.set(keyPrefix, { parent: node.parent, children, hash: null, suffix: common, value: undefined });
+        const leafStart = level + commonLength + 1;
+        const leaf = this.newNode(split, key[level + commonLength], this.storeBytes(key.subarray(leafStart)), key.length - leafStart);
+        this.setAccount(leaf, account);
+        this.linkChild(leaf);
       }
       this.size++;
-      this.invalidate(node.parent);
+      this.invalidate(parent);
       return;
     }
   }
 
+  /** The node holding an address's account, or NONE: the node's lookup/4. */
+  find(addressBytes) {
+    const key = addressBytes;
+    let level = 1;
+    let parent = AccountTree.ROOT;
+    for (;;) {
+      const node = this.child(parent, level <= key.length ? key[level - 1] : AccountTree.NO_HEAD);
+      if (node === AccountTree.NONE) return AccountTree.NONE;
+      const suffixLength = this.suffixLength[node];
+      const restLength = Math.max(0, key.length - level);
+      if (this.commonSuffixLength(node, key, level) !== suffixLength) return AccountTree.NONE;
+      if (restLength === suffixLength) return node;
+      if (restLength < suffixLength) return AccountTree.NONE;
+      level += suffixLength + 1;
+      parent = node;
+    }
+  }
+
   /**
-   * Removes an address's account, to undo an insert. Only a leaf's node is deleted; nodes
-   * left with no account and one child are kept, since such a node passes its child's hash
-   * up unchanged, so the root is what a tree built without the account would have.
+   * Removes an address's account, to undo an insert. Nodes left with neither an account nor
+   * children are deleted, up the tree; nodes left with no account and one child are kept,
+   * since such a node passes its child's hash up unchanged. Either way the root is what a
+   * tree built without the account would have.
    */
   remove(addressBytes) {
-    const key = AccountTree.toByteString(addressBytes);
-    let level = 1;
-    for (;;) {
-      const nodeKey = key.slice(0, level);
-      const node = this.nodes.get(nodeKey);
-      if (!node) return;
-      const keySuffix = key.slice(level);
-      if (keySuffix === node.suffix) {
-        if (node.value === undefined) return;
-        this.size--;
-        if (node.children.length) {
-          node.value = undefined;
-          node.hash = null;
-          this.invalidate(node.parent);
-          return;
-        }
-        this.nodes.delete(nodeKey);
-        const siblings = this.nodes.get(node.parent).children;
-        siblings.splice(siblings.indexOf(nodeKey), 1);
-        this.invalidate(node.parent);
-        return;
-      }
-      if (!keySuffix.startsWith(node.suffix)) return;
-      level += node.suffix.length + 1;
+    let node = this.find(addressBytes);
+    if (node === AccountTree.NONE || !(this.flags[node] & AccountTree.HAS_ACCOUNT)) return;
+    this.size--;
+    this.clearAccount(node);
+    this.invalidate(node);
+    while (node !== AccountTree.ROOT && this.firstChild[node] === AccountTree.NONE && !(this.flags[node] & AccountTree.HAS_ACCOUNT)) {
+      const parent = this.parent[node];
+      this.unlinkChild(node);
+      this.heapGarbage += this.suffixLength[node];
+      this.flags[node] = 0;
+      this.freeNodes.push(node);
+      node = parent;
     }
   }
 
@@ -160,19 +395,18 @@ export class AccountTree {
    * accepted. Resolves whatever `change` resolves.
    */
   async withUndoneChanges(change) {
-    const saved = new Map();
+    const saved = new Map(); // address as hex -> { addressBytes, account before }
     const originalPut = this.putAccount;
     this.putAccount = (addressBytes, account) => {
-      const key = AccountTree.toByteString(addressBytes);
-      if (!saved.has(key)) saved.set(key, this.get(addressBytes));
+      const key = Bytes.toHex(addressBytes);
+      if (!saved.has(key)) saved.set(key, { addressBytes: addressBytes.slice(), account: this.get(addressBytes) });
       originalPut.call(this, addressBytes, account);
     };
     try {
       return await change(this);
     } finally {
       this.putAccount = originalPut;
-      for (const [key, account] of saved) {
-        const addressBytes = AccountTree.fromByteString(key);
+      for (const { addressBytes, account } of saved.values()) {
         if (account === undefined) this.remove(addressBytes);
         else this.insert(addressBytes, account);
       }
@@ -181,16 +415,8 @@ export class AccountTree {
 
   /** The account stored under an address, or undefined (the node's lookup/4). */
   get(addressBytes) {
-    const key = AccountTree.toByteString(addressBytes);
-    let level = 1;
-    for (;;) {
-      const node = this.nodes.get(key.slice(0, level));
-      if (!node) return undefined;
-      const keySuffix = key.slice(level);
-      if (keySuffix === node.suffix) return node.value;
-      if (!keySuffix.startsWith(node.suffix)) return undefined;
-      level += node.suffix.length + 1;
-    }
+    const node = this.find(addressBytes);
+    return node === AccountTree.NONE ? undefined : this.accountOf(node);
   }
 
   /**
@@ -310,17 +536,20 @@ export class AccountTree {
     return Bytes.concat(new Uint8Array([bytes.length]), bytes);
   }
 
-  /** wallet_list_hash_fun(leaf, ...): the two account layouts hash differently. Steps, as deepHashSteps. */
-  *leafHashSteps(addressBytes, account) {
-    if (account.denomination === undefined) {
-      return yield* this.deepHashSteps([addressBytes, AccountTree.unsignedBytes(account.balance), account.lastTx]);
-    }
+  /**
+   * wallet_list_hash_fun(leaf, ...) for the account on `node`, from its stored bytes: the
+   * two account layouts hash differently. Steps, as deepHashSteps.
+   */
+  *leafHashSteps(node) {
+    const addressBytes = this.fullKey(node);
+    const { balance, lastTx } = this.accountBytes(node);
+    if (!this.denomination[node]) return yield* this.deepHashSteps([addressBytes, balance.slice(), lastTx.slice()]);
     return yield Bytes.concat(
       AccountTree.lengthPrefixed(addressBytes),
-      AccountTree.lengthPrefixed(AccountTree.unsignedBytes(account.balance)),
-      AccountTree.lengthPrefixed(account.lastTx),
-      AccountTree.lengthPrefixed(AccountTree.unsignedBytes(account.denomination)),
-      new Uint8Array([account.miningPermission ? 1 : 0]));
+      AccountTree.lengthPrefixed(balance),
+      AccountTree.lengthPrefixed(lastTx),
+      AccountTree.lengthPrefixed(AccountTree.unsignedBytes(this.denomination[node])),
+      new Uint8Array([this.flags[node] & AccountTree.MINING_ALLOWED ? 1 : 0]));
   }
 
   /**
@@ -331,29 +560,26 @@ export class AccountTree {
    */
   async rootHash() {
     if (this.size === 0) return new Uint8Array(0);
-    return this.runSteps(this.nodeHashSteps(AccountTree.ROOT));
+    return (await this.runSteps(this.nodeHashSteps(AccountTree.ROOT))).slice();
   }
 
-  *nodeHashSteps(key) {
-    const node = this.nodes.get(key);
-    if (node.hash) return node.hash;
-    const fullKey = () => AccountTree.fromByteString(key + node.suffix);
-    if (node.children.length === 0) {
-      node.hash = yield* this.leafHashSteps(fullKey(), node.value);
+  *nodeHashSteps(node) {
+    const cached = this.hashOf(node);
+    if (cached) return cached;
+    const hasAccount = this.flags[node] & AccountTree.HAS_ACCOUNT;
+    if (this.firstChild[node] === AccountTree.NONE) {
+      const hash = this.setHash(node, yield* this.leafHashSteps(node));
       if (++this.leavesSinceYield >= this.leavesPerPause) {
         this.leavesSinceYield = 0;
         yield AccountTree.PAUSE;
       }
-      return node.hash;
+      return hash;
     }
+    // Copies: a child's cached hash is a view into the arena's hashes.
     const childHashes = [];
-    for (const child of node.children) childHashes.push(yield* this.nodeHashSteps(child));
-    if (node.value !== undefined) {
-      node.hash = yield* this.deepHashSteps([yield* this.leafHashSteps(fullKey(), node.value), ...childHashes]);
-    } else {
-      node.hash = childHashes.length === 1 ? childHashes[0] : yield* this.deepHashSteps(childHashes);
-    }
-    return node.hash;
+    for (const child of this.childrenOf(node)) childHashes.push((yield* this.nodeHashSteps(child)).slice());
+    if (hasAccount) return this.setHash(node, yield* this.deepHashSteps([yield* this.leafHashSteps(node), ...childHashes]));
+    return this.setHash(node, childHashes.length === 1 ? childHashes[0] : yield* this.deepHashSteps(childHashes));
   }
 
   /** An account from GET /wallet_list's JSON ({ address, balance, last_tx, ... }). */

@@ -37,68 +37,66 @@ export class AccountTreeSnapshot {
     return writer.finished();
   }
 
-  static writeNode(writer, tree, key) {
-    const node = tree.nodes.get(key);
-    writer.text(node.suffix ?? '');
-    const account = node.value;
+  static writeNode(writer, tree, node) {
+    writer.sizedBytes(tree.suffixOf(node));
+    const hash = tree.hashOf(node);
+    const hasAccount = tree.flags[node] & AccountTree.HAS_ACCOUNT;
+    const longForm = hasAccount && tree.denomination[node];
     let flags = 0;
-    if (node.hash) flags |= AccountTreeSnapshot.HAS_HASH;
-    if (account !== undefined) {
+    if (hash) flags |= AccountTreeSnapshot.HAS_HASH;
+    if (hasAccount) {
       flags |= AccountTreeSnapshot.HAS_ACCOUNT;
-      if (account.denomination !== undefined) flags |= AccountTreeSnapshot.LONG_FORM;
-      if (account.miningPermission) flags |= AccountTreeSnapshot.MINING_ALLOWED;
+      if (longForm) flags |= AccountTreeSnapshot.LONG_FORM;
+      if (tree.flags[node] & AccountTree.MINING_ALLOWED) flags |= AccountTreeSnapshot.MINING_ALLOWED;
     }
     writer.byte(flags);
-    if (node.hash) writer.bytes(node.hash);
-    if (account !== undefined) {
-      writer.sizedBytes(AccountTree.unsignedBytes(account.balance));
-      writer.sizedBytes(account.lastTx);
-      if (account.denomination !== undefined) writer.number(account.denomination);
+    if (hash) writer.bytes(hash);
+    if (hasAccount) {
+      const { balance, lastTx } = tree.accountBytes(node);
+      writer.sizedBytes(balance);
+      writer.sizedBytes(lastTx);
+      if (longForm) writer.number(tree.denomination[node]);
     }
-    writer.number(node.children.length);
-    const childPrefixLength = key === AccountTree.ROOT ? 0 : key.length + node.suffix.length;
-    for (const child of node.children) {
-      writer.text(child.slice(childPrefixLength));
+    const children = tree.childrenOf(node);
+    writer.number(children.length);
+    for (const child of children) {
+      const head = tree.head[child];
+      writer.sizedBytes(head === AccountTree.NO_HEAD ? [] : [head]);
       AccountTreeSnapshot.writeNode(writer, tree, child);
     }
   }
 
-  /**
-   * An AccountTree from `encode`'s bytes; `treeOptions` go to its constructor. Hashes and
-   * last transactions are views into `bytes`, so `bytes` must not be changed afterwards.
-   */
+  /** An AccountTree from `encode`'s bytes; `treeOptions` go to its constructor. */
   static decode(bytes, treeOptions = {}) {
     const reader = new SnapshotReader(bytes);
     const magic = reader.text(AccountTreeSnapshot.MAGIC.length);
     if (magic !== AccountTreeSnapshot.MAGIC) throw new Error(`not an account tree snapshot (it begins "${magic}")`);
     const tree = new AccountTree(treeOptions);
     tree.size = reader.number();
-    tree.nodes.clear();
-    AccountTreeSnapshot.readNode(reader, tree, AccountTree.ROOT, null);
+    AccountTreeSnapshot.readNode(reader, tree, AccountTree.ROOT);
     if (reader.offset !== bytes.length) throw new Error(`account tree snapshot has ${bytes.length - reader.offset} bytes after its last node`);
     return tree;
   }
 
-  static readNode(reader, tree, key, parent) {
-    const suffix = reader.text(reader.number());
+  /** Reads a node's fields onto `node` (already made and linked), then its children below it. */
+  static readNode(reader, tree, node) {
+    const suffix = reader.bytes(reader.number());
+    tree.suffixStart[node] = tree.storeBytes(suffix);
+    tree.suffixLength[node] = suffix.length;
     const flags = reader.byte();
-    const hash = flags & AccountTreeSnapshot.HAS_HASH ? reader.bytes(AccountTreeSnapshot.HASH_LENGTH) : null;
-    let value;
+    if (flags & AccountTreeSnapshot.HAS_HASH) tree.setHash(node, reader.bytes(AccountTreeSnapshot.HASH_LENGTH));
     if (flags & AccountTreeSnapshot.HAS_ACCOUNT) {
-      value = { balance: reader.unsigned(reader.number()), lastTx: reader.bytes(reader.number()) };
-      if (flags & AccountTreeSnapshot.LONG_FORM) {
-        value.denomination = reader.number();
-        value.miningPermission = Boolean(flags & AccountTreeSnapshot.MINING_ALLOWED);
-      }
+      const balance = reader.bytes(reader.number());
+      const lastTx = reader.bytes(reader.number());
+      const denomination = flags & AccountTreeSnapshot.LONG_FORM ? reader.number() : 0;
+      tree.storeAccountBytes(node, balance, lastTx, denomination, Boolean(flags & AccountTreeSnapshot.MINING_ALLOWED));
     }
-    const node = { parent, children: [], hash, suffix: key === AccountTree.ROOT ? null : suffix, value };
-    tree.nodes.set(key, node);
-    const childPrefix = key === AccountTree.ROOT ? '' : key + suffix;
     const childCount = reader.number();
     for (let index = 0; index < childCount; index++) {
-      const childKey = childPrefix + reader.text(reader.number());
-      node.children.push(childKey); // written in order, so already sorted
-      AccountTreeSnapshot.readNode(reader, tree, childKey, key);
+      const added = reader.bytes(reader.number());
+      const child = tree.newNode(node, added.length ? added[0] : AccountTree.NO_HEAD, 0, 0);
+      tree.linkChild(child); // written in order, so each goes last
+      AccountTreeSnapshot.readNode(reader, tree, child);
     }
   }
 }
@@ -144,9 +142,8 @@ class SnapshotWriter {
     this.bytes(bytes);
   }
 
-  /** A byte string (one character per byte), its length first — except the fixed magic. */
+  /** The fixed magic, as one byte per character. */
   text(byteString) {
-    if (byteString !== AccountTreeSnapshot.MAGIC) this.number(byteString.length);
     this.room(byteString.length);
     for (let index = 0; index < byteString.length; index++) this.buffer[this.offset++] = byteString.charCodeAt(index);
   }
@@ -186,19 +183,6 @@ class SnapshotReader {
     const view = this.input.subarray(this.offset, this.offset + count);
     this.offset += count;
     return view;
-  }
-
-  /** Big-endian unsigned bytes as a BigInt. */
-  unsigned(count) {
-    const bytes = this.bytes(count);
-    if (count <= 6) {
-      let value = 0;
-      for (const byte of bytes) value = value * 256 + byte;
-      return BigInt(value);
-    }
-    let hex = '';
-    for (const byte of bytes) hex += byte.toString(16).padStart(2, '0');
-    return BigInt(`0x${hex}`);
   }
 
   text(count) {
