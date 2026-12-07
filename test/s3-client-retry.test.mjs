@@ -40,6 +40,10 @@ class S3ClientRetryTest extends TestCase {
     const blocked = S3ClientRetryTest.client(async () => { throw new TypeError('Failed to fetch'); });
     const error = await blocked.get('k').catch((caught) => caught);
     this.report('a connection the browser refused stays a TypeError, with every try named', error instanceof TypeError && /after 3 tries/.test(error.message), error.message);
+    // B2's two caps read differently: the storage cap stops uploads until files go, the daily caps stop downloads until tomorrow.
+    const storage = S3Client.capHint(403, '<Code>AccessDenied</Code><Message>Cannot upload files, storage cap exceeded. See the Caps &amp; Alerts page to increase your cap.</Message>');
+    const daily = S3Client.capHint(403, '<Code>download_cap_exceeded</Code><Message>Cannot download file, download bandwidth or transaction (Class B) cap exceeded.</Message>');
+    this.report('a storage cap and a daily cap are told apart', /storage cap is reached/.test(storage) && /daily cap is used up/.test(daily) && S3Client.capHint(500, 'cap exceeded') === '', `${storage} | ${daily}`);
     this.finish();
   }
 }

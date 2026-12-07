@@ -93,14 +93,17 @@ export class S3Client {
   }
 
   /**
-   * Plain words for a provider's spending cap refusing a request: B2 answers 403 "cap
-   * exceeded" once an account's daily allowance (2,500 free downloads, with caps at $0)
-   * is used, until the next day or until the cap is raised. '' for anything else.
+   * Plain words for a provider's spending cap refusing a request: B2 answers 403 with
+   * "cap exceeded". Its storage cap (10 GB free with caps at $0) refuses uploads, which say
+   * "Cannot upload files, storage cap exceeded", until files are deleted or the cap raised;
+   * its daily caps (2,500 free downloads a day) refuse downloads until the next day or a
+   * raise. '' for anything else.
    */
   static capHint(status, body) {
-    return status === 403 && /cap.{0,40}exceeded|cap_exceeded/i.test(body)
-      ? ' (the account\'s daily cap is used up: raise it in B2\'s web console under "Caps & Alerts", or wait until tomorrow)'
-      : '';
+    if (!(status === 403 && /cap.{0,40}exceeded|cap_exceeded/i.test(body))) return '';
+    return /storage cap/i.test(body)
+      ? ' (the account\'s storage cap is reached: delete files from the bucket, or raise the cap in B2\'s web console under "Caps & Alerts")'
+      : ' (the account\'s daily cap is used up: raise it in B2\'s web console under "Caps & Alerts", or wait until tomorrow)';
   }
 
   /** One try: the response, null for 404, or an error marked `retryable` when trying again may help. */

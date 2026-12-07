@@ -433,6 +433,9 @@ export class StoragePlacesPanel {
         + (b2 ? ' B2\'s web console cannot: its "share everything" choices do not answer signed requests. Run this repository\'s "Allow the page to use a B2 bucket" workflow (Actions tab), or the b2 tool (docs/HOSTING.md).' : ' See docs/HOSTING.md, section 1b.')
         + ' The browser\'s console (F12) names the missing header. A wrong endpoint looks the same.';
     }
+    if (/storage cap is reached/.test(error.message)) {
+      return 'The bucket refused to store more: its account\'s storage cap is reached (B2 keeps 10 GB free while caps are at $0). Delete files from the bucket, or raise the cap in B2\'s web console under "Caps & Alerts"; nothing in the bucket is lost.';
+    }
     if (error.capExceeded || /daily cap is used up/.test(error.message)) {
       return 'The bucket refused: its account\'s daily cap is used up (B2 allows 2,500 free downloads a day while caps are at $0). Raise it in B2\'s web console under "Caps & Alerts", or wait until tomorrow; nothing in the bucket is lost.';
     }
