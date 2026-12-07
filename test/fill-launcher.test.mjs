@@ -248,6 +248,12 @@ class FillLauncherTest extends TestCase {
     vast.machines = [{ instanceId: 42 }];
     await vast.check();
     this.report('a failed machine\'s log is shown, and the machine destroyed', failedLines.some((line) => line.includes('[instance 42] fatal: could not read')) && destroyed.join() === '42', failedLines.join(' | '));
+    // A bucket that refuses writes is found before renting.
+    const fullBucket = { put: async () => { throw new Error('S3 PUT x: 403 storage cap exceeded (the account\'s storage cap is reached: delete files…)'); }, delete: async () => {} };
+    const writeRefusal = await FillLauncherCommand.checkWritable(fullBucket, 'weave/').then(() => 'took it', (error) => error.message);
+    const writable = [];
+    await FillLauncherCommand.checkWritable({ put: async (key) => writable.push(`put ${key.split('/').at(-1).split('-').slice(0, 2).join('-')}`), delete: async () => writable.push('delete') }, 'weave/');
+    this.report('a bucket that refuses writes stops the launcher before renting, with the reason; one that takes them is left clean', /nothing is rented: .*storage cap/.test(writeRefusal) && writable.join() === 'put write-check,delete', `${writeRefusal} | ${writable.join()}`);
     this.finish();
   }
 }

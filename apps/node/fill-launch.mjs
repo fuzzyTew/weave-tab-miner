@@ -599,6 +599,17 @@ export class FillLauncherCommand {
     return { partition: Math.floor(random() * wholePartitions), why: `chosen at random among partitions 0 to ${wholePartitions - 1}` };
   }
 
+  /** Writes and deletes one small object under `prefix`; throws, with the bucket's reason, if it cannot (nothing is rented then). */
+  static async checkWritable(bucket, prefix) {
+    const key = `${prefix}${FillJob.FOLDER}write-check-${Date.now()}`;
+    try {
+      await bucket.put(key, new TextEncoder().encode('a launcher checking it can write here'));
+      await bucket.delete(key);
+    } catch (error) {
+      throw new Error(`the bucket does not take writes, so nothing is rented: ${error.message.split('\n')[0]}`);
+    }
+  }
+
   /** The newest `count` fill reports in the bucket (fill-jobs/<job>/reports/slice-<n>.json), unreadable ones left out. */
   static async earlierReports(bucket, prefix, count = 50) {
     const { keys } = await bucket.list({ prefix: `${prefix}${FillJob.FOLDER}` }).catch(() => ({ keys: [] }));
@@ -683,6 +694,8 @@ export class FillLauncherCommand {
       const meter = new ProgressLine();
       const launcher = new FillLauncher({ log: (line) => meter.print(line), hosts, bucket, job, plan, script, maxDollars: Number(options.maxDollars), maxHours: Number(options.maxHours) });
       console.log(`plan: ${plan.machines} machine(s) × ${plan.chunksPerMachine} chunks = ${(plan.totalBytes / 1e9).toFixed(2)} GB of partition ${plan.partition} into ${options.store}, on ${hosts.name}, as fill job ${job.jobId}`);
+      // The bucket must take writes before anything is rented: a full storage cap or a read-only key would only show on the machine.
+      await FillLauncherCommand.checkWritable(bucket, prefix);
       const offered = await hosts.offer(plan, Number(options.maxHours));
       for (const line of offered.lines) console.log(`  ${line}`);
       if (offered.dollarsCap !== null) console.log(`at most $${offered.dollarsCap.toFixed(2)} ($${offered.dollarsPerHour.toFixed(3)}/h for ${options.maxHours} h); cap $${options.maxDollars}.`);
