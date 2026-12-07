@@ -206,6 +206,10 @@ class MainnetCapture {
     writeFileSync(`${this.outputDirectory}/pending.json.gz`, gzipSync(JSON.stringify(pending)));
     writeFileSync(`${this.outputDirectory}/vdf_retarget.json`, JSON.stringify(await this.vdfRetarget(start, sources)));
     writeFileSync(`${this.outputDirectory}/blocks.json.gz`, gzipSync(JSON.stringify(blocks)));
+    // The block index entries for the same heights, as GET /block_index2 answers (WeaveBlockIndex reads them).
+    const blockIndex = await this.get(`/block_index2/${startHeight}/${tip}`, 'bytes', [node, ...peers.slice(0, 5), ...MainnetCapture.GATEWAYS])
+      .catch((error) => { console.log(`block index not captured: ${error.message}`); return null; });
+    if (blockIndex) writeFileSync(`${this.outputDirectory}/block_index_${startHeight}_${tip}.bin`, blockIndex);
     this.holdingsStarted = Date.now();
     const holdings = await this.nodeHoldings(blocks, peers).catch((error) => { console.log(`node holdings not captured: ${error.message}`); return []; });
     writeFileSync(`${this.outputDirectory}/node_holdings.json.gz`, gzipSync(JSON.stringify(holdings)));
