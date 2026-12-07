@@ -50,6 +50,20 @@ class S3ClientVersionsTest extends TestCase {
     const scoped = S3ClientVersionsTest.bucket(versions, 10);
     await scoped.client.deleteEverything({ prefix: 'bench/' });
     this.report('a prefix keeps the rest', scoped.deleted.length === 2 && scoped.deleted.every((entry) => entry.startsWith('bench/')));
+
+    // A service that says slow down to the first 20 delete tries (more than S3Client's own three tries each): all still go, after waiting.
+    let deletes = 0;
+    const waits = [];
+    const busy = S3ClientVersionsTest.bucket(versions, 10);
+    const fetchImpl = busy.client.fetchImpl;
+    busy.client.fetchImpl = async (url, init) => (init.method === 'DELETE' && ++deletes <= 20 ? new Response('<Error><Code>SlowDown</Code></Error>', { status: 503 }) : fetchImpl(url, init));
+    await busy.client.deleteEverything({ concurrency: 4, sleep: async (ms) => { waits.push(ms); } });
+    this.report('asked to slow down, it waits and goes on until every version is deleted', busy.deleted.length === 5 && waits.length > 0, `waits ${waits.join(' ')} ms`);
+
+    const refusing = S3ClientVersionsTest.bucket(versions, 10);
+    refusing.client.fetchImpl = async (url, init) => (init.method === 'DELETE' ? new Response('<Error><Code>SlowDown</Code></Error>', { status: 503 }) : fetchImpl(url, init));
+    const gaveUp = await refusing.client.deleteEverything({ concurrency: 2, slowDownsInARow: 3, sleep: async () => {} }).then(() => 'finished', (error) => error.message);
+    this.report('and gives up, with the reason, when it is asked again and again with nothing going', /SlowDown/.test(gaveUp), gaveUp.split('\n')[0].slice(0, 80));
     this.finish();
   }
 }

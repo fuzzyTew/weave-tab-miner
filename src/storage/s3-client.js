@@ -200,42 +200,49 @@ export class S3Client {
 
   /**
    * Removes every version of every key under `prefix` (the whole bucket by default), so its
-   * storage is freed, `concurrency` deletes at a time. `onProgress(done, total)` after each.
-   * Answers { objects, bytes } removed.
+   * storage is freed, up to `concurrency` deletes at a time. When the service asks to slow
+   * down (503 SlowDown, after the usual tries), that delete waits `slowDownMs`, doubling up
+   * to `longestWaitMs`, and the deletes at once are halved; they creep back up by one every
+   * `concurrency` deletes that go through. More than `slowDownsInARow` asks in a row with
+   * nothing deleted between gives up. `onProgress(done, total)` after each delete; `sleep`
+   * is injectable so tests run quickly. Answers { objects, bytes } removed.
    */
-  async deleteEverything({ prefix = '', concurrency = 16, onProgress = () => {} } = {}) {
+  async deleteEverything({ prefix = '', concurrency = 16, slowDownMs = 2000, longestWaitMs = 60_000, slowDownsInARow = 8, onProgress = () => {}, sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)) } = {}) {
     const versions = await this.listVersions({ prefix });
-    let done = 0;
     const queue = [...versions];
-    await Promise.all(Array.from({ length: Math.min(concurrency, queue.length) }, async () => {
-      for (let version = queue.shift(); version; version = queue.shift()) {
-        await this.delete(version.key, { versionId: version.versionId });
-        onProgress(++done, versions.length);
+    const pace = { allowed: concurrency, running: 0, wait: slowDownMs, slowDowns: 0, sinceSlowDown: 0, done: 0 };
+    const deleteOne = async (version) => {
+      for (;;) {
+        try {
+          await this.delete(version.key, { versionId: version.versionId });
+          pace.slowDowns = 0;
+          pace.wait = slowDownMs;
+          if (++pace.sinceSlowDown >= concurrency && pace.allowed < concurrency) {
+            pace.allowed++;
+            pace.sinceSlowDown = 0;
+          }
+          onProgress(++pace.done, versions.length);
+          return;
+        } catch (error) {
+          if (!/\b503\b|SlowDown/.test(error.message) || ++pace.slowDowns > slowDownsInARow) throw error;
+          pace.allowed = Math.max(1, Math.floor(pace.allowed / 2));
+          pace.sinceSlowDown = 0;
+          await sleep(pace.wait);
+          pace.wait = Math.min(longestWaitMs, pace.wait * 2);
+        }
+      }
+    };
+    // Workers past the allowed number wait their turn, so slowing down takes effect at once.
+    await Promise.all(Array.from({ length: Math.min(concurrency, queue.length) }, async (_, worker) => {
+      while (queue.length) {
+        if (worker >= pace.allowed) {
+          await sleep(pace.wait);
+          continue;
+        }
+        await deleteOne(queue.shift());
       }
     }));
     return { objects: versions.length, bytes: versions.reduce((sum, version) => sum + version.size, 0) };
-  }
-
-  /**
-   * One page of a listing (ListObjectsV2): { keys, prefixes, nextToken } for keys under
-   * `prefix`; with `delimiter`, keys past it are grouped into `prefixes` (as folders).
-   * nextToken is null on the last page. Read with a regular expression, not an XML
-   * parser, so it runs in Node too: S3's listing is simple, regular XML.
-   */
-  async listPage({ prefix = '', delimiter = null, token = null } = {}) {
-    const query = { 'list-type': '2', prefix };
-    if (delimiter) query.delimiter = delimiter;
-    if (token) query['continuation-token'] = token;
-    const response = await this.request('GET', '', { query });
-    if (!response) throw new Error(`S3 list: 404 NoSuchBucket: no bucket ${this.bucket} at ${this.endpoint}`);
-    const xml = await response.text();
-    const all = (pattern) => [...xml.matchAll(pattern)].map((match) => S3Client.xmlText(match[1]));
-    const truncated = /<IsTruncated>true<\/IsTruncated>/.test(xml);
-    return {
-      keys: all(/<Contents>[\s\S]*?<Key>([\s\S]*?)<\/Key>/g),
-      prefixes: all(/<CommonPrefixes>[\s\S]*?<Prefix>([\s\S]*?)<\/Prefix>/g),
-      nextToken: truncated ? all(/<NextContinuationToken>([\s\S]*?)<\/NextContinuationToken>/g)[0] ?? null : null,
-    };
   }
 
   /** Every key and folder under `prefix`, all pages: { keys, prefixes }. */
