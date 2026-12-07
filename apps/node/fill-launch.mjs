@@ -6,6 +6,7 @@ import { ArweaveGateway } from '../../src/network/gateway.js';
 import { ArweaveSources } from '../../src/network/arweave-sources.js';
 import { VastClient } from './vast-client.mjs';
 import { FillThroughputModel } from './fill-throughput.mjs';
+import { SystemCertificates } from './system-certificates.mjs';
 import { TerminalPrompt } from './terminal-prompt.mjs';
 import { CommandLine } from './command-line.mjs';
 import { ProgressLine } from './progress-line.mjs';
@@ -597,6 +598,8 @@ export class FillLauncherCommand {
    * after showing them.
    */
   static async main(argv, processEnv = process.env, prompt = new TerminalPrompt()) {
+    // On a network that inspects secure connections, run again trusting the computer's certificates (SystemCertificates).
+    if (processEnv === process.env && SystemCertificates.restartIfNeeded()) return;
     try {
       const options = FillLauncherCommand.parse(argv);
       const sources = new ArweaveSources({ gateway: new ArweaveGateway(), log: (message) => console.log(`sources: ${message}`) });
