@@ -6,6 +6,7 @@ import { ConsensusConstants } from '../core/constants.js';
 import { EntropyCache } from '../mining/entropy-cache.js';
 import { ChunkPacker, Replica29Layout } from '../mining/packing.js';
 import { ChunkFetcher } from './chunk-fetcher.js';
+import { ChunkProof } from './chunk-proof.js';
 import { NetworkTarget } from './network-target.js';
 
 export class ChunkFiller {
@@ -30,16 +31,17 @@ export class ChunkFiller {
    * consecutive chunks together: chunks wait until their run is whole, so each run is
    * written in one request. `pacer` (FetchPacer) sets how many chunks are fetched at once,
    * finding the most that raise the rate and holding under a bandwidth cap; without one,
-   * `concurrency` at once. `knownHoles` (anything with has(weaveByte): WeaveHoles) are
+   * `concurrency` at once. `checkProofs`: each chunk must agree with the Merkle proofs sent
+   * with it (ChunkProof), else it is skipped. `knownHoles` (anything with has(weaveByte): WeaveHoles) are
    * positions no source has, skipped without asking. The slower of fetching and packing sets the pace: a batch is
    * fetched while the last packs, and no further ahead.
    */
   constructor({
     gateway, network = NetworkTarget.MAINNET, identity, entropySource, storage, save = async () => false,
-    concurrency = ChunkFiller.CONCURRENCY, pacer = null, knownHoles = null, saveConcurrency = 4, batchSize = ChunkFiller.BATCH_SIZE, entropyCacheEntries = 32, runCollector = null,
+    concurrency = ChunkFiller.CONCURRENCY, pacer = null, knownHoles = null, saveConcurrency = 4, checkProofs = true, batchSize = ChunkFiller.BATCH_SIZE, entropyCacheEntries = 32, runCollector = null,
     onProgress = () => {}, onSkip = () => {}, onPackProgress = () => {}, onBatchHeld = () => {}, onSaving = () => {},
   }) {
-    Object.assign(this, { gateway, network, identity, storage, save, concurrency, pacer, knownHoles, saveConcurrency, batchSize, runCollector, onProgress, onSkip, onPackProgress, onBatchHeld, onSaving });
+    Object.assign(this, { gateway, network, identity, storage, save, concurrency, pacer, knownHoles, saveConcurrency, checkProofs, batchSize, runCollector, onProgress, onSkip, onPackProgress, onBatchHeld, onSaving });
     this.collecting = null; // the runCollector while a fill large enough to complete runs uses it
     this.savesInFlight = new Set();
     this.saveError = null;
@@ -96,7 +98,7 @@ export class ChunkFiller {
     let packing = Promise.resolve();
     for await (const batch of batches) {
       await packing;
-      packing = this.packAndHold(batch, { waitForSave: false }).then(() => {
+      packing = this.packAndHold(batch, { waitForSave: false, checkProofs: this.checkProofs }).then(() => {
         held += batch.length;
         if (lastProgress) this.onProgress(lastProgress, held);
       });
@@ -118,14 +120,22 @@ export class ChunkFiller {
   /** Packs fetched chunks ({ bytes, endOffset }) for the identity, holds them and saves them. */
   /**
    * Packs `chunks`, holds them, and saves them; by default resolves once saved. A fill
-   * passes `waitForSave: false` so the next batch packs while this one uploads (queueSave).
+   * passes `waitForSave: false` so the next batch packs while this one uploads (queueSave),
+   * and `checkProofs` (this.checkProofs) for fetched chunks; a caller with chunks from a
+   * known block (a sample's own) leaves it off.
    */
-  async packAndHold(chunks, { waitForSave = true } = {}) {
+  async packAndHold(chunks, { waitForSave = true, checkProofs = false } = {}) {
     const started = performance.now();
     // Chunks a node sent in its own replica 2.9 packing are unpacked first; any other packing is skipped (it cannot be undone here).
     const unpacked = await ChunkPacker.unpacked(chunks, this.entropySource);
     unpacked.forEach((chunk, index) => { if (!chunk) this.onSkip(chunks[index].endOffset - 1n, new Error(`sent in a packing this cannot undo: ${chunks[index].packing}`)); });
-    chunks = unpacked.filter(Boolean);
+    // A chunk that disagrees with its own proofs (garbage, truncated, unpacked wrongly) is skipped, not packed and kept.
+    chunks = unpacked.filter((chunk) => {
+      if (!chunk) return false;
+      const problem = checkProofs ? ChunkProof.problem({ unpacked: chunk.bytes, txPath: chunk.txPath, dataPath: chunk.dataPath }) : null;
+      if (problem) this.onSkip(chunk.endOffset - 1n, new Error(`refused: ${problem}`));
+      return !problem;
+    });
     if (!chunks.length) return;
     const packed = await new ChunkPacker(this.identity, this.entropySource).packChunks(chunks, this.onPackProgress);
     const entries = packed.map((packedChunk, index) => [chunks[index].endOffset, packedChunk]);

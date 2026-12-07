@@ -10,7 +10,12 @@ import { HeldStorage } from '../src/mining/held-storage.js';
 import { ChunkFiller } from '../src/network/chunk-filler.js';
 import { RunCollector } from '../src/storage/run-collector.js';
 import { TestCase } from './test-case.mjs';
+import { MerklePath } from '../src/blocks/merkle-path.js';
+import { DataMerkle } from '../src/wallet/transaction.js';
+import { Sha256 } from '../src/core/sha256.js';
 
+// The stand-in chunks here carry no Merkle proofs, so the fillers run with checkProofs off;
+// the last case checks proofs with real-format ones (test/chunk-proof.test.mjs covers ChunkProof).
 class ChunkFillerTest extends TestCase {
   /**
    * One shared all-zero entropy: this test checks fetching, holding and saving, not
@@ -37,7 +42,7 @@ class ChunkFillerTest extends TestCase {
   }
 
   static filler({ storage, saved, onSkip = () => {}, entropySource = ChunkFillerTest.ZERO_ENTROPY, entropyCacheEntries = 32 }) {
-    return new ChunkFiller({
+    return new ChunkFiller({ checkProofs: false,
       gateway: ChunkFillerTest.gateway(), identity: MiningIdentity.fromAddress('wYnRY0GUYWkoisS45Djguy5DZ5Xt3z1bE0KDPnq66c4'),
       entropySource, entropyCacheEntries, storage, batchSize: 8,
       save: async (entries) => { saved.push(entries.length); return true; },
@@ -76,7 +81,7 @@ class ChunkFillerTest extends TestCase {
     for (const fraction of [0, 0.5]) {
       const sliceStorage = new HeldStorage({ loadChunk: async () => null });
       const sliceSaved = [];
-      const filler = new ChunkFiller({
+      const filler = new ChunkFiller({ checkProofs: false,
         gateway: { chunkJson: async (endOffset) => ({ chunk: Bytes.toBase64Url(new Uint8Array(ConsensusConstants.DATA_CHUNK_SIZE).fill(Number(endOffset % 251n))) }) },
         identity: MiningIdentity.fromAddress('wYnRY0GUYWkoisS45Djguy5DZ5Xt3z1bE0KDPnq66c4'), entropySource: ChunkFillerTest.ZERO_ENTROPY, storage: sliceStorage, batchSize: 8,
         runCollector: new RunCollector({ runBuckets: 4, maxHeldChunks: 64 }),
@@ -93,7 +98,7 @@ class ChunkFillerTest extends TestCase {
     // A fill large enough to complete runs holds chunks back, then announces and times saving the rest at its end.
     const bigNotes = [];
     const alwaysRuns = Object.assign(new RunCollector({ runBuckets: 4, maxHeldChunks: 64 }), { completesRuns: () => true });
-    await new ChunkFiller({
+    await new ChunkFiller({ checkProofs: false,
       gateway: { chunkJson: async () => ({ chunk: Bytes.toBase64Url(new Uint8Array(ConsensusConstants.DATA_CHUNK_SIZE)) }) },
       identity: MiningIdentity.fromAddress('wYnRY0GUYWkoisS45Djguy5DZ5Xt3z1bE0KDPnq66c4'), entropySource: ChunkFillerTest.ZERO_ENTROPY, storage: new HeldStorage({ loadChunk: async () => null }), batchSize: 8,
       runCollector: alwaysRuns, save: async () => true, onSaving: (note) => bigNotes.push(note),
@@ -108,14 +113,14 @@ class ChunkFillerTest extends TestCase {
       inFlight--;
       return ChunkFillerTest.zeros;
     } };
-    await new ChunkFiller({
+    await new ChunkFiller({ checkProofs: false,
       gateway: { chunkJson: async () => ({ chunk: Bytes.toBase64Url(new Uint8Array(ConsensusConstants.DATA_CHUNK_SIZE)) }) },
       identity: MiningIdentity.fromAddress('wYnRY0GUYWkoisS45Djguy5DZ5Xt3z1bE0KDPnq66c4'), entropySource: parallelSource, storage: new HeldStorage({ loadChunk: async () => null }), batchSize: 8,
     }).fill({ partitionNumber, partitionUpperBound, wanted: 8, randomFraction: 0 });
     this.report('packing keeps a parallel entropy source busy through the filler\'s cache', mostInFlight === 4, `at most ${mostInFlight} at once`);
     // Saving runs beside packing: with slow saves, the next batch packs before the last is saved.
     const order = [];
-    const slowSave = new ChunkFiller({
+    const slowSave = new ChunkFiller({ checkProofs: false,
       gateway: { chunkJson: async () => ({ chunk: Bytes.toBase64Url(new Uint8Array(ConsensusConstants.DATA_CHUNK_SIZE)) }) },
       identity: MiningIdentity.fromAddress('wYnRY0GUYWkoisS45Djguy5DZ5Xt3z1bE0KDPnq66c4'), entropySource: ChunkFillerTest.ZERO_ENTROPY, storage: new HeldStorage({ loadChunk: async () => null }), batchSize: 8,
       save: async () => { order.push('save started'); await new Promise((resolve) => setTimeout(resolve, 30)); order.push('save done'); return true; },
@@ -124,19 +129,33 @@ class ChunkFillerTest extends TestCase {
     await slowSave.fill({ partitionNumber, partitionUpperBound, wanted: 24, randomFraction: 0 });
     this.report('the next batch packs while the last uploads, and every save finishes before the fill does', order.indexOf('packed', 1) < order.indexOf('save done') && order.filter((step) => step === 'save done').length === 3 && order.at(-1) === 'save done', order.join(', '));
     let failed = null;
-    await new ChunkFiller({
+    await new ChunkFiller({ checkProofs: false,
       gateway: { chunkJson: async () => ({ chunk: Bytes.toBase64Url(new Uint8Array(ConsensusConstants.DATA_CHUNK_SIZE)) }) },
       identity: MiningIdentity.fromAddress('wYnRY0GUYWkoisS45Djguy5DZ5Xt3z1bE0KDPnq66c4'), entropySource: ChunkFillerTest.ZERO_ENTROPY, storage: new HeldStorage({ loadChunk: async () => null }), batchSize: 8,
       save: async () => { throw new Error('bucket refused'); },
     }).fill({ partitionNumber, partitionUpperBound, wanted: 8, randomFraction: 0 }).catch((error) => { failed = error.message; });
     this.report('a failed save still fails the fill, with its reason', failed === 'bucket refused', failed);
+    // With proofs checked, a chunk agreeing with its proofs is kept and one that does not is skipped, with the reason.
+    const good = new Uint8Array(1000).fill(9);
+    const dataLeaf = Bytes.concat(Sha256.hash(good), DataMerkle.offsetBytes(good.length));
+    const txLeaf = Bytes.concat(MerklePath.nodeId(dataLeaf.subarray(0, 32), dataLeaf.subarray(32)), DataMerkle.offsetBytes(good.length));
+    let served = 0;
+    const proofSkips = [];
+    const checkedSaves = [];
+    await new ChunkFiller({
+      // Every other chunk is changed after its proofs were made.
+      gateway: { chunkJson: async () => ({ chunk: Bytes.toBase64Url(served++ % 2 ? new Uint8Array(1000).fill(8) : good), tx_path: Bytes.toBase64Url(txLeaf), data_path: Bytes.toBase64Url(dataLeaf) }) },
+      identity: MiningIdentity.fromAddress('wYnRY0GUYWkoisS45Djguy5DZ5Xt3z1bE0KDPnq66c4'), entropySource: ChunkFillerTest.ZERO_ENTROPY, storage: new HeldStorage({ loadChunk: async () => null }), batchSize: 8,
+      save: async (entries) => { checkedSaves.push(...entries); return true; }, onSkip: (weaveByte, error) => proofSkips.push(error.message),
+    }).fill({ partitionNumber, partitionUpperBound, wanted: 8, randomFraction: 0 });
+    this.report('with proofs checked, chunks that disagree with their proofs are skipped with the reason, the rest kept', checkedSaves.length === 4 && proofSkips.length === 4 && proofSkips.every((reason) => /refused: its bytes are not the chunk/.test(reason)), `${checkedSaves.length} kept, skipped: ${proofSkips[0]}`);
     const collector = new RunCollector({ runBuckets: 64 });
     this.report('runs complete only in fills of a run\'s positions in every sector (64 × 1024 chunks)', !collector.completesRuns(4000) && !collector.completesRuns(65_535) && collector.completesRuns(65_536));
     this.report('with a RunCollector, every chunk of a slice is saved once', savedCounts.every(([count, distinct]) => count === 30 && distinct === 30), JSON.stringify(savedCounts));
     // Run again over the same storage, a fill adds chunks rather than fetching the ones held.
     const again = new HeldStorage({ loadChunk: async () => null });
     const fetchedEnds = [];
-    const refiller = () => new ChunkFiller({
+    const refiller = () => new ChunkFiller({ checkProofs: false,
       gateway: { chunkJson: async (endOffset) => { fetchedEnds.push(endOffset); return { chunk: Bytes.toBase64Url(new Uint8Array(ConsensusConstants.DATA_CHUNK_SIZE)) }; } },
       identity: MiningIdentity.fromAddress('wYnRY0GUYWkoisS45Djguy5DZ5Xt3z1bE0KDPnq66c4'), entropySource: ChunkFillerTest.ZERO_ENTROPY, storage: again, batchSize: 8,
     });
