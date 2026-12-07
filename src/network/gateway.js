@@ -4,6 +4,7 @@ import { SourceRecord } from './source-record.js';
 import { SourceHoldings } from './source-holdings.js';
 import { PackingAffinity } from './packing-affinity.js';
 import { WeaveBlockIndex } from './weave-block-index.js';
+import { ChunkLatency } from './chunk-latency.js';
 import { Replica29Layout } from '../mining/packing.js';
 
 export class ArweaveGateway {
@@ -25,6 +26,8 @@ export class ArweaveGateway {
     this.sourceHoldings = learnHoldings ? new SourceHoldings({ fetchJson: (url, { timeoutMs }) => this.fetchJson(url, timeoutMs) }) : null;
     // Which nodes to ask so each footprint's chunks come in few node packings (unpacking costs entropies per address).
     this.packingAffinity = new PackingAffinity();
+    // Chunk requests race a second source once one is slower than usual (ChunkLatency).
+    this.chunkLatency = new ChunkLatency();
     this.chunkTimeoutMs = chunkTimeoutMs;
     // Sources are tried in three tiers: chosen first (a person's seeds, or tested sources
     // fastest first), then directly reachable nodes, then gateways.
@@ -76,7 +79,15 @@ export class ArweaveGateway {
    * it), every gateway's 4xx counts. Sources in `skip` are not asked; those in `holders`
    * (said to hold it) are asked first. `headers` may be a function of the source's URL.
    */
-  async request(path, { method = 'GET', body = undefined, headers = {}, readAs = 'json', firstGatewayOnly = false, maxSources = Infinity, timeoutMs = this.timeoutMs, sourceRecord = null, missingAfter = Infinity, skip = new Set(), holders = [], deferred = [], lacksTrusted = false } = {}) {
+  /**
+   * Asks sources for `path` in order (holders first, then by rank, then the deferred) until
+   * one answers. With `raceAfterMs`, a source that has not answered by then is raced by the
+   * next, up to `mostRacing` at once; the first answer wins and the rest are cancelled
+   * (hedged requests: one slow source no longer holds a chunk up for its whole timeout). A
+   * source cancelled that way is not marked either way. `onAnswered(sourceUrl, ms)` hears
+   * how long the answering source took.
+   */
+  async request(path, { method = 'GET', body = undefined, headers = {}, readAs = 'json', firstGatewayOnly = false, maxSources = Infinity, timeoutMs = this.timeoutMs, sourceRecord = null, missingAfter = Infinity, skip = new Set(), holders = [], deferred = [], lacksTrusted = false, raceAfterMs = null, mostRacing = 2, onAnswered = () => {} } = {}) {
     const failures = [];
     const ranked = (sourceRecord ? sourceRecord.ranked(this.gatewayUrls) : this.gatewayUrls).filter((url) => !skip.has(url));
     // A source that said it holds the thing goes first, unless its record says it keeps failing:
@@ -93,38 +104,87 @@ export class ArweaveGateway {
     const lackedBy = []; // sources that answered 4xx for this request
     let trustedLacks = 0; // of those, ones whose 4xx counts towards missingAfter
     const peers = new Set(this.peerUrls);
-    for (const gatewayUrl of gatewayUrls) {
-      const url = gatewayUrl + path;
-      sourceRecord?.started(gatewayUrl);
-      try {
-        const response = await this.fetchImpl(url, { method, body, headers: typeof headers === 'function' ? headers(gatewayUrl) : headers, signal: AbortSignal.timeout(timeoutMs) });
-        if (!response.ok) throw Object.assign(new Error(`HTTP ${response.status} ${response.statusText}: ${ArweaveGateway.briefBody(await response.text())}`), { status: response.status });
-        const answer = readAs === 'bytes' ? new Uint8Array(await response.arrayBuffer())
-          : readAs === 'json' ? JSON.parse(await response.text()) : await response.text();
-        this.lastAnsweredBy = gatewayUrl;
-        sourceRecord?.record(gatewayUrl, true);
-        // Another source has it, so those that said they lack it (4xx) lacked what exists: that counts against them.
-        for (const lacking of lackedBy) sourceRecord?.counted(lacking, false);
-        // Which source answered, for callers running many requests at once (lastAnsweredBy is only the latest).
-        if (answer && typeof answer === 'object' && !(answer instanceof Uint8Array)) Object.defineProperty(answer, 'servedBy', { value: gatewayUrl });
-        return answer;
-      } catch (error) {
-        // A source saying it lacks the thing (4xx) is judged once the others are asked: if none has it (a hole in the weave), no one is marked.
-        const lacked = error.status >= 400 && error.status < 500;
-        if (lacked) lackedBy.push(gatewayUrl);
-        // A node stores only part of the weave, so its 404 says it lacks the chunk, never that the
-        // weave does; a gateway fetches from many nodes, so its 404 counts once it has served (or
-        // the nodes' records say none holds the chunk: lacksTrusted).
-        const trusted = !peers.has(gatewayUrl) && (lacksTrusted || !sourceRecord || sourceRecord.hasServed(gatewayUrl));
-        if (lacked && trusted) trustedLacks++;
-        sourceRecord?.record(gatewayUrl, lacked ? null : false);
-        // fetch's own message ("fetch failed") hides why; the cause says (refused, reset, DNS, certificate).
-        const reason = `${method} ${url}: ${error.name}: ${error.message}${error.cause ? ` (${error.cause.code ?? ''}${error.cause.code ? ' ' : ''}${error.cause.message ?? error.cause})` : ''}`;
-        failures.push(reason);
-        this.log(`request failed — ${reason}`);
-        if (trustedLacks >= missingAfter) break;
-      }
-    }
+
+    // One source's try: its answer, or a thrown error with `status` for an HTTP refusal.
+    const ask = async (gatewayUrl, signal) => {
+      const response = await this.fetchImpl(gatewayUrl + path, { method, body, headers: typeof headers === 'function' ? headers(gatewayUrl) : headers, signal });
+      if (!response.ok) throw Object.assign(new Error(`HTTP ${response.status} ${response.statusText}: ${ArweaveGateway.briefBody(await response.text())}`), { status: response.status });
+      return readAs === 'bytes' ? new Uint8Array(await response.arrayBuffer())
+        : readAs === 'json' ? JSON.parse(await response.text()) : await response.text();
+    };
+    const answered = (gatewayUrl, answer) => {
+      this.lastAnsweredBy = gatewayUrl;
+      sourceRecord?.record(gatewayUrl, true);
+      // Another source has it, so those that said they lack it (4xx) lacked what exists: that counts against them.
+      for (const lacking of lackedBy) sourceRecord?.counted(lacking, false);
+      // Which source answered, for callers running many requests at once (lastAnsweredBy is only the latest).
+      if (answer && typeof answer === 'object' && !(answer instanceof Uint8Array)) Object.defineProperty(answer, 'servedBy', { value: gatewayUrl });
+      return answer;
+    };
+    const failed = (gatewayUrl, error) => {
+      // A source saying it lacks the thing (4xx) is judged once the others are asked: if none has it (a hole in the weave), no one is marked.
+      const lacked = error.status >= 400 && error.status < 500;
+      if (lacked) lackedBy.push(gatewayUrl);
+      // A node stores only part of the weave, so its 404 says it lacks the chunk, never that the
+      // weave does; a gateway fetches from many nodes, so its 404 counts once it has served (or
+      // the nodes' records say none holds the chunk: lacksTrusted).
+      const trusted = !peers.has(gatewayUrl) && (lacksTrusted || !sourceRecord || sourceRecord.hasServed(gatewayUrl));
+      if (lacked && trusted) trustedLacks++;
+      sourceRecord?.record(gatewayUrl, lacked ? null : false);
+      // fetch's own message ("fetch failed") hides why; the cause says (refused, reset, DNS, certificate).
+      const reason = `${method} ${gatewayUrl + path}: ${error.name}: ${error.message}${error.cause ? ` (${error.cause.code ?? ''}${error.cause.code ? ' ' : ''}${error.cause.message ?? error.cause})` : ''}`;
+      failures.push(reason);
+      this.log(`request failed — ${reason}`);
+    };
+
+    const answer = await new Promise((resolve) => {
+      let next = 0;
+      let settled = false;
+      const running = new Set();
+      const finish = (value) => {
+        settled = true;
+        for (const attempt of running) {
+          clearTimeout(attempt.raceTimer);
+          attempt.cancel.abort();
+          sourceRecord?.record(attempt.gatewayUrl, null); // raced out: neither served nor failed
+        }
+        running.clear();
+        resolve(value);
+      };
+      const launch = () => {
+        if (settled) return;
+        if (next >= gatewayUrls.length || trustedLacks >= missingAfter) {
+          if (running.size === 0) finish(undefined);
+          return;
+        }
+        const gatewayUrl = gatewayUrls[next++];
+        const attempt = { gatewayUrl, cancel: new AbortController(), raceTimer: null, startedAt: performance.now() };
+        running.add(attempt);
+        sourceRecord?.started(gatewayUrl);
+        if (raceAfterMs !== null && raceAfterMs < timeoutMs) {
+          attempt.raceTimer = setTimeout(() => { if (running.size < mostRacing) launch(); }, raceAfterMs);
+        }
+        ask(gatewayUrl, AbortSignal.any([attempt.cancel.signal, AbortSignal.timeout(timeoutMs)])).then(
+          (value) => {
+            if (settled) return;
+            running.delete(attempt);
+            clearTimeout(attempt.raceTimer);
+            onAnswered(gatewayUrl, performance.now() - attempt.startedAt);
+            finish(answered(gatewayUrl, value));
+          },
+          (error) => {
+            if (settled) return;
+            running.delete(attempt);
+            clearTimeout(attempt.raceTimer);
+            failed(gatewayUrl, error);
+            // A failure frees a place: the next source starts now (racing, alongside any still running).
+            launch();
+          },
+        );
+      };
+      launch();
+    });
+    if (answer !== undefined) return answer;
     // `missing`: sources whose word counts said they lack it (all asked, or missingAfter of them), so
     // it is a hole in the weave; not when only nodes that store other parts said so, or any timed out.
     const missing = trustedLacks > 0 && (trustedLacks >= missingAfter || trustedLacks === failures.length);
@@ -203,7 +263,7 @@ export class ArweaveGateway {
     // asked first, four of them could use every try on 404s for a chunk the gateways have (Dec 7).
     const unknownNodes = this.sourceHoldings ? this.peerUrls.filter((url) => !skip.has(url) && !holders.has(url)) : [];
     const deferred = [...crowded, ...unknownNodes];
-    const reply = await this.request(`/chunk/${endOffset.toString()}`, { headers, maxSources: this.chunkMaxSources, timeoutMs: this.chunkTimeoutMs, missingAfter: this.chunkMissingAfter, sourceRecord: this.chunkSources, skip, holders: first, deferred, lacksTrusted: noNodeHoldsIt });
+    const reply = await this.request(`/chunk/${endOffset.toString()}`, { headers, maxSources: this.chunkMaxSources, timeoutMs: this.chunkTimeoutMs, missingAfter: this.chunkMissingAfter, sourceRecord: this.chunkSources, skip, holders: first, deferred, lacksTrusted: noNodeHoldsIt, raceAfterMs: this.chunkLatency.raceAfterMs(), onAnswered: (sourceUrl, milliseconds) => this.chunkLatency.add(milliseconds) });
     if (reply.servedBy && peers.has(reply.servedBy)) this.packingAffinity.served(reply.servedBy, footprintKey, reply.packing);
     return reply;
   }

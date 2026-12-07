@@ -91,6 +91,7 @@ export * from './network/pending-transactions.js';
 export * from './network/publishing-node.js';
 export * from './network/tip-follower.js';
 export * from './network/source-record.js';
+export * from './network/chunk-latency.js';
 export * from './network/source-holdings.js';
 export * from './network/packing-affinity.js';
 export * from './blocks/chunk-proof.js';
