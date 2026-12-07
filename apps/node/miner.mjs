@@ -426,7 +426,11 @@ class ServerMiner {
   /** How this miner reaches Arweave: its gateway, widened to ar.io's gateways and their peers when needed. */
   get sources() {
     const gathered = JSON.parse(readFileSync(join(dirname(fileURLToPath(import.meta.url)), '../../data/sources.json'), 'utf8')).nodes?.map((entry) => entry.url) ?? [];
-    this.sourcesState ??= new ArweaveSources({ gateway: this.gateway, gatheredNodeUrls: gathered, log: (message) => console.error(`warn: ${message}`) });
+    const log = (message) => console.error(`warn: ${message}`);
+    // A fill keeps many nodes (ArweaveSources.forFill); mining needs only a few.
+    this.sourcesState ??= this.options.fillOnly
+      ? ArweaveSources.forFill({ gateway: this.gateway, gatheredNodeUrls: gathered, log })
+      : new ArweaveSources({ gateway: this.gateway, gatheredNodeUrls: gathered, log });
     return this.sourcesState;
   }
 

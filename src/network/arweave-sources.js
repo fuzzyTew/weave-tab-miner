@@ -18,6 +18,16 @@ export class ArweaveSources {
   }
 
   /**
+   * Sources for filling a bucket: probes up to 256 nodes (asking those that answer for their
+   * own peer lists when ar.io lists too few) and keeps up to 128, so fetching does not hang
+   * on a few big gateways a network might block; each chunk is then asked of the nodes whose
+   * footprint records hold it (SourceHoldings).
+   */
+  static forFill({ gateway, gatheredNodeUrls = [], log = () => {} }) {
+    return new ArweaveSources({ gateway, gatheredNodeUrls, log, peers: new PeerDirectory({ gateway, probeCount: 256, keepCount: 128, peerListHops: 8, log }) });
+  }
+
+  /**
    * Widens the sources once; resolves what was found: { gatewayCount, listedGateways,
    * listedNodes, peerUrls (nodes that answered, now tried first), nodeUrls (those, then the
    * gathered ones), blocked (why nodes were not tried, or null) }.

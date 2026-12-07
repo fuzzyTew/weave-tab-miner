@@ -54,11 +54,16 @@ export class PeerAccess {
 
 export class PeerDirectory {
   /**
-   * Finds nodes that answer from this page: asks a gateway for its peer list (GET /peers,
-   * "ip:port" strings), then probes a shuffled handful with GET /info.
+   * Finds nodes that answer from here: candidates from a gateway's peer list (GET /peers,
+   * "ip:port" strings) and any given, then, while fewer than `probeCount`, from the peer
+   * lists of nodes that answered (up to `peerListHops` of them), so a network that blocks
+   * the big gateways can still reach many nodes; probes up to `probeCount` with GET /info,
+   * `probeConcurrency` at a time; keeps the `keepCount` highest. The page keeps the defaults
+   * small; a fill asks for many (ArweaveSources.forFill), since footprint records
+   * (SourceHoldings) then route each chunk to the nodes that hold it.
    */
-  constructor({ gateway, probeCount = 12, keepCount = 4, probeTimeoutMs = 5000, log = () => {} }) {
-    Object.assign(this, { gateway, probeCount, keepCount, probeTimeoutMs, log });
+  constructor({ gateway, probeCount = 12, keepCount = 4, probeConcurrency = 32, peerListHops = 0, probeTimeoutMs = 5000, fetchImpl = (...args) => fetch(...args), log = () => {} }) {
+    Object.assign(this, { gateway, probeCount, keepCount, probeConcurrency, peerListHops, probeTimeoutMs, fetchImpl, log });
   }
 
   static shuffled(items) {
@@ -71,10 +76,34 @@ export class PeerDirectory {
   }
 
   async probe(peerUrl) {
-    const response = await fetch(`${peerUrl}/info`, { signal: AbortSignal.timeout(this.probeTimeoutMs) });
+    const response = await this.fetchImpl(`${peerUrl}/info`, { signal: AbortSignal.timeout(this.probeTimeoutMs) });
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
     const info = await response.json();
     return { peerUrl, height: Number(info.height) };
+  }
+
+  /** A node's own peer list as base URLs, or none if it does not answer. */
+  async peersOf(nodeUrl) {
+    try {
+      const response = await this.fetchImpl(`${nodeUrl}/peers`, { signal: AbortSignal.timeout(this.probeTimeoutMs) });
+      return response.ok ? (await response.json()).map((peer) => `http://${peer}`) : [];
+    } catch {
+      return [];
+    }
+  }
+
+  /** Probes `candidates`, `probeConcurrency` at a time; resolves { answered, failed }. */
+  async probeAll(candidates) {
+    const answered = [];
+    const failed = [];
+    let next = 0;
+    await Promise.all(Array.from({ length: Math.min(this.probeConcurrency, candidates.length) }, async () => {
+      while (next < candidates.length) {
+        const peerUrl = candidates[next++];
+        await this.probe(peerUrl).then((result) => answered.push(result), (reason) => failed.push({ peerUrl, reason }));
+      }
+    }));
+    return { answered, failed };
   }
 
   /**
@@ -82,11 +111,20 @@ export class PeerDirectory {
    * candidates found elsewhere (for example GatewayDirectory's Arweave nodes).
    */
   async discover(extraNodeUrls = []) {
-    const peers = (await this.gateway.request('/peers')).map((peer) => `http://${peer}`);
-    const candidates = PeerDirectory.shuffled([...new Set([...peers, ...extraNodeUrls])]).slice(0, this.probeCount);
-    const results = await Promise.allSettled(candidates.map((peerUrl) => this.probe(peerUrl)));
-    const answered = results.filter((result) => result.status === 'fulfilled').map((result) => result.value);
-    const failed = results.filter((result) => result.status === 'rejected');
+    const listed = await this.gateway.request('/peers').then((peers) => peers.map((peer) => `http://${peer}`), () => []);
+    const seen = new Set([...listed, ...extraNodeUrls]);
+    let candidates = PeerDirectory.shuffled([...seen]).slice(0, this.probeCount);
+    let { answered, failed } = await this.probeAll(candidates);
+
+    // Too few listed: ask nodes that answered for theirs, and probe those too.
+    if (this.peerListHops && seen.size < this.probeCount && answered.length) {
+      const lists = await Promise.all(answered.slice(0, this.peerListHops).map(({ peerUrl }) => this.peersOf(peerUrl)));
+      const more = PeerDirectory.shuffled([...new Set(lists.flat())].filter((peerUrl) => !seen.has(peerUrl))).slice(0, this.probeCount - seen.size);
+      const second = await this.probeAll(more);
+      answered = [...answered, ...second.answered];
+      failed = [...failed, ...second.failed];
+      candidates = [...candidates, ...more];
+    }
     if (failed.length) this.log(`${failed.length} of ${candidates.length} peers did not answer (first reason: ${failed[0].reason.message})`);
     return answered.sort((left, right) => right.height - left.height).slice(0, this.keepCount).map((result) => result.peerUrl);
   }
