@@ -7,7 +7,7 @@ name: Mainnet capture
 
 on:
   schedule:
-    - cron: '17 6 * * *'
+    - cron: '17 6 * * 1'  # weekly (Mondays): enough to keep replays current without daily churn
   workflow_dispatch:
 
 permissions:
