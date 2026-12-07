@@ -59,6 +59,10 @@ class ChunkFetcherTest extends TestCase {
 
     const short = await this.collect(new ChunkFetcher({ gateway: new FakeGateway({ missingEvery: 2 }), concurrency: 3 }), (function* () { for (let index = 1n; index <= 10n; index++) yield index; })(), { wanted: 50 });
     this.report('ends when positions run out', short.chunks.length === 5, `${short.chunks.length} of 50 wanted from 10 positions, half missing`);
+    // A node whose shared chunk requests stayed full answers 503 {"error":"timeout"}: too busy, like a 429; a gateway's 503 page is not.
+    const busyNode = { message: 'no gateway succeeded:\nGET http://node.test:1984/chunk/1: Error: HTTP 503 Service Unavailable: {"error":"timeout"}' };
+    const gatewayPage = { message: 'no gateway succeeded:\nGET https://gateway.test/chunk/1: Error: HTTP 503 Service Unavailable: verified chunk retrieval failed: Upstream request timed out' };
+    this.report('a node\'s busy 503 counts as overload, a gateway\'s upstream 503 does not', ChunkFetcher.isOverload(busyNode) && !ChunkFetcher.isOverload(gatewayPage) && ChunkFetcher.isOverload({ message: 'HTTP 429 Too Many Requests: ' }));
     this.finish();
   }
 }

@@ -40,9 +40,15 @@ export class ChunkFetcher {
   }
 
   /** Whether a failed chunk request failed only because each source answered that it lacks the chunk (HTTP 4xx), not for want of an answer. */
-  /** Whether any source answered `error` (a request's error) with HTTP 429: asked too much. */
+  /**
+   * Whether any source answered `error` (a request's error) as too busy: HTTP 429, or a
+   * node's 503 `{"error":"timeout"}`, which it sends when all its chunk requests in flight,
+   * shared by every client (100 by default), stayed busy past its wait
+   * (ar_http_iface_middleware timeout_response). A gateway's 503 is an HTML page about its
+   * own upstream and does not count.
+   */
   static isOverload(error) {
-    return /HTTP 429/.test(String(error?.message ?? ''));
+    return /HTTP 429|HTTP 503[^:]*: \{"error":"timeout"\}/.test(String(error?.message ?? ''));
   }
 
   /**
