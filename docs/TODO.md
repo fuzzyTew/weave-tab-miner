@@ -121,8 +121,11 @@ A malicious node could feed the page a fake block, wrong chunks, wrong VDF steps
 #### Chunks
 - [ ] Check each fetched chunk against its `data_path` and `tx_path`: the Merkle proofs from
       the chunk to its transaction's `data_root`, and from that to the block's `tx_root`.
-      Today a fake chunk would only waste packing time, since solutions from it fail
-      validation, but it would also make the expected-wait figures wrong.
+      Half done (Dec 7): fills check each chunk agrees with its own proofs (ChunkProof:
+      data_path proves its hash under the data root tx_path proves, padding zeros), which
+      catches garbage, truncation and wrong unpacking from nodes. Left: tx_path against the
+      tx_root of the block holding the chunk, which needs a cheap block index (a footprint's
+      1024 chunks sit in about as many blocks); and rebased paths (2.7) pass unchecked.
 - [x] Use the chunk's real end offset (GET /chunk's `absolute_end_offset`) where it
       differs from the bucket's, below the strict data split threshold
       (`Replica29Layout.storedEndOffset`).
