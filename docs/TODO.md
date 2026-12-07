@@ -140,10 +140,11 @@ A malicious node could feed the page a fake block, wrong chunks, wrong VDF steps
       comparing their steps is left.
 
 #### Peers
-- [ ] Ask several gateways for peer lists, not one.
-- [ ] Drop peers whose `/info` height or current block disagrees with the majority.
-- [ ] Rate-limit and cap how many peers are probed, so a peer list cannot make the page
-      flood the network.
+- [x] Ask several gateways for peer lists, not one (PeerDirectory, `peerListGateways`).
+- [ ] Drop peers whose `/info` height or current block disagrees with the majority. Height
+      done (more than `heightTolerance` blocks from the median); the current block not yet.
+- [x] Rate-limit and cap how many peers are probed, so a peer list cannot make the page
+      flood the network (`probeCount`, `probeConcurrency`).
 
 #### Wallets, prices and transactions
 - [ ] Get balances and prices from at least two independent sources and show a warning

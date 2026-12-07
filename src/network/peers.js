@@ -61,9 +61,28 @@ export class PeerDirectory {
    * `probeConcurrency` at a time; keeps the `keepCount` highest. The page keeps the defaults
    * small; a fill asks for many (ArweaveSources.forFill), since footprint records
    * (SourceHoldings) then route each chunk to the nodes that hold it.
+   *
+   * Peer lists come from up to `peerListGateways` of the gateway's sources, not only the
+   * first that answers, so one gateway cannot choose every node seen. A node whose height
+   * is more than `heightTolerance` blocks from the median of those that answered is
+   * dropped: far behind, it is still syncing; ahead, it is wrong or lying. The default
+   * (about 100 minutes of blocks) keeps nodes a little behind, which still hold older
+   * data. `probeCount` caps how many are asked, so a long peer list cannot make this flood
+   * the network.
    */
-  constructor({ gateway, probeCount = 12, keepCount = 4, probeConcurrency = 32, peerListHops = 0, probeTimeoutMs = 5000, fetchImpl = (...args) => fetch(...args), log = () => {} }) {
-    Object.assign(this, { gateway, probeCount, keepCount, probeConcurrency, peerListHops, probeTimeoutMs, fetchImpl, log });
+  constructor({ gateway, probeCount = 12, keepCount = 4, probeConcurrency = 32, peerListHops = 0, peerListGateways = 3, heightTolerance = 50, probeTimeoutMs = 5000, fetchImpl = (...args) => fetch(...args), log = () => {} }) {
+    Object.assign(this, { gateway, probeCount, keepCount, probeConcurrency, peerListHops, peerListGateways, heightTolerance, probeTimeoutMs, fetchImpl, log });
+  }
+
+  /** `answered` ({ height }) without those more than `heightTolerance` from their median height. */
+  agreeingOnHeight(answered) {
+    if (answered.length < 3) return answered;
+    const heights = answered.map((result) => result.height).sort((left, right) => left - right);
+    const median = heights[Math.floor(heights.length / 2)];
+    const agreeing = answered.filter((result) => Math.abs(result.height - median) <= this.heightTolerance);
+    const dropped = answered.length - agreeing.length;
+    if (dropped) this.log(`dropped ${dropped} of ${answered.length} peers more than ${this.heightTolerance} blocks from the median height ${median}`);
+    return agreeing;
   }
 
   static shuffled(items) {
@@ -111,7 +130,12 @@ export class PeerDirectory {
    * candidates found elsewhere (for example GatewayDirectory's Arweave nodes).
    */
   async discover(extraNodeUrls = []) {
-    const listed = await this.gateway.request('/peers').then((peers) => peers.map((peer) => `http://${peer}`), () => []);
+    const asked = (this.gateway.gatewayUrls ?? []).slice(0, this.peerListGateways);
+    const lists = await Promise.all([
+      this.gateway.request('/peers').then((peers) => peers.map((peer) => `http://${peer}`), () => []),
+      ...asked.map((sourceUrl) => this.peersOf(sourceUrl)),
+    ]);
+    const listed = [...new Set(lists.flat())];
     const seen = new Set([...listed, ...extraNodeUrls]);
     let candidates = PeerDirectory.shuffled([...seen]).slice(0, this.probeCount);
     let { answered, failed } = await this.probeAll(candidates);
@@ -126,7 +150,7 @@ export class PeerDirectory {
       candidates = [...candidates, ...more];
     }
     if (failed.length) this.log(`${failed.length} of ${candidates.length} peers did not answer (first reason: ${failed[0].reason.message})`);
-    return answered.sort((left, right) => right.height - left.height).slice(0, this.keepCount).map((result) => result.peerUrl);
+    return this.agreeingOnHeight(answered).sort((left, right) => right.height - left.height).slice(0, this.keepCount).map((result) => result.peerUrl);
   }
 }
 
