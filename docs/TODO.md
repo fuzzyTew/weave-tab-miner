@@ -4,7 +4,7 @@ Larger tasks, each opening to its steps. In order of what matters next:
 
 | Task | State |
 |---|---|
-| Chunks "not found" everywhere | reported: in the downloaded page (file://), chunk requests sometimes got "not found" from every source, though earlier versions filled from nodes. Check the byte position sent (`chunkJson(weaveByte + 1n)`, `storedEndOffset`), partition 9, and how a file:// page's requests are treated |
+| Chunks "not found" everywhere | likely explained (Dec 5): nodes answer GET /chunk 404 unless asked for a packing they store (`x-packing`, default unpacked), and since replica 2.9 most store only that, which fits "earlier versions filled from nodes". The page now asks nodes for any packing and unpacks replica 2.9 itself (ChunkPacker.unpacked). Left: confirm in a downloaded page (file://) on partition 9 |
 | Turn a solution into a block | 6 of 7 steps done, and most of mainnet's rules; a real solution left |
 | Check what peers and gateways say | started: followed blocks' ids and signatures, and VDF servers' steps by sampling |
 | Fetch chunks from nodes that hold them | mostly done: each node is asked once per footprint what it holds (GET /footprints, SourceHoldings; /data_sync_record leaves replica 2.9 data out since 2025), nodes that lack a chunk are skipped, and nodes are asked for any packing (x-packing: any) with replica 2.9 chunks unpacked by their address's entropies (ChunkPacker.unpacked): GET /chunk defaults to unpacked, which most nodes answer 404 (docs/ARWEAVE-DATA-RECORDS.md). Left: see a real fill serve from nodes; spora_2_6 chunks are skipped |
