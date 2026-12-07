@@ -34,6 +34,16 @@ class VastClientTest extends TestCase {
     const lost = new VastClient({ apiKey: 'k', fetchImpl: VastClientTest.fetchFor({ 'console.vast.ai': 'lost' }, lostReply) });
     const refused = await lost.createInstance(5, { image: 'node', diskGb: 10, onstart: 'x' }).then(() => 'rented', (error) => error.message);
     this.report('renting whose reply was lost is not sent again (it may have rented)', lostReply.length === 1 && /other side closed/.test(refused), refused);
+    // An instance's log: asked for, then read from the link Vast.ai answers once it is there.
+    const steps = [];
+    let reads = 0;
+    const logs = new VastClient({ apiKey: 'k', fetchImpl: async (url, { method } = {}) => {
+      steps.push(`${method ?? 'GET'} ${new URL(url).pathname}`);
+      if (url.includes('request_logs')) return new Response(JSON.stringify({ result_url: 'https://logs.test/abc' }));
+      return ++reads < 3 ? new Response('', { status: 404 }) : new Response('line one\n\n\nline two\n');
+    } });
+    const text = await logs.instanceLogs(7, { sleep: async () => {} });
+    this.report('an instance log is requested, then read once it appears', text === 'line one\nline two\n' && steps[0] === 'PUT /api/v0/instances/request_logs/7/' && reads === 3, JSON.stringify({ text, steps }));
     this.finish();
   }
 }

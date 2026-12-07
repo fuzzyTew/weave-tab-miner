@@ -82,4 +82,21 @@ export class VastClient {
   async destroy(instanceId) {
     await this.request('DELETE', `/instances/${instanceId}/`);
   }
+
+  /**
+   * The newest `tail` lines of an instance's log, as Vast.ai's own client fetches them
+   * (vast-cli vast.py logs): PUT /instances/request_logs/{id}/ answers a result_url, where the
+   * log appears once gathered, polled `attempts` times `waitMs` apart; resolves the text, or
+   * null if it never appeared. `fetchImpl` reads the result_url (an unsigned link).
+   */
+  async instanceLogs(instanceId, { tail = 200, attempts = 30, waitMs = 1000, sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)) } = {}) {
+    const { result_url: resultUrl } = await this.request('PUT', `/instances/request_logs/${instanceId}/`, { tail: String(tail) });
+    if (!resultUrl) return null;
+    for (let attempt = 0; attempt < attempts; attempt++) {
+      await sleep(waitMs);
+      const response = await this.fetchImpl(resultUrl, { signal: AbortSignal.timeout(this.timeoutMs) }).catch(() => null);
+      if (response?.ok) return (await response.text()).replace(/\n\s*\n/g, '\n');
+    }
+    return null;
+  }
 }
