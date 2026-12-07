@@ -88,11 +88,12 @@ export class Replica29Layout {
       / (BigInt(ConsensusConstants.DATA_CHUNK_SIZE) * footprintSize) * footprintSize;
     const firstOffset = BigInt(partition) * chunksPerPartition + BigInt(footprint) * footprintSize + 1n;
     const positions = new Set();
+    const lastOffset = firstOffset + footprintSize - 1n;
     for (const [start, end] of intervals) {
-      for (let recordOffset = BigInt(start) + 1n; recordOffset <= BigInt(end); recordOffset++) {
-        const position = recordOffset - firstOffset;
-        if (position >= 0n && position < footprintSize) positions.add(Number(position));
-      }
+      // Clamped to the footprint first: an interval can be far wider (a node may answer with one interval for a whole range).
+      const from = BigInt(start) + 1n > firstOffset ? BigInt(start) + 1n : firstOffset;
+      const to = BigInt(end) < lastOffset ? BigInt(end) : lastOffset;
+      for (let recordOffset = from; recordOffset <= to; recordOffset++) positions.add(Number(recordOffset - firstOffset));
     }
     return positions;
   }

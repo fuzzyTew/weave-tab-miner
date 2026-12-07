@@ -36,6 +36,10 @@ class SourceHoldingsTest extends TestCase {
     this.report('a node that listed the chunk holds it, and lacks the footprint\'s others', (await holdings.holds('http://holds.test', held)) && (await holdings.lacks('http://holds.test', other)));
     this.report('a 404 means the node holds none of the partition', await holdings.lacks('http://elsewhere.test', held));
     this.report('an older node\'s 400 says nothing either way', !(await holdings.lacks('http://old.test', held)) && !(await holdings.holds('http://old.test', held)));
+    // An answer of one interval far wider than the footprint is read in no time (clamped first).
+    const started = performance.now();
+    const wide = Replica29Layout.footprintPositions([['0', String(2n ** 60n)]], 104, 6426);
+    this.report('a vast interval is clamped to the footprint, not walked', wide.size === 1024 && performance.now() - started < 100, `${(performance.now() - started).toFixed(1)} ms`);
     this.finish();
   }
 }
