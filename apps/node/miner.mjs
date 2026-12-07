@@ -5,7 +5,7 @@
 //                       [--vdf server|local|replay] [--sample data/sample-block.json]
 //                       [--stub-randomx] [--test-ease 1000000000] [--aim-at-held]
 //                       [--store /path/to/folder | s3://bucket/prefix]... [--run-buffer GiB] [--medium nvme|hard-drive|usb-flash|disc-library]
-//                       [--fill-only] [--fill-start 0.25 | --fill-slices 8 --fill-job <id>] [--log-times] [--fetch-concurrency auto|32] [--download-cap MB/s] [--progress-seconds 30] [--pack-threads auto|4]
+//                       [--fill-only] [--fill-start 0.25 | --fill-slices 8 --fill-job <id>] [--log-times] [--fetch-concurrency auto|32] [--most-fetches 256] [--download-cap MB/s] [--progress-seconds 30] [--pack-threads auto|4]
 //
 // --keyfile is an Arweave wallet (JWK JSON): it mines for the wallet's address and, with live
 // VDF steps and no test options, turns each solution into a block, signs it and posts it to
@@ -31,7 +31,7 @@
 // launcher (fill-launcher.mjs). --fill-start (0 to 1) is where in the partition's buckets
 // the fill begins, so machines given different starts fill different slices; without it a
 // random start. --fetch-concurrency is how many chunks are fetched at once: a number, or auto
-// (FetchPacer: more while that raises the rate, up to 64), the default with --fill-only, which
+// (FetchPacer: more while that raises the rate, up to --most-fetches, 256), the default with --fill-only, which
 // also first widens the sources to ar.io's gateways and their peers so the fetches spread over
 // many; otherwise ChunkFiller's 6. --download-cap holds fetching under that many MB a second. --fill-slices N instead claims a free slice of N through the bucket
 // (SliceClaims), and writes as fill-<slice>: identical machines (copies of one container) then
@@ -101,7 +101,7 @@ class CommandLineOptions {
   /**
    * `--name value` pairs and bare `--flag`s, with defaults.
    */
-  static DEFAULTS = { partition: null, chunks: '8', vdf: 'server', sample: null, testEase: '1', aimAtHeld: false, stubRandomx: false, address: null, keyfile: null, localnet: null, readBudget: null, state: join(homedir(), '.weave-tab-miner'), store: [], medium: null, runBuffer: '0', fillOnly: false, fillStart: null, fillSlices: null, fetchConcurrency: null, downloadCap: null, fillJob: null, logTimes: false, progressSeconds: '30', packThreads: 'auto' };
+  static DEFAULTS = { partition: null, chunks: '8', vdf: 'server', sample: null, testEase: '1', aimAtHeld: false, stubRandomx: false, address: null, keyfile: null, localnet: null, readBudget: null, state: join(homedir(), '.weave-tab-miner'), store: [], medium: null, runBuffer: '0', fillOnly: false, fillStart: null, fillSlices: null, fetchConcurrency: null, downloadCap: null, fillJob: null, logTimes: false, progressSeconds: '30', packThreads: 'auto', mostFetches: '256' };
 
   static parse(argv) {
     const options = CommandLine.parse(argv, CommandLineOptions.DEFAULTS);
@@ -238,7 +238,9 @@ class ServerMiner {
     const bytesPerSecondCap = this.options.downloadCap ? Number(this.options.downloadCap) * 1e6 : null;
     this.fetchPacer = fetchConcurrency === 'auto'
       // A fill starts at 16 at once: most of a request is waiting (on holes and slow sources), and the pacer finds the rest.
-      ? new FetchPacer({ startConcurrency: this.options.fillOnly ? 16 : ChunkFiller.CONCURRENCY, maxConcurrency: 64, bytesPerSecondCap })
+      // The ceiling is high: a fill is mostly waiting (a chunk takes about a second), and 64 at once held the best runs near
+      // 64 chunks/s whatever the link; the pacer climbs only while the rate rises, and backs off on 429.
+      ? new FetchPacer({ startConcurrency: this.options.fillOnly ? 16 : ChunkFiller.CONCURRENCY, maxConcurrency: Number(this.options.mostFetches), bytesPerSecondCap })
       : new FetchPacer({ startConcurrency: Number(fetchConcurrency), fixed: true, bytesPerSecondCap });
     // Holes earlier fills found in this partition are skipped, and new ones added (a bucket's own record: WeaveHoles).
     const bucket = this.fillBucket;
