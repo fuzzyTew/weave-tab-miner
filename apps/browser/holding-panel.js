@@ -611,6 +611,7 @@ export class HoldingPanel {
       onProgress: (progress, heldSoFar) => this.showFetchProgress(progress, heldSoFar),
       onSkip: (weaveByte, error) => this.view.log(`skipping the chunk at byte ${weaveByte}: no source had it (${error.message.split('\n')[1] ?? error.message})`, 'warn'),
       onPackProgress: (done, total) => this.packingProgress(done, total),
+      onProofsUnplaced: (error) => this.view.log(`checking chunks' proofs against themselves only, not their blocks: ${error.message}`, 'warn'),
       onBatchHeld: ({ count, seconds }) => {
         // Fetching runs one batch ahead of packing, so the slower of the two sets the pace of filling.
         const packBytesPerSecond = count * ConsensusConstants.DATA_CHUNK_SIZE / Math.max(seconds, 0.001);

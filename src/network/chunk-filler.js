@@ -32,16 +32,21 @@ export class ChunkFiller {
    * written in one request. `pacer` (FetchPacer) sets how many chunks are fetched at once,
    * finding the most that raise the rate and holding under a bandwidth cap; without one,
    * `concurrency` at once. `checkProofs`: each chunk must agree with the Merkle proofs sent
-   * with it (ChunkProof), else it is skipped. `knownHoles` (anything with has(weaveByte): WeaveHoles) are
+   * with it (ChunkProof), else it is skipped; with `placeProofs` too, its tx_path must start
+   * from the tx_root of the block holding it (the gateway's weaveBlockIndex), so forged
+   * proofs are refused. Where the block index cannot be read, or the chunk is newer than its
+   * tip, the proofs are checked against themselves only, and `onProofsUnplaced(error)` says
+   * why (once per reason). `knownHoles` (anything with has(weaveByte): WeaveHoles) are
    * positions no source has, skipped without asking. The slower of fetching and packing sets the pace: a batch is
    * fetched while the last packs, and no further ahead.
    */
   constructor({
     gateway, network = NetworkTarget.MAINNET, identity, entropySource, storage, save = async () => false,
-    concurrency = ChunkFiller.CONCURRENCY, pacer = null, knownHoles = null, saveConcurrency = 4, checkProofs = true, batchSize = ChunkFiller.BATCH_SIZE, entropyCacheEntries = 32, runCollector = null,
-    onProgress = () => {}, onSkip = () => {}, onPackProgress = () => {}, onBatchHeld = () => {}, onSaving = () => {},
+    concurrency = ChunkFiller.CONCURRENCY, pacer = null, knownHoles = null, saveConcurrency = 4, checkProofs = true, placeProofs = true, batchSize = ChunkFiller.BATCH_SIZE, entropyCacheEntries = 32, runCollector = null,
+    onProgress = () => {}, onSkip = () => {}, onPackProgress = () => {}, onBatchHeld = () => {}, onSaving = () => {}, onProofsUnplaced = () => {},
   }) {
-    Object.assign(this, { gateway, network, identity, storage, save, concurrency, pacer, knownHoles, saveConcurrency, checkProofs, batchSize, runCollector, onProgress, onSkip, onPackProgress, onBatchHeld, onSaving });
+    Object.assign(this, { gateway, network, identity, storage, save, concurrency, pacer, knownHoles, saveConcurrency, checkProofs, placeProofs, batchSize, runCollector, onProgress, onSkip, onPackProgress, onBatchHeld, onSaving, onProofsUnplaced });
+    this.unplacedReasons = new Set();
     this.collecting = null; // the runCollector while a fill large enough to complete runs uses it
     this.savesInFlight = new Set();
     this.saveError = null;
@@ -117,6 +122,25 @@ export class ChunkFiller {
     return { held, aborted: signal.aborted, lastProgress };
   }
 
+  /** The gateway's block index for placing proofs, or null (not asked for, or unreadable: said through onProofsUnplaced). */
+  async placingIndex() {
+    if (!this.placeProofs || !this.gateway.weaveBlockIndex) return null;
+    try {
+      return await this.gateway.weaveBlockIndex();
+    } catch (error) {
+      return this.noteUnplaced(error);
+    }
+  }
+
+  /** Says once per reason why proofs were checked against themselves only; answers undefined. */
+  noteUnplaced(error) {
+    const reason = error.message.split('\n')[0];
+    if (this.unplacedReasons.has(reason)) return undefined;
+    this.unplacedReasons.add(reason);
+    this.onProofsUnplaced(error);
+    return undefined;
+  }
+
   /** Packs fetched chunks ({ bytes, endOffset }) for the identity, holds them and saves them. */
   /**
    * Packs `chunks`, holds them, and saves them; by default resolves once saved. A fill
@@ -130,12 +154,20 @@ export class ChunkFiller {
     const unpacked = await ChunkPacker.unpacked(chunks, this.entropySource);
     unpacked.forEach((chunk, index) => { if (!chunk) this.onSkip(chunks[index].endOffset - 1n, new Error(`sent in a packing this cannot undo: ${chunks[index].packing}`)); });
     // A chunk that disagrees with its own proofs (garbage, truncated, unpacked wrongly) is skipped, not packed and kept.
-    chunks = unpacked.filter((chunk) => {
-      if (!chunk) return false;
-      const problem = checkProofs ? ChunkProof.problem({ unpacked: chunk.bytes, txPath: chunk.txPath, dataPath: chunk.dataPath }) : null;
-      if (problem) this.onSkip(chunk.endOffset - 1n, new Error(`refused: ${problem}`));
-      return !problem;
-    });
+    // One at a time: the first finds its block and loads the index around it, so the rest are found without asking.
+    const blockIndex = checkProofs ? await this.placingIndex() : null;
+    const checked = [];
+    for (const chunk of unpacked) {
+      if (!chunk) continue;
+      // The byte asked for (which the chunk holds), else its stored end's last byte.
+      const byte = chunk.weaveByte ?? chunk.endOffset - 1n;
+      const bounds = blockIndex ? await blockIndex.boundsForByte(byte).catch((error) => this.noteUnplaced(error)) : null;
+      if (blockIndex && bounds === null) this.noteUnplaced(new Error(`a chunk is newer than the block index's tip`));
+      const problem = checkProofs ? ChunkProof.check({ unpacked: chunk.bytes, txPath: chunk.txPath, dataPath: chunk.dataPath, bounds: bounds ?? null, byte }).problem : null;
+      if (problem) this.onSkip(byte, new Error(`refused: ${problem}`));
+      else checked.push(chunk);
+    }
+    chunks = checked;
     if (!chunks.length) return;
     const packed = await new ChunkPacker(this.identity, this.entropySource).packChunks(chunks, this.onPackProgress);
     const entries = packed.map((packedChunk, index) => [chunks[index].endOffset, packedChunk]);

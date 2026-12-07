@@ -270,6 +270,7 @@ class ServerMiner {
       save: this.store ? (entries) => this.store.save(this.options.address, entries) : undefined,
       runCollector: this.runCollector(),
       onPackProgress: (done, total) => process.stdout.write(`\rpacking: entropy ${done}/${total}`),
+      onProofsUnplaced: (error) => console.log(`checking chunks' proofs against themselves only, not their blocks: ${error.message}`),
       onSkip: (weaveByte, error) => {
         this.skippedChunks = (this.skippedChunks ?? 0) + 1;
         if (ChunkFetcher.isMissingEverywhere(error)) this.weaveHoles?.add(weaveByte);

@@ -7,6 +7,7 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { gunzipSync } from 'node:zlib';
 import { Bytes } from '../src/core/bytes.js';
+import { ArweaveGateway } from '../src/network/gateway.js';
 import { WeaveBlockIndex } from '../src/network/weave-block-index.js';
 import { TestCase } from './test-case.mjs';
 
@@ -64,6 +65,25 @@ class WeaveBlockIndexTest extends TestCase {
     this.report('over the index, a byte past the tip has no block', (await index.boundsForByte(BigInt(blocks.at(-1).weave_size))) === null);
   }
 
+  /** A gateway's weaveBlockIndex reads /info and /block_index2 through its own requests, made once. */
+  async throughGateway(blocks) {
+    const paths = [];
+    const gateway = new ArweaveGateway({
+      gatewayUrls: ['https://example.test'], learnHoldings: false,
+      fetchImpl: async (url) => {
+        const path = new URL(url).pathname;
+        paths.push(path);
+        if (path === '/info') return new Response(JSON.stringify({ height: blocks.length - 1 }));
+        const [from, to] = path.match(/^\/block_index2\/(\d+)\/(\d+)$/).slice(1).map(Number);
+        return new Response(WeaveBlockIndexTest.indexBinary(blocks, from, to));
+      },
+    });
+    const block = blocks[3002]; // not an empty one (every third is)
+    const [first, second] = await Promise.all([gateway.weaveBlockIndex(), gateway.weaveBlockIndex()]);
+    const found = await first.boundsForByte(BigInt(block.weave_size) - 1n);
+    this.report('a gateway\'s block index is made once, from /info and /block_index2', first === second && found?.height === 3002 && paths.filter((path) => path === '/info').length === 1, paths.slice(0, 3).join(' '));
+  }
+
   /** The captured /block_index2 answer agrees with the captured blocks, height by height. */
   checkMainnet(directory) {
     const name = existsSync(directory) && readdirSync(directory).find((file) => /^block_index_\d+_\d+\.bin$/.test(file));
@@ -91,6 +111,7 @@ class WeaveBlockIndexTest extends TestCase {
     this.report('a new byte costs at most log2(height) + 1 fetches', fetches - before <= 13, `${fetches - before} fetches`);
     this.report('a byte past the tip has no block', (await index.boundsForByte(BigInt(blocks.at(-1).weave_size))) === null);
     await this.rangeSource(blocks);
+    await this.throughGateway(blocks);
     this.checkMainnet(process.argv[2] ?? 'mainnet_fixtures');
     this.finish();
   }

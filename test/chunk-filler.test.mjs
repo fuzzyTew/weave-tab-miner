@@ -149,6 +149,34 @@ class ChunkFillerTest extends TestCase {
       save: async (entries) => { checkedSaves.push(...entries); return true; }, onSkip: (weaveByte, error) => proofSkips.push(error.message),
     }).fill({ partitionNumber, partitionUpperBound, wanted: 8, randomFraction: 0 });
     this.report('with proofs checked, chunks that disagree with their proofs are skipped with the reason, the rest kept', checkedSaves.length === 4 && proofSkips.length === 4 && proofSkips.every((reason) => /refused: its bytes are not the chunk/.test(reason)), `${checkedSaves.length} kept, skipped: ${proofSkips[0]}`);
+    // Placed: each chunk's tx_path must start from its block's tx_root. Blocks vouch for every other chunk; the rest carry self-consistent, forged proofs.
+    const txRoot = MerklePath.nodeId(txLeaf.subarray(0, 32), txLeaf.subarray(32));
+    const forgedRoot = new Uint8Array(32).fill(1);
+    let placedServed = 0;
+    const placedSkips = [];
+    const placedSaves = [];
+    const vouched = new Set();
+    await new ChunkFiller({
+      gateway: {
+        chunkJson: async (endOffset) => { if (placedServed++ % 2 === 0) vouched.add(endOffset - 1n); return { chunk: Bytes.toBase64Url(good), tx_path: Bytes.toBase64Url(txLeaf), data_path: Bytes.toBase64Url(dataLeaf) }; },
+        // Each chunk's block holds just it: 1000 bytes from the chunk's last byte.
+        weaveBlockIndex: async () => ({ boundsForByte: async (byte) => ({ start: byte, end: byte + 1000n, txRoot: vouched.has(byte) ? txRoot : forgedRoot }) }),
+      },
+      identity: MiningIdentity.fromAddress('wYnRY0GUYWkoisS45Djguy5DZ5Xt3z1bE0KDPnq66c4'), entropySource: ChunkFillerTest.ZERO_ENTROPY, storage: new HeldStorage({ loadChunk: async () => null }), batchSize: 8,
+      save: async (entries) => { placedSaves.push(...entries); return true; }, onSkip: (weaveByte, error) => placedSkips.push(error.message),
+    }).fill({ partitionNumber, partitionUpperBound, wanted: 8, randomFraction: 0 });
+    this.report('placed, chunks whose tx_path does not start from their block\'s tx_root are refused', placedSaves.length === 4 && placedSkips.length === 4 && placedSkips.every((reason) => /refused: tx_path/.test(reason)), `${placedSaves.length} kept, skipped: ${placedSkips[0]}`);
+    const unplaced = [];
+    const unreadableSaves = [];
+    await new ChunkFiller({
+      gateway: {
+        chunkJson: async () => ({ chunk: Bytes.toBase64Url(good), tx_path: Bytes.toBase64Url(txLeaf), data_path: Bytes.toBase64Url(dataLeaf) }),
+        weaveBlockIndex: async () => { throw new Error('GET /block_index2: HTTP 404'); },
+      },
+      identity: MiningIdentity.fromAddress('wYnRY0GUYWkoisS45Djguy5DZ5Xt3z1bE0KDPnq66c4'), entropySource: ChunkFillerTest.ZERO_ENTROPY, storage: new HeldStorage({ loadChunk: async () => null }), batchSize: 4,
+      save: async (entries) => { unreadableSaves.push(...entries); return true; }, onProofsUnplaced: (error) => unplaced.push(error.message),
+    }).fill({ partitionNumber, partitionUpperBound, wanted: 8, randomFraction: 0 });
+    this.report('with the block index unreadable, chunks are checked against their own proofs and the reason said once', unreadableSaves.length === 8 && unplaced.length === 1 && /block_index2/.test(unplaced[0]), `${unreadableSaves.length} kept, ${unplaced.length} note(s): ${unplaced[0]}`);
     const collector = new RunCollector({ runBuckets: 64 });
     this.report('runs complete only in fills of a run\'s positions in every sector (64 × 1024 chunks)', !collector.completesRuns(4000) && !collector.completesRuns(65_535) && collector.completesRuns(65_536));
     this.report('with a RunCollector, every chunk of a slice is saved once', savedCounts.every(([count, distinct]) => count === 30 && distinct === 30), JSON.stringify(savedCounts));

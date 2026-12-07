@@ -63,7 +63,7 @@ export class ChunkFetcher {
   }
 
   /**
-   * Yields batches of { bytes, endOffset, packing, txPath, dataPath } as each fills to `batchSize`, then the rest.
+   * Yields batches of { bytes, endOffset, weaveByte (the byte asked for, which the chunk holds), packing, txPath, dataPath } as each fills to `batchSize`, then the rest.
    * `positions` is an iterator of weave bytes (e.g. Replica29Layout.entropySharingPositions).
    * Stopping through `signal` lets requests in flight finish but starts no more.
    */
@@ -86,7 +86,7 @@ export class ChunkFetcher {
         const bytes = Bytes.fromBase64Url(reply.chunk);
         // `packing`: how the source sent it (a node may send its own replica 2.9 packing; ChunkPacker.unpacked undoes it).
         // The proofs travel with the chunk, for ChunkProof once it is unpacked.
-        ready.push({ bytes, endOffset: Replica29Layout.storedEndOffset(reply, weaveByte), packing: reply.packing ?? 'unpacked', txPath: reply.tx_path, dataPath: reply.data_path });
+        ready.push({ bytes, endOffset: Replica29Layout.storedEndOffset(reply, weaveByte), weaveByte, packing: reply.packing ?? 'unpacked', txPath: reply.tx_path, dataPath: reply.data_path });
         progress.fetched++;
         progress.bytes += bytes.length;
         this.pacer.finished(bytes.length, true);

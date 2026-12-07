@@ -3,6 +3,7 @@
 import { SourceRecord } from './source-record.js';
 import { SourceHoldings } from './source-holdings.js';
 import { PackingAffinity } from './packing-affinity.js';
+import { WeaveBlockIndex } from './weave-block-index.js';
 import { Replica29Layout } from '../mining/packing.js';
 
 export class ArweaveGateway {
@@ -143,6 +144,22 @@ export class ArweaveGateway {
 
   async currentBlock() {
     return this.request('/block/current');
+  }
+
+  /**
+   * The block index as far as the current tip, read from sources' GET /block_index2 as
+   * needed (WeaveBlockIndex): which block holds a weave byte, and its tx_root, for placing
+   * a chunk's proofs. One per gateway, made on first use; blocks after that tip are not
+   * found, so a fill of fresh data checks those chunks' proofs against themselves only.
+   */
+  weaveBlockIndex() {
+    this.blockIndex ??= this.request('/info').then(({ height }) => new WeaveBlockIndex({
+      tipHeight: Number(height),
+      indexRange: async (from, to) => WeaveBlockIndex.entriesFromBinary(await this.request(`/block_index2/${from}/${to}`, { readAs: 'bytes' })),
+    }));
+    // A failed first read is not kept, so the next use tries again.
+    this.blockIndex.catch(() => { this.blockIndex = null; });
+    return this.blockIndex;
   }
 
   // A chunk is often missing from a source (never synced, or withheld from that gateway),
