@@ -101,3 +101,12 @@ So the node was not lying. Fills now ask nodes with `x-packing: any`, and
 the same as packing) before packing the chunk for us. That costs entropies for the node's
 address as well as ours: 32 per footprint per address, shared by its 1024 chunks. Other
 packings (spora_2_6, spora_2_5) cannot be undone here, so those chunks are skipped.
+
+## What the nodes said (mainnet capture, 2026-12-07)
+
+The weekly capture (scripts/mainnet-capture.mjs, `node_holdings.json.gz`) asks up to 60 peers
+for the footprint of each recall chunk in its blocks, and fetches one chunk with
+`x-packing: any`. On Dec 7, 41 of 60 answered; each of the 21 chunks was held by 12 to 18
+of them (about a third), so any recent chunk has many node sources. The chunk fetched came
+in the node's own replica 2.9 packing, and unpacking it with that address's real RandomX
+entropy gave exactly the bytes its block carries (test/node-packing.test.mjs).
