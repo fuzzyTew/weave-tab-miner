@@ -161,23 +161,30 @@ connections installs its own). Afterwards `Remove-Item -Recurse -Force "$env:TEM
 The bucket key travels in each machine's start script, which its host can read: use a key
 limited to this one bucket. 4000 chunks is about 1 GB, inside B2's free 10 GB.
 
-**Measured (Dec 4, 2026), one Vast.ai machine** (Ryzen 9 5900X, 24 threads, about 900 Mbps
-each way): 4000 chunks of partition 65 in 776 s, packing 139 s of it, the bucket upload about
-5 MB/s with no failures; it destroyed itself and cost $0.01. Fetching, 6 chunks at a time from
-two gateways, took the rest: the bottleneck. Fills now fetch 32 at a time over every gateway
-ar.io lists and their peers (`--fetch-concurrency`); the next run measures what that gains.
+**Measured, one Vast.ai machine at a time, partition 65, 4000 chunks each:**
 
-What a partition (3.6 TB, 13.7 million chunks) costs in machine time, by these numbers:
+| Run (2026) | Machine | Seconds | Packing | What limited it |
+|---|---|---|---|---|
+| Dec 4 | 24 threads, 1 packing | 776 | 139 s | fetching: 6 at once from two gateways |
+| Dec 5, 13:05 | 1 packing thread | 781 | 295 s | packing blocked fetching (one thread, main loop) |
+| Dec 5, 13:50 | 12 threads | 760 | 226 s | packing asked one entropy at a time (fixed since) |
+| Dec 5, 14:37 | 25 threads | 371 | 292 s | each batch waited ~10 s for its upload at ~3.3 MB/s (now beside packing) |
+
+Each cost about $0.01 and destroyed itself. Fetching now peaks at 8–13 MiB/s, mostly from
+arweave.net and turbo-gateway.com; about 13% of positions there are holes in the weave,
+found once and remembered (`fill-holes/v2/`). The launcher's `FillThroughputModel` turns
+reports like these into each offer's estimated rate and dollars per TB, and gets better as
+reports with thread counts and peak fetch rates collect in the bucket.
+
+What a partition (3.6 TB, 13.7 million chunks) costs in machine time, by the 14:37 run:
 
 ```python
 partition_chunks = 3_600_000_000_000 // 262_144          # 13,732,910
-fetch_rate = 4000 / (776.24 - 138.64)                    # 6.3 chunks/s, 6 fetches at once
-pack_rate = 4000 / 138.64                                # 28.9 chunks/s on 24 threads
-overall_rate = 4000 / 776.24                             # 5.2 chunks/s as measured
-hours = partition_chunks / overall_rate / 3600           # 740 machine-hours as measured
-hours_packing_bound = partition_chunks / pack_rate / 3600  # 132 if fetching keeps up
-dollars = {price: hours * price for price in (0.05, 0.10, 0.20)}   # $37, $74, $148
-dollars_packing_bound = {price: hours_packing_bound * price for price in (0.05, 0.10, 0.20)}  # $7, $13, $26
+overall_rate = 4000 / 371                                # 10.8 chunks/s as measured (2.7 MiB/s)
+hours = partition_chunks / overall_rate / 3600           # about 354 machine-hours
+dollars = {price: hours * price for price in (0.045, 0.10)}   # about $16 and $35
+source_rate = 13 * 2**20 / 262_144                       # 52 chunks/s: the best fetch seen
+hours_source_bound = partition_chunks / source_rate / 3600    # about 73 if packing and uploads keep up
 requests_per_second = 500                                # B2's stated limit for one account
 run_bytes = 64 * 262_144                                 # one write holds a run of 64 chunks
 account_write_limit = requests_per_second * run_bytes    # about 8 GB/s: far past what machines send
