@@ -27,8 +27,11 @@ on:
         description: Most this run may cost, in dollars (at most 0.05)
         default: '0.05'
       partition:
-        description: Partition (empty continues the bucket's)
+        description: Partition (empty continues the folder's)
         default: ''
+      folder:
+        description: Folder of the bucket to fill (a B2 lifecycle rule on test-fills can clear old tests)
+        default: test-fills
 
 # One test fill at a time: a second waits rather than renting beside the first.
 concurrency:
@@ -73,11 +76,12 @@ jobs:
           MAX_DOLLARS: ${{ inputs.max_dollars }}
           CHUNKS: ${{ inputs.chunks }}
           PARTITION: ${{ inputs.partition }}
+          FOLDER: ${{ inputs.folder }}
         run: |
           # With a launcher-only account the store and address come from it; given as secrets otherwise.
           node apps/node/fill-launcher.mjs ${WEAVE_STORE:+--store "$WEAVE_STORE"} ${WEAVE_ADDRESS:+--address "$WEAVE_ADDRESS"} \
             --machines 1 --chunks "$CHUNKS" --max-dollars "$MAX_DOLLARS" --max-hours 1 --yes \
-            ${PARTITION:+--partition "$PARTITION"} 2>&1 | tee fill-launch.log
+            ${PARTITION:+--partition "$PARTITION"} ${FOLDER:+--folder "$FOLDER"} 2>&1 | tee fill-launch.log
           exit "${PIPESTATUS[0]}"
 
       - name: Keep the launcher's output

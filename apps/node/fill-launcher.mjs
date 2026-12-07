@@ -8,8 +8,10 @@
 //   VAST_API_KEY=… AWS_ACCESS_KEY_ID=… AWS_SECRET_ACCESS_KEY=… WEAVE_S3_ENDPOINT=https://s3.<region>.backblazeb2.com \
 //   node apps/node/fill-launcher.mjs --store s3://bucket/weave --address <43 chars> [--partition N] \
 //        [--machines 1] [--chunks 4000] [--max-dollars 2] [--max-hours 2] [--max-dollars-per-hour 0.3]
-//        [--min-cores 8] [--min-mbps 500] [--ref <commit>] [--dry-run] [--hosts vast|akash] [--akash-max-uakt-per-block 1000] [--show-passphrase] [--fetch-concurrency auto|32] [--download-cap MB/s] [--make-launcher-account] [--clear-bucket]
+//        [--min-cores 8] [--min-mbps 500] [--ref <commit>] [--dry-run] [--hosts vast|akash] [--akash-max-uakt-per-block 1000] [--show-passphrase] [--fetch-concurrency auto|32] [--download-cap MB/s] [--make-launcher-account] [--clear-bucket] [--folder <name>]
 //
+// --folder puts the fill in another folder of the store's bucket (the Test fill workflow uses
+// test-fills, so a lifecycle rule there can clear tests without touching the main store).
 // --clear-bucket deletes every version of everything in the store's bucket (all of it, not just
 // the store's prefix), after a yes or --yes, so B2's storage cap has room again.
 // --make-launcher-account opens your account, then makes and publishes a launcher-only one (the

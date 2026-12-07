@@ -226,8 +226,11 @@ in one request: a whole partition's runs need 16 GiB, so give a large rented mac
 (65,536 chunks), such as a 4,000-chunk test fill, completes no run, so it saves every chunk
 as its own file: packing a run's consecutive chunks first would cost a RandomX entropy per
 chunk instead of one per 1,024. Those files are what a clean-up deletes one by one
-(`fill-launcher.mjs --clear-bucket`, or the Clear bucket workflow); a B2 lifecycle rule on
-the folder clears them with no requests at all.
+(`fill-launcher.mjs --clear-bucket`, or the Clear bucket workflow). So the Test fill
+workflow fills the folder `test-fills` (`--folder`), not the store's own, and a B2 lifecycle
+rule on that folder alone (bucket → Lifecycle Settings → custom: file path `test-fills/`,
+days till hide 1, days till delete 1) clears each test about two days later with no
+requests, while `weave/` stays permanent.
 
 ## 1b. The web page, with chunks in a bucket
 

@@ -540,7 +540,7 @@ export class LauncherAccount {
 
 export class FillLauncherCommand {
   /** The command line: options as in the file's header, keys from the environment. */
-  static DEFAULTS = { store: null, address: null, partition: null, machines: '1', chunks: '4000', maxDollars: '2', maxHours: '2', maxDollarsPerHour: '0.3', minCores: '8', minMbps: '500', ref: 'main', repo: 'https://github.com/fuzzyTew/weave-tab-miner', runBuffer: '2', dryRun: false, yes: false, hosts: null, akashMaxUaktPerBlock: '1000', showPassphrase: false, fetchConcurrency: 'auto', downloadCap: null, makeLauncherAccount: false, clearBucket: false };
+  static DEFAULTS = { store: null, address: null, partition: null, machines: '1', chunks: '4000', maxDollars: '2', maxHours: '2', maxDollarsPerHour: '0.3', minCores: '8', minMbps: '500', ref: 'main', repo: 'https://github.com/fuzzyTew/weave-tab-miner', runBuffer: '2', dryRun: false, yes: false, hosts: null, akashMaxUaktPerBlock: '1000', showPassphrase: false, fetchConcurrency: 'auto', downloadCap: null, makeLauncherAccount: false, clearBucket: false, folder: null };
 
   /** What the command asks for when it is not given: [option or environment name, question, default, secret]. */
   static QUESTIONS = [
@@ -597,6 +597,17 @@ export class FillLauncherCommand {
     const wholePartitions = Number(weaveSize / ConsensusConstants.PARTITION_SIZE) - recentPartitionsSkipped;
     if (wholePartitions < 1) throw new Error('the weave is too small to pick a partition from');
     return { partition: Math.floor(random() * wholePartitions), why: `chosen at random among partitions 0 to ${wholePartitions - 1}` };
+  }
+
+  /**
+   * `store` (s3://bucket/prefix) with its prefix replaced by `folder`: --folder, so test
+   * fills can go to a folder of their own (say test-fills, with a lifecycle rule that
+   * clears it) while the store a launcher account names stays where it is.
+   */
+  static storeInFolder(store, folder) {
+    const [, bucketName] = /^s3:\/\/([^/?]+)/.exec(store ?? '') ?? [];
+    if (!bucketName) throw new Error('--store must be s3://bucket/prefix');
+    return `s3://${bucketName}/${folder.replace(/^\/+|\/+$/g, '')}`;
   }
 
   /** The bucket `store` (s3://bucket/prefix) names, opened with the keys in `env`: { bucket, bucketName, prefix, bucketEnv }. */
@@ -702,6 +713,7 @@ export class FillLauncherCommand {
         return;
       }
       await account.offerToSave(options, env, prompt);
+      if (options.folder) options.store = FillLauncherCommand.storeInFolder(options.store, options.folder);
       const { bucket, bucketName, prefix, bucketEnv } = FillLauncherCommand.openBucket(options.store, env);
       if (options.clearBucket) {
         await FillLauncherCommand.clearBucket(bucket, bucketName, { confirmed: options.yes || (prompt.interactive && await prompt.confirm(`Delete everything in bucket ${bucketName}, every version, for good?`)) });

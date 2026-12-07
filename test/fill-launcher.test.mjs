@@ -262,6 +262,7 @@ class FillLauncherTest extends TestCase {
     await FillLauncherCommand.clearBucket(clearing, 'b', { confirmed: true, log: (line) => said.push(line) });
     this.report('--clear-bucket deletes only after a yes, and says how much went', unconfirmed === null && cleared.length === 1 && /2\.00 GB/.test(said.at(-1)), said.at(-1));
     const openedStore = FillLauncherCommand.openBucket('s3://b/weave', { AWS_ACCESS_KEY_ID: 'i', AWS_SECRET_ACCESS_KEY: 's', WEAVE_S3_ENDPOINT: 'https://s3.us-east-005.backblazeb2.com' });
+    this.report('--folder keeps the bucket and replaces the folder', FillLauncherCommand.storeInFolder('s3://b/weave', '/test-fills/') === 's3://b/test-fills');
     this.report('a store opens as its bucket and a prefix ending in /', openedStore.bucketName === 'b' && openedStore.prefix === 'weave/' && openedStore.bucketEnv.WEAVE_S3_REGION === 'us-east-005');
     this.finish();
   }
