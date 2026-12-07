@@ -540,7 +540,7 @@ export class LauncherAccount {
 
 export class FillLauncherCommand {
   /** The command line: options as in the file's header, keys from the environment. */
-  static DEFAULTS = { store: null, address: null, partition: null, machines: '1', chunks: '4000', maxDollars: '2', maxHours: '2', maxDollarsPerHour: '0.3', minCores: '8', minMbps: '500', ref: 'main', repo: 'https://github.com/fuzzyTew/weave-tab-miner', runBuffer: '2', dryRun: false, yes: false, hosts: null, akashMaxUaktPerBlock: '1000', showPassphrase: false, fetchConcurrency: 'auto', downloadCap: null, makeLauncherAccount: false };
+  static DEFAULTS = { store: null, address: null, partition: null, machines: '1', chunks: '4000', maxDollars: '2', maxHours: '2', maxDollarsPerHour: '0.3', minCores: '8', minMbps: '500', ref: 'main', repo: 'https://github.com/fuzzyTew/weave-tab-miner', runBuffer: '2', dryRun: false, yes: false, hosts: null, akashMaxUaktPerBlock: '1000', showPassphrase: false, fetchConcurrency: 'auto', downloadCap: null, makeLauncherAccount: false, clearBucket: false };
 
   /** What the command asks for when it is not given: [option or environment name, question, default, secret]. */
   static QUESTIONS = [
@@ -597,6 +597,33 @@ export class FillLauncherCommand {
     const wholePartitions = Number(weaveSize / ConsensusConstants.PARTITION_SIZE) - recentPartitionsSkipped;
     if (wholePartitions < 1) throw new Error('the weave is too small to pick a partition from');
     return { partition: Math.floor(random() * wholePartitions), why: `chosen at random among partitions 0 to ${wholePartitions - 1}` };
+  }
+
+  /** The bucket `store` (s3://bucket/prefix) names, opened with the keys in `env`: { bucket, bucketName, prefix, bucketEnv }. */
+  static openBucket(store, env) {
+    const [, bucketName, prefixPath = ''] = /^s3:\/\/([^/?]+)\/?([^?]*)/.exec(store ?? '') ?? [];
+    if (!bucketName) throw new Error('--store must be s3://bucket/prefix');
+    const prefix = prefixPath && !prefixPath.endsWith('/') ? `${prefixPath}/` : prefixPath;
+    const bucketEnv = { AWS_ACCESS_KEY_ID: env.AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY: env.AWS_SECRET_ACCESS_KEY, WEAVE_S3_ENDPOINT: env.WEAVE_S3_ENDPOINT, WEAVE_S3_REGION: env.WEAVE_S3_REGION || S3Client.regionOf(env.WEAVE_S3_ENDPOINT) };
+    for (const [name, value] of Object.entries(bucketEnv)) if (!value) throw new Error(`${name} must be set`);
+    const bucket = new S3Client({ endpoint: env.WEAVE_S3_ENDPOINT, bucket: bucketName, region: bucketEnv.WEAVE_S3_REGION, accessKeyId: env.AWS_ACCESS_KEY_ID, secretAccessKey: env.AWS_SECRET_ACCESS_KEY });
+    return { bucket, bucketName, prefix, bucketEnv };
+  }
+
+  /**
+   * --clear-bucket: deletes every version of everything in the bucket (all prefixes, the
+   * store's and any others such as a speed test's), freeing its storage; only when
+   * `confirmed`. Says how much went.
+   */
+  static async clearBucket(bucket, bucketName, { confirmed, log = console.log, every = 500 }) {
+    if (!confirmed) {
+      log('Nothing deleted.');
+      return null;
+    }
+    log(`listing every version in bucket ${bucketName}`);
+    const removed = await bucket.deleteEverything({ onProgress: (done, total) => { if (done % every === 0 || done === total) log(`deleted ${done} of ${total}`); } });
+    log(`deleted ${removed.objects} object version(s), ${(removed.bytes / 1e9).toFixed(2)} GB, from bucket ${bucketName}`);
+    return removed;
   }
 
   /** Writes and deletes one small object under `prefix`; throws, with the bucket's reason, if it cannot (nothing is rented then). */
@@ -672,12 +699,11 @@ export class FillLauncherCommand {
         return;
       }
       await account.offerToSave(options, env, prompt);
-      const [, bucketName, prefixPath = ''] = /^s3:\/\/([^/?]+)\/?([^?]*)/.exec(options.store) ?? [];
-      if (!bucketName) throw new Error('--store must be s3://bucket/prefix');
-      const prefix = prefixPath && !prefixPath.endsWith('/') ? `${prefixPath}/` : prefixPath;
-      const bucketEnv = { AWS_ACCESS_KEY_ID: env.AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY: env.AWS_SECRET_ACCESS_KEY, WEAVE_S3_ENDPOINT: env.WEAVE_S3_ENDPOINT, WEAVE_S3_REGION: env.WEAVE_S3_REGION || S3Client.regionOf(env.WEAVE_S3_ENDPOINT) };
-      for (const [name, value] of Object.entries(bucketEnv)) if (!value) throw new Error(`${name} must be set`);
-      const bucket = new S3Client({ endpoint: env.WEAVE_S3_ENDPOINT, bucket: bucketName, region: bucketEnv.WEAVE_S3_REGION, accessKeyId: env.AWS_ACCESS_KEY_ID, secretAccessKey: env.AWS_SECRET_ACCESS_KEY });
+      const { bucket, bucketName, prefix, bucketEnv } = FillLauncherCommand.openBucket(options.store, env);
+      if (options.clearBucket) {
+        await FillLauncherCommand.clearBucket(bucket, bucketName, { confirmed: options.yes || (prompt.interactive && await prompt.confirm(`Delete everything in bucket ${bucketName}, every version, for good?`)) });
+        return;
+      }
       if (options.partition === null) {
         const sample = JSON.parse(await readFile(new URL('../../data/sample-block.json', import.meta.url), 'utf8'));
         const { partition, why } = await FillLauncherCommand.choosePartition({ bucket, prefix, currentBlock: () => sources.request((gateway) => gateway.currentBlock()), knownWeaveSize: sample.weave_size });

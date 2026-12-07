@@ -1,0 +1,38 @@
+# Deletes every version of everything in the fill bucket (fill-launcher.mjs --clear-bucket), so
+# B2's storage cap has room again. Started by hand only, and only when `confirm` is typed exactly.
+# Uses the same secrets as test-fill.yml (WEAVE_LAUNCHER_PASSPHRASE, or the bucket's own); spends
+# nothing: B2 does not charge for deletes.
+name: Clear bucket
+
+on:
+  workflow_dispatch:
+    inputs:
+      confirm:
+        description: Type "delete everything" to delete every file in the bucket, for good
+        default: ''
+
+concurrency:
+  group: test-fill
+  cancel-in-progress: false
+
+jobs:
+  clear:
+    if: inputs.confirm == 'delete everything'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      WEAVE_LAUNCHER_PASSPHRASE: ${{ secrets.WEAVE_LAUNCHER_PASSPHRASE }}
+      VAST_API_KEY: ${{ secrets.VAST_API_KEY }}
+      AWS_ACCESS_KEY_ID: ${{ secrets.WEAVE_BUCKET_KEY_ID }}
+      AWS_SECRET_ACCESS_KEY: ${{ secrets.WEAVE_BUCKET_KEY }}
+      WEAVE_S3_ENDPOINT: ${{ secrets.WEAVE_S3_ENDPOINT }}
+      WEAVE_STORE: ${{ secrets.WEAVE_STORE }}
+      WEAVE_ADDRESS: ${{ secrets.WEAVE_ADDRESS }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Clear
+        run: node apps/node/fill-launcher.mjs ${WEAVE_STORE:+--store "$WEAVE_STORE"} ${WEAVE_ADDRESS:+--address "$WEAVE_ADDRESS"} --clear-bucket --yes
