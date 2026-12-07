@@ -246,6 +246,28 @@ export class S3Client {
     return { objects: versions.length, bytes: versions.reduce((sum, version) => sum + version.size, 0) };
   }
 
+  /**
+   * One page of a listing (ListObjectsV2): { keys, prefixes, nextToken } for keys under
+   * `prefix`; with `delimiter`, keys past it are grouped into `prefixes` (as folders).
+   * nextToken is null on the last page. Read with a regular expression, not an XML
+   * parser, so it runs in Node too: S3's listing is simple, regular XML.
+   */
+  async listPage({ prefix = '', delimiter = null, token = null } = {}) {
+    const query = { 'list-type': '2', prefix };
+    if (delimiter) query.delimiter = delimiter;
+    if (token) query['continuation-token'] = token;
+    const response = await this.request('GET', '', { query });
+    if (!response) throw new Error(`S3 list: 404 NoSuchBucket: no bucket ${this.bucket} at ${this.endpoint}`);
+    const xml = await response.text();
+    const all = (pattern) => [...xml.matchAll(pattern)].map((match) => S3Client.xmlText(match[1]));
+    const truncated = /<IsTruncated>true<\/IsTruncated>/.test(xml);
+    return {
+      keys: all(/<Contents>[\s\S]*?<Key>([\s\S]*?)<\/Key>/g),
+      prefixes: all(/<CommonPrefixes>[\s\S]*?<Prefix>([\s\S]*?)<\/Prefix>/g),
+      nextToken: truncated ? all(/<NextContinuationToken>([\s\S]*?)<\/NextContinuationToken>/g)[0] ?? null : null,
+    };
+  }
+
   /** Every key and folder under `prefix`, all pages: { keys, prefixes }. */
   async list({ prefix = '', delimiter = null } = {}) {
     const keys = [];

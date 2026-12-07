@@ -49,6 +49,11 @@ class S3ClientVersionsTest extends TestCase {
 
     const scoped = S3ClientVersionsTest.bucket(versions, 10);
     await scoped.client.deleteEverything({ prefix: 'bench/' });
+    // Plain listing (ListObjectsV2), which the fill's claims and reports use, over two pages.
+    const pages = ['<ListBucketResult><IsTruncated>true</IsTruncated><NextContinuationToken>t</NextContinuationToken><Contents><Key>weave/a</Key></Contents></ListBucketResult>', '<ListBucketResult><IsTruncated>false</IsTruncated><Contents><Key>weave/b</Key></Contents></ListBucketResult>'];
+    const listing = new S3Client({ endpoint: 'https://s3.example.com', bucket: 'b', region: 'r', accessKeyId: 'id', secretAccessKey: 'secret', fetchImpl: async (url) => new Response(pages[new URL(url).searchParams.has('continuation-token') ? 1 : 0]) });
+    const listed = await listing.list({ prefix: 'weave/' });
+    this.report('a plain listing still reads every page', listed.keys.join() === 'weave/a,weave/b', listed.keys.join());
     this.report('a prefix keeps the rest', scoped.deleted.length === 2 && scoped.deleted.every((entry) => entry.startsWith('bench/')));
 
     // A service that says slow down to the first 20 delete tries (more than S3Client's own three tries each): all still go, after waiting.
