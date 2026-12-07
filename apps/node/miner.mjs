@@ -351,7 +351,8 @@ class ServerMiner {
   /** Saves the whole log (TimestampedConsole.all) beside the report; resolves its key, or null without --log-times or on failure (said why). */
   async saveFullLog(bucket) {
     if (!this.timestampedConsole) return null;
-    const key = this.fillJob ? this.fillJob.logKey(this.fillSlice) : `${bucket.store.prefix}fill-reports/${bucket.store.writerId}.log`;
+    // Before a slice is claimed (the claim itself failed), the machine's writer names it.
+    const key = this.fillJob && this.fillSlice !== undefined ? this.fillJob.logKey(this.fillSlice) : `${bucket.store.prefix}fill-reports/${bucket.store.writerId}.log`;
     try {
       await bucket.store.client.put(key, new TextEncoder().encode(this.timestampedConsole.all()));
       return key;
@@ -375,7 +376,7 @@ class ServerMiner {
 
   /** Where this fill's report (or, with `progress`, its progress) goes: its job's, or fill-reports/<writer> for a fill outside a job. */
   fillReportKey(bucket, { progress = false } = {}) {
-    if (this.fillJob) return progress ? this.fillJob.progressKey(this.fillSlice) : this.fillJob.reportKey(this.fillSlice);
+    if (this.fillJob && this.fillSlice !== undefined) return progress ? this.fillJob.progressKey(this.fillSlice) : this.fillJob.reportKey(this.fillSlice);
     return `${bucket.store.prefix}fill-reports/${bucket.store.writerId}${progress ? '.progress' : ''}.json`;
   }
 
