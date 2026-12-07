@@ -23,7 +23,10 @@ export class ChunkFiller {
    * for entropies; `onBatchHeld({ count, seconds })` after each batch is packed and saved.
    * `entropyCacheEntries`: packing entropies kept between batches (EntropyCache): 32 (256
    * MiB) packs a position set's 1024 chunks with 32 entropies instead of 256; 0 for devices
-   * short of memory. `runCollector` (RunCollector), where the store keeps runs of
+   * short of memory. Chunks that nodes send in their own packing need 32 more for each node
+   * address (ChunkPacker.unpacked), so a fill unpacking from several nodes wants room for
+   * those too: with 32, a fill from three nodes recomputed most entropies every batch and
+   * packed about four times slower (Dec 7). `runCollector` (RunCollector), where the store keeps runs of
    * consecutive chunks together: chunks wait until their run is whole, so each run is
    * written in one request. `pacer` (FetchPacer) sets how many chunks are fetched at once,
    * finding the most that raise the rate and holding under a bandwidth cap; without one,
