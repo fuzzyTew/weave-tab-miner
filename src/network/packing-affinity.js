@@ -1,0 +1,60 @@
+// src/network/packing-affinity.js — which nodes to ask for a footprint's chunks so that unpacking
+// them costs few entropies: as few node addresses per footprint as will serve.
+
+export class PackingAffinity {
+  /**
+   * A node sends chunks packed for its own address (replica 2.9), and undoing that takes the
+   * 32 entropies of that address for the chunk's footprint, shared only by chunks of the same
+   * footprint from the same address. Spread over many nodes, a footprint's chunks each
+   * needed their own 32: a fill over 128 nodes packed at 46–58 s a batch, against 6–14 s
+   * over three (Dec 7). So each footprint keeps a few warm addresses (at most
+   * `addressesPerFootprint`, which the entropy cache must hold besides our own 32): holders
+   * with a warm address are asked first; while there is room, the rest of the holders by
+   * how many of them share an address; once full, other holders come after the gateways,
+   * whose unpacked chunks cost nothing to undo. Gateways are never deferred.
+   *
+   * served(nodeUrl, footprintKey, packing) learns each node's address from its replies
+   * ("replica_2_9_<address>"; an unpacked reply warms nothing). `keepFootprints` footprints
+   * are remembered (a fill works on one or two at a time).
+   */
+  constructor({ addressesPerFootprint = 3, keepFootprints = 8 } = {}) {
+    Object.assign(this, { addressesPerFootprint, keepFootprints });
+    this.addressOf = new Map(); // node URL -> packing address it serves in
+    this.warm = new Map(); // footprint key -> Set of addresses already unpacked from there
+  }
+
+  static addressIn(packing) {
+    return packing?.match(/^replica_2_9_(.+)$/)?.[1] ?? null;
+  }
+
+  warmFor(footprintKey) {
+    if (!this.warm.has(footprintKey)) {
+      this.warm.set(footprintKey, new Set());
+      while (this.warm.size > this.keepFootprints) this.warm.delete(this.warm.keys().next().value);
+    }
+    return this.warm.get(footprintKey);
+  }
+
+  served(nodeUrl, footprintKey, packing) {
+    const address = PackingAffinity.addressIn(packing);
+    if (!address) return;
+    this.addressOf.set(nodeUrl, address);
+    this.warmFor(footprintKey).add(address);
+  }
+
+  /** `holders` (node URLs said to hold a chunk of the footprint) as { first, deferred }: ask `first` in order before anyone, `deferred` after the gateways. */
+  order(holders, footprintKey) {
+    const warm = this.warmFor(footprintKey);
+    const warmFirst = holders.filter((url) => warm.has(this.addressOf.get(url)));
+    const others = holders.filter((url) => !warm.has(this.addressOf.get(url)));
+    if (warm.size >= this.addressesPerFootprint) return { first: warmFirst, deferred: others };
+    // Room left: holders sharing an address with many others first (more chunks per 32 entropies), unknown addresses last.
+    const count = new Map();
+    for (const url of others) {
+      const address = this.addressOf.get(url);
+      if (address) count.set(address, (count.get(address) ?? 0) + 1);
+    }
+    const weight = (url) => count.get(this.addressOf.get(url)) ?? 0;
+    return { first: [...warmFirst, ...others.sort((left, right) => weight(right) - weight(left))], deferred: [] };
+  }
+}

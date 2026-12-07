@@ -2,6 +2,8 @@
 // the wallet lookups and transaction submission. Works in browsers and in Node 18+.
 import { SourceRecord } from './source-record.js';
 import { SourceHoldings } from './source-holdings.js';
+import { PackingAffinity } from './packing-affinity.js';
+import { Replica29Layout } from '../mining/packing.js';
 
 export class ArweaveGateway {
   /**
@@ -20,6 +22,8 @@ export class ArweaveGateway {
     this.fetchImpl = fetchImpl;
     // What each node says it holds (GET /footprints): chunks are asked of nodes that have them.
     this.sourceHoldings = learnHoldings ? new SourceHoldings({ fetchJson: (url, { timeoutMs }) => this.fetchJson(url, timeoutMs) }) : null;
+    // Which nodes to ask so each footprint's chunks come in few node packings (unpacking costs entropies per address).
+    this.packingAffinity = new PackingAffinity();
     this.chunkTimeoutMs = chunkTimeoutMs;
     // Sources are tried in three tiers: chosen first (a person's seeds, or tested sources
     // fastest first), then directly reachable nodes, then gateways.
@@ -71,13 +75,19 @@ export class ArweaveGateway {
    * it), every gateway's 4xx counts. Sources in `skip` are not asked; those in `holders`
    * (said to hold it) are asked first. `headers` may be a function of the source's URL.
    */
-  async request(path, { method = 'GET', body = undefined, headers = {}, readAs = 'json', firstGatewayOnly = false, maxSources = Infinity, timeoutMs = this.timeoutMs, sourceRecord = null, missingAfter = Infinity, skip = new Set(), holders = new Set(), lacksTrusted = false } = {}) {
+  async request(path, { method = 'GET', body = undefined, headers = {}, readAs = 'json', firstGatewayOnly = false, maxSources = Infinity, timeoutMs = this.timeoutMs, sourceRecord = null, missingAfter = Infinity, skip = new Set(), holders = [], deferred = [], lacksTrusted = false } = {}) {
     const failures = [];
     const ranked = (sourceRecord ? sourceRecord.ranked(this.gatewayUrls) : this.gatewayUrls).filter((url) => !skip.has(url));
     // A source that said it holds the thing goes first, unless its record says it keeps failing:
     // a node can list chunks it will not serve (replica 2.9 data it does not unpack, seen live).
-    const trustedHolder = (url) => holders.has(url) && (!sourceRecord || sourceRecord.score(url) >= SourceRecord.UNTRIED_SCORE);
-    const ordered = [...ranked.filter(trustedHolder), ...ranked.filter((url) => !trustedHolder(url))];
+    holders = [...holders]; // any list or set
+    deferred = [...deferred];
+    const trustedHolder = (url) => holders.includes(url) && (!sourceRecord || sourceRecord.score(url) >= SourceRecord.UNTRIED_SCORE);
+    const rankedSet = new Set(ranked);
+    const later = new Set(deferred);
+    // Holders first in the order given, then the rest by rank, then the deferred.
+    const first = holders.filter((url) => rankedSet.has(url) && trustedHolder(url));
+    const ordered = [...first, ...ranked.filter((url) => !first.includes(url) && !later.has(url)), ...deferred.filter((url) => rankedSet.has(url))];
     const gatewayUrls = ordered.slice(0, firstGatewayOnly ? 1 : maxSources);
     const lackedBy = []; // sources that answered 4xx for this request
     let trustedLacks = 0; // of those, ones whose 4xx counts towards missingAfter
@@ -94,6 +104,8 @@ export class ArweaveGateway {
         sourceRecord?.record(gatewayUrl, true);
         // Another source has it, so those that said they lack it (4xx) lacked what exists: that counts against them.
         for (const lacking of lackedBy) sourceRecord?.counted(lacking, false);
+        // Which source answered, for callers running many requests at once (lastAnsweredBy is only the latest).
+        if (answer && typeof answer === 'object' && !(answer instanceof Uint8Array)) Object.defineProperty(answer, 'servedBy', { value: gatewayUrl });
         return answer;
       } catch (error) {
         // A source saying it lacks the thing (4xx) is judged once the others are asked: if none has it (a hole in the weave), no one is marked.
@@ -167,7 +179,12 @@ export class ArweaveGateway {
     // (unpacked) unless it unpacks on request, which few do (pack_served_chunks); ChunkPacker.unpacked undoes their packing.
     const peers = new Set(this.peerUrls);
     const headers = (sourceUrl) => (peers.has(sourceUrl) ? { 'x-packing': 'any' } : {});
-    return this.request(`/chunk/${endOffset.toString()}`, { headers, maxSources: this.chunkMaxSources, timeoutMs: this.chunkTimeoutMs, missingAfter: this.chunkMissingAfter, sourceRecord: this.chunkSources, skip, holders, lacksTrusted: noNodeHoldsIt });
+    // Holders in an order that keeps each footprint's chunks to few node packings (PackingAffinity).
+    const footprintKey = SourceHoldings.footprintKey(Replica29Layout.footprintLocation(endOffset));
+    const { first, deferred } = this.packingAffinity.order([...holders], footprintKey);
+    const reply = await this.request(`/chunk/${endOffset.toString()}`, { headers, maxSources: this.chunkMaxSources, timeoutMs: this.chunkTimeoutMs, missingAfter: this.chunkMissingAfter, sourceRecord: this.chunkSources, skip, holders: first, deferred, lacksTrusted: noNodeHoldsIt });
+    if (reply.servedBy && peers.has(reply.servedBy)) this.packingAffinity.served(reply.servedBy, footprintKey, reply.packing);
+    return reply;
   }
 
   /** GET `url` as JSON within `timeoutMs`; a failed answer throws with its `.status`. */

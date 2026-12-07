@@ -1,0 +1,56 @@
+// test/packing-affinity.test.mjs — PackingAffinity keeps a footprint's chunks to few node packings:
+// holders whose address is warm come first, nodes sharing an address come before lone ones, and
+// once the warm addresses are full other holders wait behind the gateways; over a gateway, a
+// footprint's chunks from eight nodes of eight addresses then come in at most three packings.
+// Run: node test/packing-affinity.test.mjs
+import { PackingAffinity } from '../src/network/packing-affinity.js';
+import { ArweaveGateway } from '../src/network/gateway.js';
+import { ConsensusConstants } from '../src/core/constants.js';
+import { Replica29Layout } from '../src/mining/packing.js';
+import { TestCase } from './test-case.mjs';
+
+class PackingAffinityTest extends TestCase {
+  static address(index) {
+    return String.fromCharCode(65 + index).repeat(43);
+  }
+
+  async run() {
+    const affinity = new PackingAffinity({ addressesPerFootprint: 2 });
+    affinity.served('http://a1', 'f', `replica_2_9_${PackingAffinityTest.address(0)}`);
+    affinity.addressOf.set('http://b1', PackingAffinityTest.address(1));
+    affinity.addressOf.set('http://b2', PackingAffinityTest.address(1));
+    affinity.addressOf.set('http://c1', PackingAffinityTest.address(2));
+    const room = affinity.order(['http://c1', 'http://x', 'http://b1', 'http://a1', 'http://b2'], 'f');
+    this.report('warm address first, then addresses shared by more holders, unknown last', room.first.join() === 'http://a1,http://b1,http://b2,http://c1,http://x' && room.deferred.length === 0, room.first.join());
+    affinity.served('http://b1', 'f', `replica_2_9_${PackingAffinityTest.address(1)}`);
+    const full = affinity.order(['http://c1', 'http://b2', 'http://a1'], 'f');
+    this.report('once the warm addresses are full, other holders wait behind the gateways', full.first.join() === 'http://b2,http://a1' && full.deferred.join() === 'http://c1', JSON.stringify(full));
+    this.report('another footprint starts cold', affinity.order(['http://c1'], 'g').deferred.length === 0);
+    affinity.served('http://g1', 'f', 'unpacked');
+    this.report('an unpacked reply warms nothing', !affinity.addressOf.has('http://g1'));
+
+    // Over a gateway: eight nodes with eight addresses all hold a footprint; its chunks come in few packings.
+    const nodes = Array.from({ length: 8 }, (_, index) => `http://10.0.0.${index}:1984`);
+    const packingsUsed = new Set();
+    const gateway = new ArweaveGateway({ gatewayUrls: ['https://gateway.test'], fetchImpl: async (url, { headers } = {}) => {
+      const { origin, pathname } = new URL(url);
+      if (pathname.startsWith('/footprints/')) return new Response(JSON.stringify({ intervals: [['0', String(2 ** 40)]] }));
+      const index = nodes.indexOf(origin);
+      await new Promise((resolve) => setTimeout(resolve, 1));
+      if (index < 0) return new Response(JSON.stringify({ chunk: '', packing: 'unpacked' }));
+      const packing = `replica_2_9_${PackingAffinityTest.address(index)}`;
+      packingsUsed.add(packing);
+      return new Response(JSON.stringify({ chunk: '', packing, headersSeen: headers }));
+    } });
+    gateway.preferPeers(nodes);
+    const sectorChunks = ConsensusConstants.REPLICA_2_9_ENTROPY_COUNT / BigInt(ConsensusConstants.SUB_CHUNK_COUNT);
+    const partitionStart = 65n * ConsensusConstants.PARTITION_SIZE;
+    // Chunks of one footprint: the same bucket in successive sectors.
+    const ends = Array.from({ length: 40 }, (_, sector) => Replica29Layout.paddedEndOffset(partitionStart + (BigInt(sector + 2) * sectorChunks + 5n) * BigInt(ConsensusConstants.DATA_CHUNK_SIZE)));
+    for (let start = 0; start < ends.length; start += 4) await Promise.all(ends.slice(start, start + 4).map((end) => gateway.chunkJson(end)));
+    this.report('a footprint\'s chunks from eight nodes of eight addresses come in at most three packings', packingsUsed.size <= 3, [...packingsUsed].map((packing) => packing.slice(12, 13)).join());
+    this.finish();
+  }
+}
+
+await new PackingAffinityTest().run();
