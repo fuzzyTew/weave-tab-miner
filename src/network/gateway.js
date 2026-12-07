@@ -28,6 +28,7 @@ export class ArweaveGateway {
     this.packingAffinity = new PackingAffinity();
     // Chunk requests race a second source once one is slower than usual (ChunkLatency).
     this.chunkLatency = new ChunkLatency();
+    this.recentHolderCounts = []; // known nodes holding each of the last chunks asked for, newest last
     this.chunkTimeoutMs = chunkTimeoutMs;
     // Sources are tried in three tiers: chosen first (a person's seeds, or tested sources
     // fastest first), then directly reachable nodes, then gateways.
@@ -252,6 +253,10 @@ export class ArweaveGateway {
     // When several nodes said what they hold and none holds this chunk, a gateway saying it lacks it too is believed:
     // otherwise gateways, asked only for such chunks, would never serve and never be trusted to call a hole.
     const noNodeHoldsIt = skip.size >= ArweaveGateway.NODES_TO_BELIEVE_ABSENT && holders.size === 0;
+    if (this.sourceHoldings && this.peerUrls.length) {
+      this.recentHolderCounts.push(holders.size);
+      if (this.recentHolderCounts.length > ArweaveGateway.HOLDER_COUNTS_KEPT) this.recentHolderCounts.shift();
+    }
     // Nodes are asked for the chunk in any packing: one storing it in replica 2.9 form answers 404 to the default
     // (unpacked) unless it unpacks on request, which few do (pack_served_chunks); ChunkPacker.unpacked undoes their packing.
     const peers = new Set(this.peerUrls);
@@ -266,6 +271,14 @@ export class ArweaveGateway {
     const reply = await this.request(`/chunk/${endOffset.toString()}`, { headers, maxSources: this.chunkMaxSources, timeoutMs: this.chunkTimeoutMs, missingAfter: this.chunkMissingAfter, sourceRecord: this.chunkSources, skip, holders: first, deferred, lacksTrusted: noNodeHoldsIt, raceAfterMs: this.chunkLatency.raceAfterMs(), onAnswered: (sourceUrl, milliseconds) => this.chunkLatency.add(milliseconds) });
     if (reply.servedBy && peers.has(reply.servedBy)) this.packingAffinity.served(reply.servedBy, footprintKey, reply.packing);
     return reply;
+  }
+
+  static HOLDER_COUNTS_KEPT = 256;
+
+  /** Of the last chunks asked for, the fraction with fewer than `fewest` known nodes holding them (0 with none asked yet). */
+  fewHoldersFraction(fewest = 2) {
+    const counts = this.recentHolderCounts;
+    return counts.length ? counts.filter((count) => count < fewest).length / counts.length : 0;
   }
 
   /** GET `url` as JSON within `timeoutMs`; a failed answer throws with its `.status`. */

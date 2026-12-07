@@ -72,6 +72,7 @@ export class PeerDirectory {
    */
   constructor({ gateway, probeCount = 12, keepCount = 4, probeConcurrency = 32, peerListHops = 0, peerListGateways = 3, heightTolerance = 50, probeTimeoutMs = 5000, fetchImpl = (...args) => fetch(...args), log = () => {} }) {
     Object.assign(this, { gateway, probeCount, keepCount, probeConcurrency, peerListHops, peerListGateways, heightTolerance, probeTimeoutMs, fetchImpl, log });
+    this.tried = new Set(); // every node probed, so a later search asks only new ones
   }
 
   /** `answered` ({ height }) without those more than `heightTolerance` from their median height. */
@@ -119,6 +120,7 @@ export class PeerDirectory {
     await Promise.all(Array.from({ length: Math.min(this.probeConcurrency, candidates.length) }, async () => {
       while (next < candidates.length) {
         const peerUrl = candidates[next++];
+        this.tried.add(peerUrl);
         await this.probe(peerUrl).then((result) => answered.push(result), (reason) => failed.push({ peerUrl, reason }));
       }
     }));
@@ -151,6 +153,21 @@ export class PeerDirectory {
     }
     if (failed.length) this.log(`${failed.length} of ${candidates.length} peers did not answer (first reason: ${failed[0].reason.message})`);
     return this.agreeingOnHeight(answered).sort((left, right) => right.height - left.height).slice(0, this.keepCount).map((result) => result.peerUrl);
+  }
+
+  /**
+   * More nodes, during a fill whose chunks have few holders among those known: asks up to
+   * `peerListHops` (at least 4) of `knownUrls` for their peer lists, and probes up to
+   * `probeCount` nodes not probed before. Resolves those that answered, at a height that
+   * agrees with the rest.
+   */
+  async discoverMore(knownUrls) {
+    const asked = PeerDirectory.shuffled(knownUrls).slice(0, Math.max(4, this.peerListHops));
+    const lists = await Promise.all(asked.map((nodeUrl) => this.peersOf(nodeUrl)));
+    const fresh = PeerDirectory.shuffled([...new Set(lists.flat())].filter((peerUrl) => !this.tried.has(peerUrl))).slice(0, this.probeCount);
+    const { answered } = await this.probeAll(fresh);
+    this.log(`looked for more nodes: ${fresh.length} new in ${asked.length} peer lists, ${answered.length} answered`);
+    return this.agreeingOnHeight(answered).map((result) => result.peerUrl);
   }
 }
 

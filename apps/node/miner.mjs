@@ -296,6 +296,8 @@ class ServerMiner {
         this.heldSoFar = (this.heldSoFar ?? 0) + count;
         console.log(`\npacked and held ${count} chunks in ${seconds.toFixed(0)} s`);
         this.reportFillProgress().catch((error) => console.error(`warn: progress not saved: ${error.message}`));
+        // Most chunks held by fewer than two known nodes: look for more, in the background.
+        this.sources.findMoreIfSparse().then((added) => { if (added) console.log(`added ${added} more nodes (${this.gateway.peerUrls.length} now)`); });
       },
     });
     // For the report: how the entropies were come by, so a run shows whether the disk tier paid off.

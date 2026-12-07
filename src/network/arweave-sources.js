@@ -15,6 +15,8 @@ export class ArweaveSources {
   constructor({ gateway, gatheredNodeUrls = [], peersBlocked = () => null, log = () => {}, directory = new GatewayDirectory({ log }), peers = new PeerDirectory({ gateway, log }) }) {
     Object.assign(this, { gateway, gatheredNodeUrls, peersBlocked, log, directory, peers });
     this.widening = null;
+    this.lastSearchAt = -Infinity;
+    this.searching = null;
   }
 
   /**
@@ -58,6 +60,32 @@ export class ArweaveSources {
       return found;
     })();
     return this.widening;
+  }
+
+  /**
+   * Looks for more nodes when the chunks being fetched have few holders among those known
+   * (the gateway's fewHoldersFraction above `sparseFraction`), at most once every
+   * `everyMs`, one search at a time; found nodes are added to those preferred. Resolves
+   * how many were added (0 when it did not look).
+   */
+  async findMoreIfSparse({ sparseFraction = 0.5, everyMs = 120_000, now = Date.now() } = {}) {
+    if (this.searching || this.peersBlocked() || now - this.lastSearchAt < everyMs) return 0;
+    if (!(this.gateway.fewHoldersFraction() > sparseFraction)) return 0;
+    this.lastSearchAt = now;
+    this.searching = (async () => {
+      try {
+        const known = this.gateway.peerUrls;
+        const found = (await this.peers.discoverMore(known)).filter((url) => !known.includes(url));
+        if (found.length) this.gateway.preferPeers([...known, ...found]);
+        return found.length;
+      } catch (error) {
+        this.log(`looking for more nodes failed: ${error.message.split('\n')[0]}`);
+        return 0;
+      } finally {
+        this.searching = null;
+      }
+    })();
+    return this.searching;
   }
 
   /** `action(gateway)`, and if the usual gateways fail it, again after widening. */
