@@ -59,7 +59,7 @@ export class NodeRandomxPool {
   }
 
   static autoThreads(reserveBytes) {
-    const byMemory = Math.floor((freemem() - reserveBytes) / NodeRandomxPool.BYTES_PER_THREAD);
-    return Math.max(1, Math.min(availableParallelism() - 1, byMemory));
+    return RandomxHostPool.threadsFor({ cores: availableParallelism(), memoryBytes: freemem(), bytesPerThread: NodeRandomxPool.BYTES_PER_THREAD, reserveBytes });
   }
+
 }

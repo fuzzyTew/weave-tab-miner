@@ -20,6 +20,17 @@ export class RandomxHostPool {
     this.inFlight = hosts.map(() => 0);
   }
 
+  /**
+   * How many RandomX threads a machine can run: one per core but one (left for fetching,
+   * saving and the page), no more than memory holds at `bytesPerThread` each (the 512 MiB
+   * cache, a VM, entropies in flight) after `reserveBytes`, and at most `maxThreads`; at
+   * least one. Used by Node (NodeRandomxPool) and the page alike.
+   */
+  static threadsFor({ cores, memoryBytes, bytesPerThread = 640 * 2 ** 20, reserveBytes = 2 * 2 ** 30, maxThreads = Infinity }) {
+    const byMemory = Math.floor((memoryBytes - reserveBytes) / bytesPerThread);
+    return Math.max(1, Math.min(cores - 1, byMemory, maxThreads));
+  }
+
   /** How many entropies can be worked on at once: what a packer should keep asked for. */
   get parallelism() {
     return this.hosts.length;

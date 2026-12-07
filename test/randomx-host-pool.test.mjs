@@ -61,6 +61,15 @@ class RandomxHostPoolTest extends TestCase {
     const reply = await new Promise((resolve) => { worker.onmessage = ({ data }) => resolve(data); worker.postMessage({ id: 1, buffer }, [buffer]); });
     this.report('a Web Worker module answers through NodeWebWorker, and a transferred buffer moves rather than copies', reply.echoed.id === 1 && reply.bytes === 1024 && buffer.byteLength === 0, JSON.stringify({ id: reply.echoed.id, bytes: reply.bytes, leftHere: buffer.byteLength }));
     this.report('with nothing outstanding the thread no longer holds Node open', worker.outstanding === 0);
+    // One rule sizes the pool for Node and the page: cores but one, as memory allows, under a ceiling.
+    const gib = 2 ** 30;
+    const sized = [
+      RandomxHostPool.threadsFor({ cores: 26, memoryBytes: 31 * gib }),
+      RandomxHostPool.threadsFor({ cores: 8, memoryBytes: 4 * gib }),
+      RandomxHostPool.threadsFor({ cores: 16, memoryBytes: 8 * gib, maxThreads: 4 }),
+      RandomxHostPool.threadsFor({ cores: 1, memoryBytes: 1 * gib }),
+    ];
+    this.report('threads are cores but one, as memory allows, under a ceiling, and at least one', sized.join() === '25,3,4,1', sized.join());
     this.finish();
   }
 }
