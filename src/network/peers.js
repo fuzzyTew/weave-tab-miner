@@ -75,14 +75,22 @@ export class PeerDirectory {
     this.tried = new Set(); // every node probed, so a later search asks only new ones
   }
 
-  /** `answered` ({ height }) without those more than `heightTolerance` from their median height. */
+  /**
+   * `answered` ({ height, current }) without those more than `heightTolerance` from their
+   * median height, nor those at the median height whose current block (its indep hash) is
+   * not the one most of them name: a node on a fork of its own.
+   */
   agreeingOnHeight(answered) {
     if (answered.length < 3) return answered;
     const heights = answered.map((result) => result.height).sort((left, right) => left - right);
     const median = heights[Math.floor(heights.length / 2)];
-    const agreeing = answered.filter((result) => Math.abs(result.height - median) <= this.heightTolerance);
-    const dropped = answered.length - agreeing.length;
-    if (dropped) this.log(`dropped ${dropped} of ${answered.length} peers more than ${this.heightTolerance} blocks from the median height ${median}`);
+    const named = new Map();
+    for (const result of answered.filter((each) => each.height === median && each.current)) named.set(result.current, (named.get(result.current) ?? 0) + 1);
+    const usual = [...named].sort(([, left], [, right]) => right - left)[0]?.[0] ?? null;
+    const near = answered.filter((result) => Math.abs(result.height - median) <= this.heightTolerance);
+    const agreeing = near.filter((result) => !(usual && result.height === median && result.current && result.current !== usual));
+    if (answered.length > near.length) this.log(`dropped ${answered.length - near.length} of ${answered.length} peers more than ${this.heightTolerance} blocks from the median height ${median}`);
+    if (near.length > agreeing.length) this.log(`dropped ${near.length - agreeing.length} peers at height ${median} naming another current block than most`);
     return agreeing;
   }
 
@@ -99,7 +107,7 @@ export class PeerDirectory {
     const response = await this.fetchImpl(`${peerUrl}/info`, { signal: AbortSignal.timeout(this.probeTimeoutMs) });
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
     const info = await response.json();
-    return { peerUrl, height: Number(info.height) };
+    return { peerUrl, height: Number(info.height), current: info.current ?? null };
   }
 
   /** A node's own peer list as base URLs, or none if it does not answer. */

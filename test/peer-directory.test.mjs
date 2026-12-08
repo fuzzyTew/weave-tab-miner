@@ -45,6 +45,13 @@ class PeerDirectoryTest extends TestCase {
     const joined = await new PeerDirectory({ gateway: several.gateway, fetchImpl: several.fetchImpl, probeCount: 30, keepCount: 30, heightTolerance: 25, log: (line) => logged.push(line) }).discover();
     this.report('peer lists from several gateways are joined', joined.includes('http://10.0.0.1:1984') && joined.includes('http://10.0.0.14:1984') && joined.includes('http://10.0.0.20:1984'), joined.join(' '));
     this.report('a node far from the median height is dropped, and said', !joined.includes('http://10.0.0.15:1984') && logged.some((line) => /dropped 1 of/.test(line)), logged.join('; '));
+    // At the median height, a node naming another current block than most is on a fork of its own.
+    const forkLog = [];
+    const forkDirectory = new PeerDirectory({ gateway: {}, log: (line) => forkLog.push(line) });
+    const kept = forkDirectory.agreeingOnHeight([
+      { peerUrl: 'a', height: 100, current: 'X' }, { peerUrl: 'b', height: 100, current: 'X' }, { peerUrl: 'c', height: 100, current: 'Y' }, { peerUrl: 'd', height: 99, current: 'W' },
+    ]).map((result) => result.peerUrl);
+    this.report('a node at the usual height naming another current block is dropped; one a block behind is kept', kept.join() === 'a,b,d' && /another current block/.test(forkLog.join()), kept.join());
     this.finish();
   }
 }
