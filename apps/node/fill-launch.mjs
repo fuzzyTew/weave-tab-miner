@@ -150,6 +150,15 @@ export class VastHosts {
     }
   }
 
+  /** Prints the last `lines` lines of each live machine's log (Vast.ai's console log), for a launcher about to stop a machine that went silent. */
+  async printLogs({ lines = 60 } = {}) {
+    for (const machine of this.machines.filter((each) => !each.gone)) {
+      const text = await this.client.instanceLogs(machine.instanceId).catch((error) => `(could not read it: ${error.message})`);
+      this.log(`instance ${machine.instanceId}: the end of its log:`);
+      for (const line of (text ?? '(Vast.ai gave no log)').trim().split('\n').slice(-lines)) this.log(`  [instance ${machine.instanceId}] ${line}`);
+    }
+  }
+
   async destroy(machine) {
     try {
       await this.client.destroy(machine.instanceId);
@@ -283,11 +292,14 @@ export class FillLauncher {
    * `statusEveryMs` says it is still waiting, since the machines bill by time. When no
    * machine has saved any progress `quietLimitMs` after the start, every machine is stopped:
    * one that fails before its first batch may not manage to end itself, and would bill idle.
+   * When machines had written progress and then none for `stallLimitMs` (a machine writes
+   * it every half minute), they are stopped too, each one's log printed first (hosts'
+   * printLogs): a bucket refusing writes left one waiting out its hour blind (Dec 8).
    * Every `progressEveryMs` it reads each machine's progress and shows the lines of its log
    * not shown yet (each a small download from the bucket: a minute apart, 60 an hour a machine).
    */
-  constructor({ hosts, bucket, job, plan, script, maxDollars, maxHours, pollMs = 15_000, statusEveryMs = 5 * 60_000, progressEveryMs = 60_000, quietLimitMs = 20 * 60_000, now = () => Date.now(), sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)), log = console.log }) {
-    Object.assign(this, { hosts, bucket, job, plan, script, maxDollars, maxHours, pollMs, statusEveryMs, progressEveryMs, quietLimitMs, now, sleep });
+  constructor({ hosts, bucket, job, plan, script, maxDollars, maxHours, pollMs = 15_000, statusEveryMs = 5 * 60_000, progressEveryMs = 60_000, quietLimitMs = 20 * 60_000, stallLimitMs = 10 * 60_000, now = () => Date.now(), sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)), log = console.log }) {
+    Object.assign(this, { hosts, bucket, job, plan, script, maxDollars, maxHours, pollMs, statusEveryMs, progressEveryMs, quietLimitMs, stallLimitMs, now, sleep });
     this.shownLogLines = new Map(); // slice -> log lines already shown
     this.print = log;
     this.meter = null; // a ProgressLine, set by the command when its output is a terminal
@@ -334,6 +346,12 @@ export class FillLauncher {
         if (this.now() - lastProgressAt >= this.progressEveryMs) {
           lastProgressAt = this.now();
           await this.showNewLogLines();
+          const silentMs = await this.progressSilentMs();
+          if (silentMs > this.stallLimitMs) {
+            this.log(`no machine has written progress in ${BillingClock.duration(silentMs)}: stopping them all`);
+            await this.hosts.printLogs?.();
+            break;
+          }
         }
         if (this.now() - lastStatusAt >= this.statusEveryMs) {
           lastStatusAt = this.now();
@@ -415,6 +433,13 @@ export class FillLauncher {
   }
 
   /** Whether any slice has a report or a progress file yet (remembered once seen, so it is read until then only). */
+  /** How long since any slice still filling last wrote its progress (0 before any has, or when all have reported). */
+  async progressSilentMs() {
+    const progress = [...(await this.readProgress())].filter(([slice]) => !this.reports.has(slice)).map(([, entry]) => entry);
+    const newest = Math.max(0, ...progress.map((entry) => entry.at ?? 0));
+    return newest ? this.now() - newest : 0;
+  }
+
   async anyProgress() {
     if (this.sawProgress || this.reports.size) return true;
     await this.readProgress();

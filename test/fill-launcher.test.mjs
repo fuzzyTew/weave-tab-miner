@@ -92,6 +92,16 @@ class FillLauncherTest extends TestCase {
     await stuck.launcher.run(await stuck.hosts.offer(stuck.launcher.plan, 2));
     this.report('a machine with no progress 20 minutes in is stopped, long before the time cap', stuckLines.some((line) => /\(up 21m 00s,.*no machine has saved any progress/.test(line)) && stuck.client.instances.size === 0, stuckLines.find((line) => /no machine has saved/.test(line)));
 
+    // A machine that wrote progress and then went silent (its bucket refusing writes) is stopped after ten minutes, its log printed.
+    const silent = FillLauncherTest.launcher({ prices: [0.6], behaviour: () => 'hang', machines: 1, maxDollars: 5, maxHours: 2 });
+    const silentLines = [];
+    silent.launcher.print = (line) => silentLines.push(line);
+    silent.client.instanceLogs = async () => 'warn: could not save 128 chunk(s): storage cap exceeded';
+    silent.launcher.bucket.objects.set('weave/fill-jobs/job1/reports/slice-0.progress.json', new TextEncoder().encode(JSON.stringify({ chunks: 1000, at: 60_000 })));
+    await silent.launcher.run(await silent.hosts.offer(silent.launcher.plan, 2));
+    const stopLine = silentLines.find((line) => /no machine has written progress/.test(line)) ?? '';
+    this.report('a machine silent for over ten minutes after writing progress is stopped, its log printed', /\(up 1[12]m/.test(stopLine) && silentLines.some((line) => /storage cap exceeded/.test(line)) && silent.client.instances.size === 0, stopLine);
+
     // A machine's log tail, carried in its progress, is shown once per line as it grows.
     const streaming = FillLauncherTest.launcher({ prices: [0.6], behaviour: () => 'hang', machines: 1, maxDollars: 5, maxHours: 1 });
     const streamed = [];
