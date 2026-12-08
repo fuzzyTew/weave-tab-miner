@@ -64,6 +64,7 @@ import { ConsensusConstants } from '../../src/core/constants.js';
 import { SliceClaims } from '../../src/storage/slice-claims.js';
 import { FillJob } from '../../src/storage/fill-job.js';
 import { DiskEntropyStore } from './disk-entropy-store.mjs';
+import { NetworkLog } from './network-log.mjs';
 import { NodeRandomxPool } from './node-web-worker.mjs';
 import { WeaveHoles } from '../../src/storage/weave-holes.js';
 import { ChunkFetcher } from '../../src/network/chunk-fetcher.js';
@@ -133,8 +134,12 @@ class ServerMiner {
       const timestamped = options.logTimes ? new TimestampedConsole().install() : null;
       // The revision running, so a launcher's reader knows which code a report comes from (set by the fill machine's script).
       if (process.env.WEAVE_CODE_REVISION) console.log(`code at ${process.env.WEAVE_CODE_REVISION}`);
+      // A fill records every request it makes (NetworkLog), saved beside its report, so its speed can be explained afterwards.
+      const networkLog = options.fillOnly ? new NetworkLog() : null;
+      if (networkLog) globalThis.fetch = networkLog.wrap(globalThis.fetch.bind(globalThis));
       miner = new ServerMiner(options, await ServerMiner.identityFor(options));
       miner.timestampedConsole = timestamped;
+      miner.networkLog = networkLog;
       await miner.run();
     } catch (error) {
       console.error(`error: ${error.message}`);
@@ -360,7 +365,21 @@ class ServerMiner {
     if (!bucket) return;
     // The log first, so the report (which ends a launcher's wait) names a log already there.
     report.logKey = await this.saveFullLog(bucket);
+    report.networkLogKey = await this.saveNetworkLog(bucket, report.logKey);
     await bucket.store.client.put(this.fillReportKey(bucket), new TextEncoder().encode(JSON.stringify(report)));
+  }
+
+  /** Saves the NetworkLog (gzipped JSON) beside the whole log; resolves its key, or null (none kept, or failed: said why). */
+  async saveNetworkLog(bucket, logKey) {
+    if (!this.networkLog || !logKey) return null;
+    const key = `${logKey.replace(/\.log$/, '')}.network.json.gz`;
+    try {
+      await bucket.store.client.put(key, this.networkLog.toGzip());
+      return key;
+    } catch (error) {
+      console.error(`warn: the network log could not be saved at ${key}: ${error.message}`);
+      return null;
+    }
   }
 
   /** Saves the whole log (TimestampedConsole.all) beside the report; resolves its key, or null without --log-times or on failure (said why). */

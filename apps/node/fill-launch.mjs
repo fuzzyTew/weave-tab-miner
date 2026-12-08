@@ -17,6 +17,7 @@ import { MemoryStorage } from '../../src/core/memory-storage.js';
 import { Bytes } from '../../src/core/bytes.js';
 import { FillJob } from '../../src/storage/fill-job.js';
 import { readFile, writeFile } from 'node:fs/promises';
+import { gunzipSync } from 'node:zlib';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -610,6 +611,25 @@ export class FillLauncherCommand {
     return `s3://${bucketName}/${folder.replace(/^\/+|\/+$/g, '')}`;
   }
 
+  /**
+   * Each report's network log (NetworkLog, saved by the machine beside its log) copied to
+   * fill-network-slice-<n>.json.gz here, where a workflow keeps it, with where the time
+   * went said in a few lines.
+   */
+  static async fetchNetworkLogs(bucket, reports, { log = console.log, write = writeFile } = {}) {
+    for (const report of reports.filter((each) => each?.networkLogKey)) {
+      try {
+        const bytes = await bucket.get(report.networkLogKey);
+        if (!bytes) continue;
+        await write(`fill-network-slice-${report.slice}.json.gz`, bytes);
+        const { summary } = JSON.parse(gunzipSync(bytes));
+        log(`slice ${report.slice}: ${summary.requests} requests; time waiting by kind: ${Object.entries(summary.byKind).slice(0, 6).map(([kind, group]) => `${kind} ${group.requests} (${Math.round(group.waitMs / 1000)} s, ${group.failed} failed)`).join(', ')}`);
+      } catch (error) {
+        log(`slice ${report.slice}: its network log could not be read: ${error.message.split('\n')[0]}`);
+      }
+    }
+  }
+
   /** The bucket `store` (s3://bucket/prefix) names, opened with the keys in `env`: { bucket, bucketName, prefix, bucketEnv }. */
   static openBucket(store, env) {
     const [, bucketName, prefixPath = ''] = /^s3:\/\/([^/?]+)\/?([^?]*)/.exec(store ?? '') ?? [];
@@ -755,6 +775,7 @@ export class FillLauncherCommand {
       });
       const reports = await launcher.run(offered);
       console.log(JSON.stringify(reports, null, 2));
+      await FillLauncherCommand.fetchNetworkLogs(bucket, reports);
     } catch (error) {
       console.error(`error: ${error.message}`);
       process.exitCode = 1;
