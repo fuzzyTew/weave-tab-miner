@@ -1,6 +1,8 @@
 // test/weave-holes.test.mjs — WeaveHoles over a stand-in bucket: two machines' holes are saved
 // in their own files and a later fill joins them, and ChunkFiller.notHeld skips known holes as
-// it skips held chunks. Run: node test/weave-holes.test.mjs
+// it skips held chunks; positions no node asked had are skipped for a while, then asked again.
+// Run: node test/weave-holes.test.mjs
+import { ChunkFetcher } from '../src/network/chunk-fetcher.js';
 import { WeaveHoles } from '../src/storage/weave-holes.js';
 import { ChunkFiller } from '../src/network/chunk-filler.js';
 import { TestCase } from './test-case.mjs';
@@ -41,6 +43,20 @@ class WeaveHolesTest extends TestCase {
     const held = { keyForByte: (weaveByte) => (weaveByte === 400 ? 'run-0' : null) };
     const left = [...ChunkFiller.notHeld([100, 250, 300, 400, 500], held, later)];
     this.report('the filler skips held chunks and known holes', left.join() === '250,500', left.join());
+    // Unavailable (only nodes asked, all said 404): skipped for retryAfterMs, then asked again.
+    let clock = 1_000_000;
+    const unavailableBucket = WeaveHolesTest.bucket();
+    const finder = new WeaveHoles({ bucket: unavailableBucket, prefix: 'weave/', partition: 5, writer: 'w1', retryAfterMs: 1000, now: () => clock });
+    const nodesLacked = new Error('no gateway succeeded for GET /chunk/9:\nGET http://1.2.3.4:1984/chunk/9: Error: HTTP 404 Not Found: \nGET http://5.6.7.8:1984/chunk/9: Error: HTTP 404 Not Found: ');
+    const timedOut = new Error('no gateway succeeded for GET /chunk/9:\nGET http://1.2.3.4:1984/chunk/9: TimeoutError: timed out');
+    this.report('a chunk every node asked lacked is told apart from one that timed out', ChunkFetcher.isLackedByAllAsked(nodesLacked) && !ChunkFetcher.isLackedByAllAsked(timedOut));
+    finder.markUnavailable(900n);
+    await finder.save();
+    const laterFill = new WeaveHoles({ bucket: unavailableBucket, prefix: 'weave/', partition: 5, writer: 'w2', retryAfterMs: 1000, now: () => clock });
+    await laterFill.load();
+    const skippedSoon = laterFill.has(900n) && laterFill.unavailableCount === 1;
+    clock += 2000;
+    this.report('a position no node had is skipped by later fills for a while, then asked again', skippedSoon && !laterFill.has(900n) && laterFill.unavailableCount === 0);
     this.finish();
   }
 }

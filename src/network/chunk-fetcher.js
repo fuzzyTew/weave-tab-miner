@@ -63,6 +63,16 @@ export class ChunkFetcher {
   }
 
   /**
+   * Whether every source asked answered that it lacks the chunk (HTTP 4xx), whoever they
+   * were: with only nodes asked this is not a hole (isMissingEverywhere), but worth not
+   * asking again soon (WeaveHoles.markUnavailable).
+   */
+  static isLackedByAllAsked(error) {
+    const reasons = String(error?.message ?? '').split('\n').slice(1).filter(Boolean);
+    return reasons.length > 0 && reasons.every((reason) => /HTTP 4\d\d/.test(reason));
+  }
+
+  /**
    * Yields batches of { bytes, endOffset, weaveByte (the byte asked for, which the chunk holds), packing, txPath, dataPath } as each fills to `batchSize`, then the rest.
    * `positions` is an iterator of weave bytes (e.g. Replica29Layout.entropySharingPositions).
    * Stopping through `signal` lets requests in flight finish but starts no more.

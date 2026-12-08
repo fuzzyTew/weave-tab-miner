@@ -261,7 +261,7 @@ class ServerMiner {
       this.weaveHoles = new WeaveHoles({ bucket: bucket.store.client, prefix: bucket.store.prefix, partition: this.partitionNumber, writer: bucket.store.writerId });
       const knownHoles = await this.weaveHoles.load();
       if (this.weaveHoles.prunedOldLists) console.log(`deleted ${this.weaveHoles.prunedOldLists} hole lists from before 2026-12-05, which may name real chunks`);
-      console.log(`skipping ${knownHoles} positions earlier fills found no source has`);
+      console.log(`skipping ${knownHoles} positions earlier fills found no source has, and for now ${this.weaveHoles.unavailableCount} no node asked had`);
     }
     // Progress goes out on a clock as well as after each batch, so a launcher sees a machine working before its first batch.
     const reportProgress = () => this.reportFillProgress().catch((error) => console.error(`warn: progress not saved: ${error.message}`));
@@ -299,6 +299,7 @@ class ServerMiner {
       onSkip: (weaveByte, error) => {
         this.skippedChunks = (this.skippedChunks ?? 0) + 1;
         if (ChunkFetcher.isMissingEverywhere(error)) this.weaveHoles?.add(weaveByte);
+        else if (ChunkFetcher.isLackedByAllAsked(error)) this.weaveHoles?.markUnavailable(weaveByte);
         this.lastSkipReason = error.message.split('\n')[0].slice(0, 200);
         console.error(`chunk at ${weaveByte} failed: ${error.message}`);
       },

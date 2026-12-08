@@ -13,11 +13,24 @@ export class WeaveHoles {
    * Version 2 (2026-12-05): before it, a node's 404 could make a chunk a hole, and nodes
    * store only parts of the weave, so the first lists (fill-holes/partition-<n>/) may name
    * real chunks. load() deletes them rather than trusting them (pruneOldLists).
+   *
+   * Beside the holes, positions every source asked said it lacks when only nodes were
+   * asked (markUnavailable): not proof of a hole, since nodes hold parts, but the same
+   * positions failed at the start of every fill of a partition (Dec 8: about 1,000
+   * requests and 30 s each time). They are kept with when they were seen, under
+   * fill-unavailable/partition-<n>/<writer>.json, and skipped for `retryAfterMs` (three
+   * days by default: nodes sync, and the chunk may come), then asked again.
    */
-  constructor({ bucket, prefix = '', partition, writer }) {
-    Object.assign(this, { bucket, prefix, partition, writer });
+  constructor({ bucket, prefix = '', partition, writer, retryAfterMs = 3 * 24 * 3600 * 1000, now = () => Date.now() }) {
+    Object.assign(this, { bucket, prefix, partition, writer, retryAfterMs, now });
     this.known = new Set();
     this.mine = new Set();
+    this.unavailableSince = new Map(); // weave byte (text) -> ms when seen, latest of any writer
+    this.mineUnavailable = new Map();
+  }
+
+  get unavailableFolder() {
+    return `${this.prefix}fill-unavailable/partition-${this.partition}/`;
   }
 
   static VERSION = 2;
@@ -43,12 +56,38 @@ export class WeaveHoles {
       if (!body) continue;
       for (const weaveByte of JSON.parse(new TextDecoder().decode(body))) this.known.add(String(weaveByte));
     }
+    const unavailable = await this.bucket.list({ prefix: this.unavailableFolder }).catch(() => ({ keys: [] }));
+    for (const key of unavailable.keys) {
+      const body = await this.bucket.get(key).catch(() => null);
+      if (!body) continue;
+      for (const [weaveByte, seenAt] of Object.entries(JSON.parse(new TextDecoder().decode(body)))) {
+        if (key.endsWith(`/${this.writer}.json`)) this.mineUnavailable.set(weaveByte, seenAt);
+        this.unavailableSince.set(weaveByte, Math.max(seenAt, this.unavailableSince.get(weaveByte) ?? 0));
+      }
+    }
     return this.known.size;
   }
 
-  /** Whether `weaveByte` is a known hole (ChunkFiller's skip test). */
+  /** How many positions are skipped for now as unavailable (not holes). */
+  get unavailableCount() {
+    const now = this.now();
+    return [...this.unavailableSince.values()].filter((seenAt) => now - seenAt < this.retryAfterMs).length;
+  }
+
+  /** Whether `weaveByte` is skipped: a known hole, or unavailable within `retryAfterMs` (ChunkFiller's skip test). */
   has(weaveByte) {
-    return this.known.has(String(weaveByte));
+    const key = String(weaveByte);
+    if (this.known.has(key)) return true;
+    const seenAt = this.unavailableSince.get(key);
+    return seenAt !== undefined && this.now() - seenAt < this.retryAfterMs;
+  }
+
+  /** `weaveByte` was asked of sources that all said they lack it, nodes only: skipped for a while, not for good. */
+  markUnavailable(weaveByte) {
+    const key = String(weaveByte);
+    const now = this.now();
+    this.unavailableSince.set(key, now);
+    this.mineUnavailable.set(key, now);
   }
 
   add(weaveByte) {
@@ -58,7 +97,10 @@ export class WeaveHoles {
 
   /** Saves the holes this writer found (all of them, each time: one small object). */
   async save() {
-    if (!this.mine.size) return;
-    await this.bucket.put(`${this.folder}${this.writer}.json`, new TextEncoder().encode(JSON.stringify([...this.mine])));
+    if (this.mine.size) await this.bucket.put(`${this.folder}${this.writer}.json`, new TextEncoder().encode(JSON.stringify([...this.mine])));
+    // This writer's unavailable positions, those older than retryAfterMs left out (they will be asked again).
+    const now = this.now();
+    const current = Object.fromEntries([...this.mineUnavailable].filter(([, seenAt]) => now - seenAt < this.retryAfterMs));
+    if (Object.keys(current).length) await this.bucket.put(`${this.unavailableFolder}${this.writer}.json`, new TextEncoder().encode(JSON.stringify(current)));
   }
 }
