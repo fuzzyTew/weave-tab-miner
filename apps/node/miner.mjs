@@ -191,7 +191,7 @@ class ServerMiner {
       const useNative = options.fillOnly && options.nativeEntropy !== 'off' && NativeEntropyHost.available(nativeBinary);
       const host = NodeRandomxPool.create({ threads: useNative ? 1 : options.packThreads });
       this.randomxHost = useNative
-        ? new EntropyHostWithFallback({ threads: availableParallelism(), start: () => NativeEntropyHost.start({ binary: nativeBinary, threads: availableParallelism(), log: (line) => console.log(line) }), fallback: () => NodeRandomxPool.create({ threads: options.packThreads }), log: (line) => console.log(line) })
+        ? new EntropyHostWithFallback({ threads: availableParallelism(), start: () => NativeEntropyHost.start({ binary: nativeBinary, threads: availableParallelism(), cacheEntries: NodeRandomxPool.autoEntropyCache(1, 2 * 2 ** 30 + NativeEntropyHost.FULL_MEMORY_BYTES), log: (line) => console.log(line) }), fallback: () => NodeRandomxPool.create({ threads: options.packThreads }), log: (line) => console.log(line) })
         : host;
       console.log(useNative ? `packing with native RandomX from ${nativeBinary} (${NodeRandomxPool.machineSummary()})` : `packing in ${host.parallelism} RandomX thread(s) (${NodeRandomxPool.machineSummary()})`);
       this.packingNatively = useNative;

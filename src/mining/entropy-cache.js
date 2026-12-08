@@ -1,6 +1,7 @@
 // src/mining/entropy-cache.js — keeps the last few 8 MiB packing entropies, so filling a
 // partition computes each once rather than once per batch.
 import { Bytes } from '../core/bytes.js';
+import { EntropySlices } from './randomx.js';
 
 export class EntropyCache {
   /**
@@ -33,6 +34,20 @@ export class EntropyCache {
    */
   get parallelism() {
     return this.source.parallelism ?? 1;
+  }
+
+  /** Whether the source keeps entropies and slices them itself (a native packer): then slices pass straight through. */
+  get slicesNatively() {
+    return Boolean(this.source.slicesNatively);
+  }
+
+  /** `length` bytes at each of `starts` of the entropy for `key`: through to a slicing source, else cut from a cached entropy. */
+  async entropySlices(key, starts, length) {
+    if (this.slicesNatively) {
+      this.computed++; // made or kept by the source; counted as asked for
+      return this.source.entropySlices(key, starts, length);
+    }
+    return EntropySlices.cut(await this.entropy(key), starts, length);
   }
 
   /** Whether the source is a stand-in (its entropies are not the network's). */

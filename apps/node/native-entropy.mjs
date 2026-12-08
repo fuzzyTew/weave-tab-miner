@@ -38,8 +38,8 @@ export class NativeEntropyHost {
   }
 
   /** Starts the process; resolves once it says it is ready, or rejects with what it said. */
-  static start({ binary = NativeEntropyHost.DEFAULT_BINARY, threads, fullMemory = freemem() > NativeEntropyHost.FULL_MEMORY_BYTES, log = () => {} }) {
-    const args = ['--threads', String(threads), ...(fullMemory ? [] : ['--light'])];
+  static start({ binary = NativeEntropyHost.DEFAULT_BINARY, threads, fullMemory = freemem() > NativeEntropyHost.FULL_MEMORY_BYTES, cacheEntries = 64, log = () => {} }) {
+    const args = ['--threads', String(threads), '--cache-entries', String(cacheEntries), ...(fullMemory ? [] : ['--light'])];
     const child = spawn(binary, args, { stdio: ['pipe', 'pipe', 'pipe'] });
     const host = new NativeEntropyHost({ child, threads, mode: fullMemory ? 'full memory' : 'light' });
     return new Promise((resolve, reject) => {
@@ -53,13 +53,36 @@ export class NativeEntropyHost {
     });
   }
 
+  /** The whole entropy for `key` (8 MiB). */
   entropy(key) {
+    return this.ask(key, [], 0);
+  }
+
+  /**
+   * Only `length` bytes at each of `starts` of the entropy for `key`, joined: what packing
+   * needs of an entropy (an 8 KiB slice a chunk). The process keeps entropies itself, so
+   * the pipe carries a fraction of each; whole 8 MiB entropies through it took most of a
+   * fill's packing time (30 GB in 160 s, Dec 8).
+   */
+  entropySlices(key, starts, length) {
+    return this.ask(key, starts, length);
+  }
+
+  ask(key, starts, length) {
     if (key.length > 255) return Promise.reject(new Error('an entropy key longer than 255 bytes'));
     const id = this.nextId++ >>> 0;
-    const request = Buffer.alloc(5 + key.length);
+    const request = Buffer.alloc(5 + key.length + 8 + 4 * starts.length);
     request.writeUInt32LE(id, 0);
     request[4] = key.length;
     request.set(key, 5);
+    let offset = 5 + key.length;
+    request.writeUInt32LE(starts.length, offset);
+    request.writeUInt32LE(length, offset + 4);
+    offset += 8;
+    for (const start of starts) {
+      request.writeUInt32LE(start, offset);
+      offset += 4;
+    }
     return new Promise((resolve, reject) => {
       this.waiting.set(id, { resolve, reject });
       this.child.stdin.write(request);
@@ -132,5 +155,15 @@ export class EntropyHostWithFallback {
 
   async entropy(key) {
     return (await this.chosen).entropy(key);
+  }
+
+  /** Slices from the native host; from a whole entropy when the WebAssembly pool was chosen. */
+  async entropySlices(key, starts, length) {
+    const host = await this.chosen;
+    if (host.entropySlices) return host.entropySlices(key, starts, length);
+    const entropy = await host.entropy(key);
+    const joined = new Uint8Array(starts.length * length);
+    starts.forEach((start, index) => joined.set(entropy.subarray(start, start + length), index * length));
+    return joined;
   }
 }

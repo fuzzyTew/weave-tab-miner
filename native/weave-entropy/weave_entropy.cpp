@@ -1,14 +1,25 @@
 // native/weave-entropy/weave_entropy.cpp — replica 2.9 packing entropies, served over a pipe to
 // the Node miner (apps/node/native-entropy.mjs).
 //
-//   weave-entropy [--threads N] [--light]
+//   weave-entropy [--threads N] [--light] [--cache-entries N]
 //
-// Requests on stdin, each: request id (4 bytes, little-endian), key length (1 byte), key.
-// Answers on stdout, each: request id (4 bytes), entropy length (4 bytes; 0 for a failure),
-// the entropy (8 MiB). Answers come in the order entropies finish, not the order asked.
+// Requests on stdin, each: request id (4 bytes, little-endian), key length (1 byte), key,
+// slice count (4 bytes), slice length (4 bytes), then that many slice starts (4 bytes each).
+// With a slice count of 0 the answer is the whole entropy (8 MiB); else the slices, one
+// after another: what packing a batch needs of an entropy is its 8 KiB slice for each chunk,
+// so the pipe carries a fraction of the entropy (a fill passing whole entropies spent most
+// of its packing time moving 30 GB through the pipe, Dec 8). Entropies are kept in an LRU of
+// `--cache-entries` (default 64), and one asked for while it is being made is waited for,
+// not made twice.
+// Answers on stdout, each: request id (4 bytes), length (4 bytes; 0 for a failure), the
+// bytes. Answers come in the order they finish, not the order asked.
 // Progress and errors go to stderr as text; "ready" once it takes requests.
 #include <atomic>
 #include <condition_variable>
+#include <future>
+#include <list>
+#include <map>
+#include <memory>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -136,14 +147,18 @@ class EntropyServer {
   struct Request {
     uint32_t id;
     std::vector<unsigned char> key;
+    uint32_t sliceLength = 0;
+    std::vector<uint32_t> sliceStarts; // empty: the whole entropy
   };
 
-  EntropyServer(unsigned int threads, bool fullMemory) : threads(threads), randomx(fullMemory, threads) {}
+  using Entropy = std::shared_ptr<const std::vector<unsigned char>>;
+
+  EntropyServer(unsigned int threads, bool fullMemory, size_t cacheEntries) : threads(threads), cacheEntries(cacheEntries), randomx(fullMemory, threads) {}
 
   void run() {
     std::vector<std::thread> workers;
     for (unsigned int index = 0; index < threads; index++) workers.emplace_back([this] { work(); });
-    std::fprintf(stderr, "ready: %u thread(s), %s\n", threads, randomx.fullMemory ? "full memory (shared 2 GiB dataset)" : "light (shared 512 MiB cache)");
+    std::fprintf(stderr, "ready: %u thread(s), %s, keeping %zu entropies\n", threads, randomx.fullMemory ? "full memory (shared 2 GiB dataset)" : "light (shared 512 MiB cache)", cacheEntries);
     readRequests();
     for (std::thread& worker : workers) worker.join();
   }
@@ -157,6 +172,10 @@ class EntropyServer {
       std::memcpy(&request.id, header, 4);
       request.key.resize(header[4]);
       if (!request.key.empty() && std::fread(request.key.data(), 1, request.key.size(), stdin) != request.key.size()) break;
+      uint32_t sliceCount = 0;
+      if (std::fread(&sliceCount, 4, 1, stdin) != 1 || std::fread(&request.sliceLength, 4, 1, stdin) != 1) break;
+      request.sliceStarts.resize(sliceCount);
+      if (sliceCount && std::fread(request.sliceStarts.data(), 4, sliceCount, stdin) != sliceCount) break;
       {
         std::lock_guard<std::mutex> lock(queueMutex);
         queue.push_back(std::move(request));
@@ -172,7 +191,6 @@ class EntropyServer {
 
   void work() {
     EntropyWorker worker(randomx);
-    std::vector<unsigned char> entropy;
     for (;;) {
       Request request;
       {
@@ -182,21 +200,78 @@ class EntropyServer {
         request = std::move(queue.front());
         queue.pop_front();
       }
-      const bool made = worker.entropyFor(request.key, entropy);
-      answer(request.id, made ? entropy : std::vector<unsigned char>());
+      const Entropy entropy = entropyFor(worker, request.key);
+      if (!entropy) {
+        answer(request.id, nullptr, 0);
+        continue;
+      }
+      if (request.sliceStarts.empty()) {
+        answer(request.id, entropy->data(), entropy->size());
+        continue;
+      }
+      std::vector<unsigned char> slices(request.sliceStarts.size() * static_cast<size_t>(request.sliceLength));
+      bool inside = true;
+      for (size_t index = 0; index < request.sliceStarts.size(); index++) {
+        const size_t start = request.sliceStarts[index];
+        if (start + request.sliceLength > entropy->size()) { inside = false; break; }
+        std::memcpy(slices.data() + index * request.sliceLength, entropy->data() + start, request.sliceLength);
+      }
+      if (inside) answer(request.id, slices.data(), slices.size());
+      else answer(request.id, nullptr, 0);
     }
   }
 
-  void answer(uint32_t id, const std::vector<unsigned char>& entropy) {
+  // The entropy for `key`: from the cache, from another thread already making it, or made here.
+  Entropy entropyFor(EntropyWorker& worker, const std::vector<unsigned char>& key) {
+    const std::string name(key.begin(), key.end());
+    std::promise<Entropy> making;
+    std::shared_future<Entropy> pending;
+    {
+      std::lock_guard<std::mutex> lock(cacheMutex);
+      auto found = cache.find(name);
+      if (found != cache.end()) {
+        recentlyUsed.splice(recentlyUsed.end(), recentlyUsed, found->second.second);
+        return found->second.first;
+      }
+      auto inProgress = makingNow.find(name);
+      if (inProgress != makingNow.end()) pending = inProgress->second;
+      else makingNow.emplace(name, making.get_future().share());
+    }
+    if (pending.valid()) return pending.get();
+
+    auto made = std::make_shared<std::vector<unsigned char>>();
+    const Entropy entropy = worker.entropyFor(key, *made) ? Entropy(made) : nullptr;
+    {
+      std::lock_guard<std::mutex> lock(cacheMutex);
+      makingNow.erase(name);
+      if (entropy && cacheEntries) {
+        recentlyUsed.push_back(name);
+        cache.emplace(name, std::make_pair(entropy, std::prev(recentlyUsed.end())));
+        while (cache.size() > cacheEntries) {
+          cache.erase(recentlyUsed.front());
+          recentlyUsed.pop_front();
+        }
+      }
+    }
+    making.set_value(entropy);
+    return entropy;
+  }
+
+  void answer(uint32_t id, const unsigned char* bytes, size_t size) {
     std::lock_guard<std::mutex> lock(outputMutex);
-    const uint32_t length = static_cast<uint32_t>(entropy.size());
+    const uint32_t length = static_cast<uint32_t>(size);
     std::fwrite(&id, 4, 1, stdout);
     std::fwrite(&length, 4, 1, stdout);
-    if (length) std::fwrite(entropy.data(), 1, length, stdout);
+    if (length) std::fwrite(bytes, 1, length, stdout);
     std::fflush(stdout);
   }
 
   const unsigned int threads;
+  const size_t cacheEntries;
+  std::mutex cacheMutex;
+  std::list<std::string> recentlyUsed; // least recently used first
+  std::map<std::string, std::pair<Entropy, std::list<std::string>::iterator>> cache;
+  std::map<std::string, std::shared_future<Entropy>> makingNow;
   SharedRandomx randomx;
   std::mutex queueMutex;
   std::condition_variable queueReady;
@@ -206,23 +281,25 @@ class EntropyServer {
 };
 
 class WeaveEntropyCommand {
-  // The command line: --threads N (default: every hardware thread) and --light.
+  // The command line: --threads N (default: every hardware thread), --light, --cache-entries N (entropies kept, 8 MiB each).
  public:
   static int main(int argc, char** argv) {
     unsigned int threads = std::thread::hardware_concurrency();
     bool fullMemory = true;
+    size_t cacheEntries = 64;
     for (int index = 1; index < argc; index++) {
       const std::string argument = argv[index];
       if (argument == "--threads" && index + 1 < argc) threads = static_cast<unsigned int>(std::strtoul(argv[++index], nullptr, 10));
+      else if (argument == "--cache-entries" && index + 1 < argc) cacheEntries = std::strtoul(argv[++index], nullptr, 10);
       else if (argument == "--light") fullMemory = false;
       else {
-        std::fprintf(stderr, "usage: weave-entropy [--threads N] [--light]\n");
+        std::fprintf(stderr, "usage: weave-entropy [--threads N] [--light] [--cache-entries N]\n");
         return 2;
       }
     }
     if (threads == 0) threads = 1;
     try {
-      EntropyServer(threads, fullMemory).run();
+      EntropyServer(threads, fullMemory, cacheEntries).run();
       return 0;
     } catch (const std::exception& error) {
       std::fprintf(stderr, "error: %s\n", error.what());

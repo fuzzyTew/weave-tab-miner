@@ -263,13 +263,16 @@ export class ChunkPacker {
 
     let done = 0;
     const jobs = [...jobsByKey.values()];
+    // A source that keeps entropies itself (the native packer) is asked only for the slices used.
+    const slicing = Boolean(this.entropySource.slicesNatively);
     const packOne = async ({ key, uses }) => {
-      const entropy = await this.entropySource.entropy(key);
-      for (const [chunkIndex, subChunkIndex] of uses) {
-        const sliceStart = Replica29Layout.sliceIndex(chunks[chunkIndex].endOffset) * subChunkSize;
+      const sliceStarts = uses.map(([chunkIndex]) => Replica29Layout.sliceIndex(chunks[chunkIndex].endOffset) * subChunkSize);
+      const material = slicing ? await this.entropySource.entropySlices(key, sliceStarts, subChunkSize) : await this.entropySource.entropy(key);
+      uses.forEach(([chunkIndex, subChunkIndex], use) => {
+        const sliceStart = slicing ? use * subChunkSize : sliceStarts[use];
         const target = packed[chunkIndex].subarray(subChunkIndex * subChunkSize, (subChunkIndex + 1) * subChunkSize);
-        for (let index = 0; index < subChunkSize; index++) target[index] ^= entropy[sliceStart + index];
-      }
+        for (let index = 0; index < subChunkSize; index++) target[index] ^= material[sliceStart + index];
+      });
       onEntropy(++done, jobs.length);
     };
     // As many entropies asked for at once as the source can work on (a RandomxHostPool's

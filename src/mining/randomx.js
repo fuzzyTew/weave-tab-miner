@@ -170,6 +170,15 @@ export class RandomxH0Hasher {
   }
 }
 
+export class EntropySlices {
+  /** `length` bytes at each of `starts` of `entropy`, joined into one array. */
+  static cut(entropy, starts, length) {
+    const joined = new Uint8Array(starts.length * length);
+    starts.forEach((start, index) => joined.set(entropy.subarray(start, start + length), index * length));
+    return joined;
+  }
+}
+
 export class RandomxSquaredEntropySource {
   /**
    * Real replica 2.9 entropy: 8 MiB per entropy key (ar_mine_randomx.erl
@@ -194,6 +203,17 @@ export class RandomxSquaredEntropySource {
   /** How many entropies the host works on at once (a RandomxHostPool's threads; one otherwise). */
   get parallelism() {
     return this.host.parallelism ?? 1;
+  }
+
+  /** Whether the host keeps entropies itself and hands out slices (a native packer): then ask it for slices, not whole entropies. */
+  get slicesNatively() {
+    return typeof this.host.entropySlices === 'function';
+  }
+
+  /** `length` bytes at each of `starts` of the entropy for `entropyKey`, joined: from the host when it slices, else cut here. */
+  async entropySlices(entropyKey, starts, length) {
+    if (this.slicesNatively) return this.host.entropySlices(entropyKey, starts, length);
+    return EntropySlices.cut(await this.entropy(entropyKey), starts, length);
   }
 
   /** The entropy from the store if it has it, else computed (and given to the store). */
