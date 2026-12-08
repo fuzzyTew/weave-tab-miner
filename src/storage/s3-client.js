@@ -14,7 +14,9 @@ export class S3Client {
    * which every S3-compatible service accepts. `fetchImpl` and `now` are for tests.
    *
    * A request that has no answer within `timeoutMs` fails, naming the wait, rather than
-   * hanging whatever waits on it. One the service says to try again (5xx, 429: B2 answers
+   * hanging whatever waits on it; one sending a body gets `bodyBytes / slowestBytesPerSecond`
+   * more, so a large upload over a slow or shared link is not cut off and sent again (a Dec
+   * 8 fill timed out 57 uploads of 32 MiB at 60 s each, its link shared by 32 at once). One the service says to try again (5xx, 429: B2 answers
    * 503 when busy) or that timed out or lost its connection is tried up to `attempts`
    * times, `retryDelayMs` doubling between tries, as AWS's own clients do.
    *
@@ -27,8 +29,8 @@ export class S3Client {
    * the region and the service. test/s3-chunk-store.test.mjs checks it against AWS's
    * published "GET Object" example.
    */
-  constructor({ endpoint, bucket, region, accessKeyId, secretAccessKey, fetchImpl = globalThis.fetch.bind(globalThis), now = () => new Date(), timeoutMs = 60_000, attempts = 3, retryDelayMs = 1000, transfers = new TransferStats() }) {
-    Object.assign(this, { endpoint: endpoint.replace(/\/+$/, ''), bucket, region, accessKeyId, secretAccessKey, fetchImpl, now, timeoutMs, attempts, retryDelayMs, transfers });
+  constructor({ endpoint, bucket, region, accessKeyId, secretAccessKey, fetchImpl = globalThis.fetch.bind(globalThis), now = () => new Date(), timeoutMs = 60_000, slowestBytesPerSecond = 64 * 1024, attempts = 3, retryDelayMs = 1000, transfers = new TransferStats() }) {
+    Object.assign(this, { endpoint: endpoint.replace(/\/+$/, ''), bucket, region, accessKeyId, secretAccessKey, fetchImpl, now, timeoutMs, slowestBytesPerSecond, attempts, retryDelayMs, transfers });
   }
 
   /** HMAC-SHA256 (RFC 2104): SHA-256 keyed by inner and outer pads, for SigV4's key derivation. */
@@ -112,15 +114,16 @@ export class S3Client {
     // URLSearchParams writes spaces as +; S3 signs %20, so the query is written as signed.
     url.search = Object.keys(query).sort().map((name) => `${S3Client.uriEncode(name, false)}=${S3Client.uriEncode(String(query[name]), false)}`).join('&');
     const payload = body ?? new Uint8Array(0);
+    const waitMs = Math.ceil(this.timeoutMs + (payload.length / this.slowestBytesPerSecond) * 1000);
     const signed = this.signedHeaders({ method, host: url.host, path: `/${this.bucket}/${key}`, query, headers, payloadHash: Bytes.toHex(Sha256.hash(payload)) });
     delete signed.host; // fetch sets it
     let response;
     try {
       // The signal covers reading the body too, which get() does after this returns.
-      response = await this.fetchImpl(url, { method, headers: signed, body: body ?? undefined, signal: AbortSignal.timeout(this.timeoutMs) });
+      response = await this.fetchImpl(url, { method, headers: signed, body: body ?? undefined, signal: AbortSignal.timeout(waitMs) });
     } catch (error) {
       const timedOut = error.name === 'TimeoutError' || error.name === 'AbortError';
-      if (timedOut) throw Object.assign(new Error(`S3 ${method} ${key}: no answer within ${this.timeoutMs / 1000} s`), { retryable: true, cause: error });
+      if (timedOut) throw Object.assign(new Error(`S3 ${method} ${key}: no answer within ${waitMs / 1000} s`), { retryable: true, cause: error });
       throw Object.assign(new TypeError(`${error.message} (${method} ${key})`), { retryable: true, cause: error });
     }
     if (response.status === 404) return null;

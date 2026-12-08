@@ -44,6 +44,15 @@ class S3ClientRetryTest extends TestCase {
     const storage = S3Client.capHint(403, '<Code>AccessDenied</Code><Message>Cannot upload files, storage cap exceeded. See the Caps &amp; Alerts page to increase your cap.</Message>');
     const daily = S3Client.capHint(403, '<Code>download_cap_exceeded</Code><Message>Cannot download file, download bandwidth or transaction (Class B) cap exceeded.</Message>');
     this.report('a storage cap and a daily cap are told apart', /storage cap is reached/.test(storage) && /daily cap is used up/.test(daily) && S3Client.capHint(500, 'cap exceeded') === '', `${storage} | ${daily}`);
+    // An upload gets longer than the bare timeout: here 50 ms plus 4,096 bytes at 64 KiB/s (62.5 ms), so an answer at 90 ms arrives.
+    const slowLink = new S3Client({ endpoint: 'https://s3.example.com', bucket: 'b', region: 'r', accessKeyId: 'id', secretAccessKey: 'secret', timeoutMs: 50, retryDelayMs: 1, attempts: 1,
+      fetchImpl: (url, { signal }) => new Promise((resolve, reject) => {
+        const timer = setTimeout(() => resolve(new Response(null, { status: 200 })), 90);
+        signal.addEventListener('abort', () => { clearTimeout(timer); reject(signal.reason); });
+      }) });
+    const uploaded = await slowLink.put('k', new Uint8Array(4096)).then(() => 'stored', (error) => error.message);
+    const smallGet = await slowLink.get('k').then(() => 'answered', (error) => error.message);
+    this.report('an upload gets time for its size; a bodiless request keeps the bare timeout', uploaded === 'stored' && /no answer within/.test(smallGet), `${uploaded}; ${smallGet}`);
     this.finish();
   }
 }
