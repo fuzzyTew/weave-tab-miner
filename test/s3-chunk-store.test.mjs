@@ -96,6 +96,25 @@ class S3ChunkStoreTest extends TestCase {
     this.report('packs that fill a run compact into it, and the spent packs are deleted', packsBefore === 2 && compacted === 1 && packsAfter === 0
       && (await compactedReader.loadSome(address, runFromPacks)).every(([end, chunk]) => Bytes.equal(chunk, chunkFor(end))), `${packsBefore} packs, then ${packsAfter}`);
 
+    // Saves at once each add a pack; directory PUTs finishing out of order must not leave an older directory on top.
+    const stored = new Map();
+    let putCount = 0;
+    const slowFirst = {
+      put: async (key, bytes) => {
+        const delay = key.endsWith('.json') ? (putCount++ === 0 ? 30 : 1) : 0; // the first directory write is the slowest
+        await new Promise((resolve) => setTimeout(resolve, delay));
+        stored.set(key, bytes);
+      },
+      get: async (key) => stored.get(key) ?? null,
+      list: async ({ prefix }) => ({ keys: [...stored.keys()].filter((key) => key.startsWith(prefix)), prefixes: [] }),
+      delete: async (key) => stored.delete(key),
+    };
+    const racing = new S3ChunkStore({ client: slowFirst, prefix: 'race/', runBuckets, packMinimum: 2 });
+    const batchesAtOnce = Array.from({ length: 6 }, (_, batch) => Array.from({ length: 3 }, (_, index) => HeldStorage.bucketEnd(16384 + (batch * 3 + index) * runBuckets)));
+    await Promise.all(batchesAtOnce.map((ends) => racing.writeChunks(address, ends.map((end) => [end, chunkFor(end)]))));
+    const finalDirectory = JSON.parse(new TextDecoder().decode(stored.get(`race/${address}/packs/main.json`)));
+    this.report('packs saved at once all end up in the directory, whatever order its writes land in', Object.keys(finalDirectory.packs).length === 6, `${Object.keys(finalDirectory.packs).length} of 6`);
+
     // Two writers at once, each its own index: a reader sees both writers' chunks.
     const hostA = new S3ChunkStore({ client, prefix: 'shared/', runBuckets, writerId: 'host-a' });
     const hostB = new S3ChunkStore({ client, prefix: 'shared/', runBuckets, writerId: 'host-b' });

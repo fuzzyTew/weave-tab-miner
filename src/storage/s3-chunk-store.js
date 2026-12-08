@@ -150,8 +150,27 @@ export class S3ChunkStore extends BucketedChunkStore {
     await this.writePackDirectory(address, this.writerId, directory);
   }
 
+  /**
+   * Writes a pack directory as it is now. Writes of one directory go one at a time, and one
+   * asked for while another is under way waits and writes the latest: saves running at once
+   * each add a pack, and two PUTs racing could leave the older on top, naming fewer packs.
+   * Resolves once a write that includes this call's state has landed.
+   */
   writePackDirectory(address, writer, directory) {
-    return this.client.put(this.key(address, `packs/${writer}.json`), new TextEncoder().encode(JSON.stringify(directory)));
+    this.directoryWrites ??= new Map(); // key -> { running, again }
+    const key = this.key(address, `packs/${writer}.json`);
+    const state = this.directoryWrites.get(key) ?? { running: null, again: null };
+    this.directoryWrites.set(key, state);
+    if (state.running) {
+      // One more write after the running one, shared by everyone asking meanwhile.
+      state.again ??= state.running.catch(() => {}).then(() => {
+        state.again = null;
+        return this.writePackDirectory(address, writer, directory);
+      });
+      return state.again;
+    }
+    state.running = this.client.put(key, new TextEncoder().encode(JSON.stringify(directory))).finally(() => { state.running = null; });
+    return state.running;
   }
 
   /** Where each packed bucket is, from every writer's pack directory (read once per address). */
