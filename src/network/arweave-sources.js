@@ -23,10 +23,12 @@ export class ArweaveSources {
    * Sources for filling a bucket: probes up to 256 nodes (asking those that answer for their
    * own peer lists when ar.io lists too few) and keeps up to 128, so fetching does not hang
    * on a few big gateways a network might block; each chunk is then asked of the nodes whose
-   * footprint records hold it (SourceHoldings).
+   * footprint records hold it (SourceHoldings). 128 probes at a time: half the nodes listed
+   * never answer and each waits out the 5 s timeout, so 32 at a time took about 45 s of a
+   * fill's start (Dec 7, NetworkLog); /info is small, so this is still gentle.
    */
   static forFill({ gateway, gatheredNodeUrls = [], log = () => {} }) {
-    return new ArweaveSources({ gateway, gatheredNodeUrls, log, peers: new PeerDirectory({ gateway, probeCount: 256, keepCount: 128, peerListHops: 8, log }) });
+    return new ArweaveSources({ gateway, gatheredNodeUrls, log, peers: new PeerDirectory({ gateway, probeCount: 256, keepCount: 128, peerListHops: 8, probeConcurrency: 128, log }) });
   }
 
   /**
