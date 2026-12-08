@@ -48,6 +48,12 @@ export class FillMachineScript {
    * `afterwards` (the hosts' own last step: Vast.ai's machines destroy themselves; Akash's
    * idle, since Akash restarts a container that exits). Output stays in /root/fill.log.
    */
+  // Builds the native packer, installing its tools if missing; a failure is said and the fill goes on.
+  static NATIVE_BUILD = 'echo "$(date -u +%T) building the native packer"; '
+    + '(command -v cmake && command -v g++ && test -e /usr/include/openssl/sha.h) >/dev/null || (apt-get update && apt-get install -y cmake g++ libssl-dev); '
+    + 'cmake -S native/weave-entropy -B native/weave-entropy/build -DCMAKE_BUILD_TYPE=Release && cmake --build native/weave-entropy/build -j "$(nproc)"; '
+    + 'echo "$(date -u +%T) native packer build ended with status $?"';
+
   static build({ repoUrl, ref, store, address, plan, job, maxHours, env, runBufferGib, afterwards, fetchConcurrency = 'auto', downloadCap = null }) {
     const quote = (value) => `'${String(value).replaceAll("'", "'\\''")}'`;
     const exports = Object.entries(env).map(([name, value]) => `export ${name}=${quote(value)}`).join('\n');
@@ -57,6 +63,8 @@ export class FillMachineScript {
       exports,
       'echo "$(date -u +%T) fill machine starting"',
       `git init /w && cd /w && git fetch --depth 1 ${quote(repoUrl)} ${quote(ref)} && git checkout FETCH_HEAD && git log -1 --format='code at %H' && export WEAVE_CODE_REVISION=$(git rev-parse HEAD)`,
+      // The native packer (one shared RandomX dataset with JIT for every core); if it cannot be built, the miner packs in WebAssembly and says so.
+      FillMachineScript.NATIVE_BUILD,
       `timeout ${Math.round(maxHours * 3600)} node apps/node/miner.mjs --address ${quote(address)} --partition ${plan.partition} --chunks ${plan.chunksPerMachine} --fill-only --fill-slices ${plan.machines} --fill-job ${job.jobId} --log-times --fetch-concurrency ${fetchConcurrency}${downloadCap ? ` --download-cap ${downloadCap}` : ''} --run-buffer ${runBufferGib} --store ${quote(store)} 2>&1 | tee /root/fill.log`,
       // The status stays in FILL_STATUS for the hosts' last step (a failed Vast.ai machine waits for its log to be read).
       'FILL_STATUS=${PIPESTATUS[0]}; echo "$(date -u +%T) fill ended with status $FILL_STATUS"',
