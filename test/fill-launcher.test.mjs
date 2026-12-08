@@ -163,6 +163,11 @@ class FillLauncherTest extends TestCase {
     this.report('a bucket filled before keeps its partition', again.partition === 3, again.why);
     const blocked = await FillLauncherCommand.choosePartition({ bucket: empty, prefix: 'weave/', currentBlock: async () => { throw new Error('no gateway succeeded\nGET x: TypeError: fetch failed'); }, knownWeaveSize: String(5n * 3_600_000_000_000n), random: () => 0.999, log: () => {} });
     this.report('when the current block cannot be read, a weave size known before still bounds the choice', blocked.partition === 2, blocked.why);
+    let surveyed = null;
+    const held = await FillLauncherCommand.choosePartition({ bucket: empty, prefix: 'weave/', currentBlock: weave, log: () => {}, survey: async (partitions) => { surveyed = partitions; return [{ partition: 5, holders: 9.5, covered: 1 }, { partition: 2, holders: 1, covered: 0.4 }]; } });
+    this.report('a new bucket with a survey gets the partition the nodes hold best, among the whole ones', held.partition === 5 && surveyed.length === 8 && /hold best/.test(held.why), held.why);
+    const failedSurvey = await FillLauncherCommand.choosePartition({ bucket: empty, prefix: 'weave/', currentBlock: weave, random: () => 0.999, log: () => {}, survey: async () => { throw new Error('no nodes answered'); } });
+    this.report('a survey that fails leaves the random choice', failedSurvey.partition === 7);
 
     // The page's account, opened by passphrase, fills in the bucket and keys, and keeps what was typed for next time.
     const backup = new AccountBackup({ iterations: 1000 }); // few rounds: the test is about the flow, not the strength

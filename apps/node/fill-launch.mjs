@@ -4,6 +4,9 @@ import { S3Client } from '../../src/storage/s3-client.js';
 import { ConsensusConstants } from '../../src/core/constants.js';
 import { ArweaveGateway } from '../../src/network/gateway.js';
 import { ArweaveSources } from '../../src/network/arweave-sources.js';
+import { PartitionSurvey } from '../../src/network/partition-survey.js';
+import { PeerDirectory } from '../../src/network/peers.js';
+import { SourceHoldings } from '../../src/network/source-holdings.js';
 import { VastClient } from './vast-client.mjs';
 import { FillThroughputModel } from './fill-throughput.mjs';
 import { SystemCertificates } from './system-certificates.mjs';
@@ -574,11 +577,12 @@ export class FillLauncherCommand {
 
   /**
    * The partition to fill when none is given: the one this bucket's earlier fills used (its
-   * fill reports name it), so launches add to one partition rather than scattering; else a
+   * fill reports name it), so launches add to one partition rather than scattering; else,
+   * with `survey` (partitions → PartitionSurvey scores, best first), the best held; else a
    * random whole one, below the newest `recentPartitionsSkipped` (the newest is still
    * growing, and mining reads only below the partition upper bound, which trails the weave).
    */
-  static async choosePartition({ bucket, prefix, currentBlock, knownWeaveSize = null, random = Math.random, recentPartitionsSkipped = 2, log = console.log }) {
+  static async choosePartition({ bucket, prefix, currentBlock, knownWeaveSize = null, random = Math.random, recentPartitionsSkipped = 2, survey = null, log = console.log }) {
     const listed = async (folder) => (await bucket.list({ prefix: `${prefix}${folder}` }).catch(() => ({ keys: [] }))).keys;
     const keys = [...(await listed(FillJob.FOLDER)), ...(await listed('fill-reports/'))].filter((key) => key.endsWith('.json') && !key.endsWith('.progress.json') && !key.includes('/claims/')).sort().reverse();
     for (const key of keys) {
@@ -598,6 +602,16 @@ export class FillLauncherCommand {
     }
     const wholePartitions = Number(weaveSize / ConsensusConstants.PARTITION_SIZE) - recentPartitionsSkipped;
     if (wholePartitions < 1) throw new Error('the weave is too small to pick a partition from');
+    // The partition the reachable nodes hold best (PartitionSurvey): mining power is in how many chunks are held, not which, so a well-held one fills fastest for the same worth.
+    if (survey) {
+      try {
+        const scores = await survey(Array.from({ length: wholePartitions }, (_, partition) => partition));
+        log(`nodes' holdings, best partitions: ${scores.slice(0, 5).map((score) => `${score.partition} (${score.holders.toFixed(1)} holders a chunk, ${(score.covered * 100).toFixed(0)}% covered)`).join(', ')}`);
+        if (scores[0]?.holders > 0) return { partition: scores[0].partition, why: `the one the nodes asked hold best (${scores[0].holders.toFixed(1)} holders a chunk)` };
+      } catch (error) {
+        log(`the nodes' holdings could not be surveyed (${error.message.split('\n')[0]}); choosing at random`);
+      }
+    }
     return { partition: Math.floor(random() * wholePartitions), why: `chosen at random among partitions 0 to ${wholePartitions - 1}` };
   }
 
@@ -750,7 +764,13 @@ export class FillLauncherCommand {
       }
       if (options.partition === null) {
         const sample = JSON.parse(await readFile(new URL('../../data/sample-block.json', import.meta.url), 'utf8'));
-        const { partition, why } = await FillLauncherCommand.choosePartition({ bucket, prefix, currentBlock: () => sources.request((gateway) => gateway.currentBlock()), knownWeaveSize: sample.weave_size });
+        const survey = async (partitions) => {
+          const nodeUrls = await new PeerDirectory({ gateway: sources.gateway, probeCount: 256, keepCount: 128, peerListHops: 8 }).discover();
+          console.log(`surveying ${partitions.length} partitions' holdings across ${nodeUrls.length} nodes`);
+          const holdings = new SourceHoldings({ fetchJson: (url, { timeoutMs }) => sources.gateway.fetchJson(url, timeoutMs), keepFootprints: 2 * partitions.length });
+          return new PartitionSurvey({ holdings, nodeUrls }).survey(partitions);
+        };
+        const { partition, why } = await FillLauncherCommand.choosePartition({ bucket, prefix, currentBlock: () => sources.request((gateway) => gateway.currentBlock()), knownWeaveSize: sample.weave_size, survey });
         options.partition = String(partition);
         console.log(`partition ${partition}: ${why} (give --partition to choose)`);
       }
