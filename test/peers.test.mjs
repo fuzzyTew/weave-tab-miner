@@ -59,6 +59,19 @@ class PeersTest extends TestCase {
     this.report('a validly signed message from an outsider is dropped', heard.length === 1 && /not a member/.test(meshes[1].rejected.at(-1)?.reason));
     outsider.close();
 
+    // A sealed message then a broadcast, sent at once: they arrive in the order sent, though the sealed one waits to be decrypted.
+    const ordered = [];
+    meshes[2].onMessage(({ message }) => ordered.push(message.step));
+    // Opening a seal made slow (a busy device): without ordering, the broadcast behind it would be handed on first.
+    const open = meshes[2].open.bind(meshes[2]);
+    meshes[2].open = async (from, sealed) => { await new Promise((resolve) => setTimeout(resolve, 30)); return open(from, sealed); };
+    meshes[0].send(ids[2], { step: 'sealed first' });
+    meshes[0].send(null, { step: 'broadcast second' });
+    await PeersTest.settle();
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    this.report('one sender\'s messages are handed on in the order sent, sealed or not', ordered.join() === 'sealed first,broadcast second', ordered.join());
+
+
     await this.relayThroughFirewall();
     await this.fallBackToRelay();
 
@@ -71,6 +84,13 @@ class PeersTest extends TestCase {
     muxes[1].transport('run/early', ids).onMessage((message) => got.push(message));
     await PeersTest.settle();
     this.report('a channel opened late still gets what was sent before, numbered as sent', got.length === 1 && got[0].from === 0 && got[0].to === 1 && got[0].payload.round === 1);
+    // Opened, but its handler set up later (a signer preparing its protocol in a worker): what arrives meanwhile is kept for it.
+    const openedFirst = muxes[1].transport('run/listening-late', ids);
+    muxes[0].transport('run/listening-late', ids).send({ to: 1, payload: { round: 2 } });
+    await PeersTest.settle();
+    const gotLate = [];
+    openedFirst.onMessage((message) => gotLate.push(message));
+    this.report('a message arriving before the channel\'s handler is listening is kept for it', gotLate.length === 1 && gotLate[0].payload.round === 2);
 
     await this.signOverChannels({ ids, muxes });
     this.finish();
