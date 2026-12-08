@@ -56,7 +56,7 @@
 // --medium plans reads for that kind of drive (StorageMedium presets, positions in weave
 // order as the store keeps them); without it, read times are measured as mining goes.
 import { readFileSync } from 'node:fs';
-import { availableParallelism, homedir, hostname } from 'node:os';
+import { availableParallelism, freemem, homedir, hostname } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Bytes } from '../../src/core/bytes.js';
@@ -280,9 +280,14 @@ class ServerMiner {
     this.entropySpill = entropySpill;
     this.gateway.packingAffinity.addressesPerFootprint = Math.max(1, Math.floor((entropyCacheEntries + diskEntries) / 32) - 1);
     console.log(`keeping ${entropyCacheEntries} entropies in memory (${(entropyCacheEntries / 128).toFixed(1)} GiB) and ${diskEntries} on disk (${(diskEntries / 128).toFixed(1)} GiB): up to ${this.gateway.packingAffinity.addressesPerFootprint} node packing(s) a footprint`);
+    // Saves at once, from the memory free (each holds a batch, 32 MiB): far from the bucket a single upload ran at
+    // about 1 MB/s (Korea to B2's us-east, Dec 7), so four at once held the whole fill to under 4 MB/s, fetching idle.
+    const saveConcurrency = ChunkFiller.saveConcurrencyFor(freemem());
+    console.log(`saving up to ${saveConcurrency} batches at once`);
     const filler = new ChunkFiller({
       entropyCacheEntries,
       entropySpill,
+      saveConcurrency,
       pacer: this.fetchPacer,
       knownHoles: this.weaveHoles ?? null,
       onProgress: (progress) => { this.fetchProgress = progress; },

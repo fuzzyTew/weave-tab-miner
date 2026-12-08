@@ -193,6 +193,8 @@ class ChunkFillerTest extends TestCase {
     fetchedEnds.length = 0;
     await refiller().fill({ partitionNumber, partitionUpperBound, wanted: 10, randomFraction: 0 });
     this.report('a fill run again from the same start skips the chunks it holds', [...again.heldEndsInPartition(partitionNumber)].length === 20 && fetchedEnds.every((end) => !firstRun.has(String(end))), `${[...again.heldEndsInPartition(partitionNumber)].length} held, ${fetchedEnds.length} fetched, all new`);
+    const fromMemory = [14e9, 1.4e9, 0.2e9].map((free) => ChunkFiller.saveConcurrencyFor(free));
+    this.report('saves at once follow free memory, within bounds', fromMemory.join() === '32,10,4', fromMemory.join());
     this.finish();
   }
 }

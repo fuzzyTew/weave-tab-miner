@@ -53,6 +53,17 @@ export class ChunkFiller {
     this.entropySource = new EntropyCache({ source: entropySource, maxEntries: entropyCacheEntries, spill: entropySpill });
   }
 
+  /**
+   * How many batches a fill may save at once: a quarter of `freeBytes` in batches of
+   * `batchBytes` (BATCH_SIZE chunks), between `fewest` and `most`. Far from the bucket one
+   * upload runs slowly (about 1 MB/s from Korea to B2's us-east, Dec 7), so a few at once
+   * held a fill to the bucket's pace with fetching idle; the bucket's own request limits
+   * are far above `most`.
+   */
+  static saveConcurrencyFor(freeBytes, { batchBytes = ChunkFiller.BATCH_SIZE * ConsensusConstants.DATA_CHUNK_SIZE, fewest = 4, most = 32 } = {}) {
+    return Math.max(fewest, Math.min(most, Math.floor(freeBytes / 4 / batchBytes)));
+  }
+
   /** Requests at once: enough to hide each request's latency, few enough to be polite. */
   static CONCURRENCY = 6;
   /** Chunks packed and saved together (32 MiB), so a long fetch never holds it all in memory. */
