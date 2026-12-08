@@ -69,10 +69,13 @@ export class S3ChunkStore extends BucketedChunkStore {
   async readAllIndexPages(address) {
     const { keys } = await this.client.list({ prefix: this.key(address, 'index/') });
     const joined = { chunkPages: new Map(), runPages: new Map() };
-    for (const key of keys) {
+    // Every writer's pages, `concurrency` reads at once: one fill a writer, so a bucket filled many times has many (19 s one at a time, Dec 8).
+    const pageKeys = keys.filter((key) => /\/index\/(?:[A-Za-z0-9_-]+\/)?(run-)?page-(\d+)\.bits$/.test(key));
+    const read = new Map();
+    await this.forEach(pageKeys, async (key) => read.set(key, await this.client.get(key)));
+    for (const key of pageKeys) {
       const match = /\/index\/(?:[A-Za-z0-9_-]+\/)?(run-)?page-(\d+)\.bits$/.exec(key);
-      if (!match) continue;
-      const bytes = await this.client.get(key);
+      const bytes = read.get(key);
       if (!bytes) continue;
       const pages = match[1] ? joined.runPages : joined.chunkPages;
       const page = Number(match[2]);
@@ -179,9 +182,12 @@ export class S3ChunkStore extends BucketedChunkStore {
       this.packIndexes.set(address, (async () => {
         const index = { located: new Map(), directories: new Map() };
         const { keys } = await this.client.list({ prefix: this.key(address, 'packs/'), delimiter: '/' });
-        for (const key of keys) {
-          const writer = /\/packs\/([A-Za-z0-9_-]+)\.json$/.exec(key)?.[1];
-          const bytes = writer && await this.client.get(key);
+        const directoryKeys = keys.filter((key) => /\/packs\/[A-Za-z0-9_-]+\.json$/.test(key));
+        const read = new Map();
+        await this.forEach(directoryKeys, async (key) => read.set(key, await this.client.get(key)));
+        for (const key of directoryKeys) {
+          const writer = /\/packs\/([A-Za-z0-9_-]+)\.json$/.exec(key)[1];
+          const bytes = read.get(key);
           if (!bytes) continue;
           const directory = JSON.parse(new TextDecoder().decode(bytes));
           index.directories.set(writer, directory);
