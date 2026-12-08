@@ -25,7 +25,11 @@ export class ProtocolDriver {
     this.workMs = 0; // work since the last rest
     this.inbox = [];
     this.wake = null; // resolves the wait for a message, while one is waited for
+    // What went each way, for the error when a run stalls: which party fell silent, and after how many messages.
+    this.sent = 0;
+    this.receivedFrom = {};
     transport.onMessage((message) => {
+      this.receivedFrom[message.from] = (this.receivedFrom[message.from] ?? 0) + 1;
       this.inbox.push(message);
       this.wake?.();
     });
@@ -48,7 +52,10 @@ export class ProtocolDriver {
         if (step.error) throw new Error(`threshold protocol failed: ${step.error}`);
         if ('output' in step) return step.output;
         if (step.yield) await this.rest();
-        else if (step.send) this.transport.send(step.send);
+        else if (step.send) {
+          this.sent++;
+          this.transport.send(step.send);
+        }
         else await this.machine.receive(await this.nextMessage());
       }
     } finally {
@@ -72,7 +79,7 @@ export class ProtocolDriver {
       clearTimeout(timer); // else a finished run keeps its process alive until the timeout
       this.wake = null;
       this.signal?.throwIfAborted();
-      if (!arrived && !this.inbox.length) throw new Error(`threshold protocol stalled: no message for ${this.timeoutMs / 1000} s`);
+      if (!arrived && !this.inbox.length) throw new Error(`threshold protocol stalled: no message for ${this.timeoutMs / 1000} s (this party sent ${this.sent}; received ${JSON.stringify(this.receivedFrom)} by sender)`);
     }
     return this.inbox.shift();
   }
