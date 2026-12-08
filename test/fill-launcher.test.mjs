@@ -249,18 +249,20 @@ class FillLauncherTest extends TestCase {
     await vast.check();
     this.report('a failed machine\'s log is shown, and the machine destroyed', failedLines.some((line) => line.includes('[instance 42] fatal: could not read')) && destroyed.join() === '42', failedLines.join(' | '));
     // A bucket that refuses writes is found before renting.
-    const fullBucket = { put: async () => { throw new Error('S3 PUT x: 403 storage cap exceeded (the account\'s storage cap is reached: delete files…)'); }, delete: async () => {} };
+    const fullBucket = { put: async () => { throw new Error('S3 PUT x: 403 <?xml version="1.0"?>\n<Error>\n<Code>AccessDenied</Code>\n<Message>Cannot upload files, storage cap exceeded.</Message>\n</Error>'); }, delete: async () => {} };
     const writeRefusal = await FillLauncherCommand.checkWritable(fullBucket, 'weave/').then(() => 'took it', (error) => error.message);
     const writable = [];
     await FillLauncherCommand.checkWritable({ put: async (key) => writable.push(`put ${key.split('/').at(-1).split('-').slice(0, 2).join('-')}`), delete: async () => writable.push('delete') }, 'weave/');
     this.report('a bucket that refuses writes stops the launcher before renting, with the reason; one that takes them is left clean', /nothing is rented: .*storage cap/.test(writeRefusal) && writable.join() === 'put write-check,delete', `${writeRefusal} | ${writable.join()}`);
 
     const cleared = [];
-    const clearing = { deleteEverything: async ({ onProgress }) => { cleared.push('all'); onProgress(1, 1); return { objects: 1, bytes: 2e9 }; } };
+    const clearing = { deleteEverything: async ({ prefix, onProgress }) => { cleared.push(prefix || 'all'); onProgress(1, 1); return { objects: 1, bytes: 2e9 }; } };
     const unconfirmed = await FillLauncherCommand.clearBucket(clearing, 'b', { confirmed: false, log: () => {} });
     const said = [];
     await FillLauncherCommand.clearBucket(clearing, 'b', { confirmed: true, log: (line) => said.push(line) });
-    this.report('--clear-bucket deletes only after a yes, and says how much went', unconfirmed === null && cleared.length === 1 && /2\.00 GB/.test(said.at(-1)), said.at(-1));
+    await FillLauncherCommand.clearBucket(clearing, 'b', { confirmed: true, prefix: 'test-fills/', log: () => {} });
+    this.report('with --folder it clears only that folder', cleared.join() === 'all,test-fills/', cleared.join());
+    this.report('--clear-bucket deletes only after a yes, and says how much went', unconfirmed === null && cleared.length === 2 && /2\.00 GB/.test(said.at(-1)), said.at(-1));
     const openedStore = FillLauncherCommand.openBucket('s3://b/weave', { AWS_ACCESS_KEY_ID: 'i', AWS_SECRET_ACCESS_KEY: 's', WEAVE_S3_ENDPOINT: 'https://s3.us-east-005.backblazeb2.com' });
     this.report('--folder keeps the bucket and replaces the folder', FillLauncherCommand.storeInFolder('s3://b/weave', '/test-fills/') === 's3://b/test-fills');
     this.report('a store opens as its bucket and a prefix ending in /', openedStore.bucketName === 'b' && openedStore.prefix === 'weave/' && openedStore.bucketEnv.WEAVE_S3_REGION === 'us-east-005');

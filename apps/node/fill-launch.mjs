@@ -646,20 +646,22 @@ export class FillLauncherCommand {
 
   /**
    * --clear-bucket: deletes every version of everything in the bucket (all prefixes, the
-   * store's and any others such as a speed test's), freeing its storage; only when
-   * `confirmed`. Says how much went.
+   * store's and any others such as a speed test's), or with --folder only under `prefix`,
+   * freeing its storage; only when `confirmed`. Says how much went.
    */
-  static async clearBucket(bucket, bucketName, { confirmed, log = console.log, every = 500 }) {
+  static async clearBucket(bucket, bucketName, { confirmed, prefix = '', log = console.log, every = 500 }) {
     if (!confirmed) {
       log('Nothing deleted.');
       return null;
     }
-    log(`listing every version in bucket ${bucketName}`);
+    const where = prefix ? `${prefix} in bucket ${bucketName}` : `bucket ${bucketName}`;
+    log(`listing every version in ${where}`);
     const removed = await bucket.deleteEverything({
+      prefix,
       onProgress: (done, total) => { if (done % every === 0 || done === total) log(`deleted ${done} of ${total}`); },
       onSlowDown: (waitMs, allowed) => log(`the bucket asked to slow down: waiting ${waitMs / 1000} s, then ${allowed} at once`),
     });
-    log(`deleted ${removed.objects} object version(s), ${(removed.bytes / 1e9).toFixed(2)} GB, from bucket ${bucketName}`);
+    log(`deleted ${removed.objects} object version(s), ${(removed.bytes / 1e9).toFixed(2)} GB, from ${where}`);
     return removed;
   }
 
@@ -670,7 +672,9 @@ export class FillLauncherCommand {
       await bucket.put(key, new TextEncoder().encode('a launcher checking it can write here'));
       await bucket.delete(key);
     } catch (error) {
-      throw new Error(`the bucket does not take writes, so nothing is rented: ${error.message.split('\n')[0]}`);
+      // S3's reason is in the XML body's <Message>, past the first line.
+      const reason = /<Message>([^<]*)<\/Message>/.exec(error.message)?.[1];
+      throw new Error(`the bucket does not take writes, so nothing is rented: ${error.message.split('\n')[0]}${reason ? ` ${reason}` : ''}`);
     }
   }
 
@@ -739,7 +743,9 @@ export class FillLauncherCommand {
       if (options.folder) options.store = FillLauncherCommand.storeInFolder(options.store, options.folder);
       const { bucket, bucketName, prefix, bucketEnv } = FillLauncherCommand.openBucket(options.store, env);
       if (options.clearBucket) {
-        await FillLauncherCommand.clearBucket(bucket, bucketName, { confirmed: options.yes || (prompt.interactive && await prompt.confirm(`Delete everything in bucket ${bucketName}, every version, for good?`)) });
+        // With --folder, only that folder; else the whole bucket.
+        const clearPrefix = options.folder ? prefix : '';
+        await FillLauncherCommand.clearBucket(bucket, bucketName, { prefix: clearPrefix, confirmed: options.yes || (prompt.interactive && await prompt.confirm(`Delete everything in ${clearPrefix || `bucket ${bucketName}`}, every version, for good?`)) });
         return;
       }
       if (options.partition === null) {

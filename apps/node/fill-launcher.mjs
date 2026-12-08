@@ -13,7 +13,8 @@
 // --folder puts the fill in another folder of the store's bucket (the Test fill workflow uses
 // test-fills, so a lifecycle rule there can clear tests without touching the main store).
 // --clear-bucket deletes every version of everything in the store's bucket (all of it, not just
-// the store's prefix), after a yes or --yes, so B2's storage cap has room again.
+// the store's prefix; with --folder, only that folder), after a yes or --yes, so B2's storage
+// cap has room again.
 // --make-launcher-account opens your account, then makes and publishes a launcher-only one (the
 // bucket in use, its keys, the Vast.ai key; no member key or key shares) under a new random
 // passphrase, shown once: as the secret WEAVE_LAUNCHER_PASSPHRASE it lets the Test fill workflow
