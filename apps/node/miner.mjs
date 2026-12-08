@@ -5,7 +5,7 @@
 //                       [--vdf server|local|replay] [--sample data/sample-block.json]
 //                       [--stub-randomx] [--test-ease 1000000000] [--aim-at-held]
 //                       [--store /path/to/folder | s3://bucket/prefix]... [--run-buffer GiB] [--medium nvme|hard-drive|usb-flash|disc-library]
-//                       [--fill-only] [--fill-start 0.25 | --fill-slices 8 --fill-job <id>] [--log-times] [--fetch-concurrency auto|32] [--most-fetches 256] [--download-cap MB/s] [--progress-seconds 30] [--pack-threads auto|4] [--entropy-cache auto|160] [--entropy-disk auto|0]
+//                       [--fill-only] [--fill-start 0.25 | --fill-slices 8 --fill-job <id>] [--log-times] [--fetch-concurrency auto|32] [--most-fetches 256] [--download-cap MB/s] [--progress-seconds 30] [--pack-threads auto|4] [--entropy-cache auto|160] [--entropy-disk auto|0] [--native-entropy auto|off|<path>]
 //
 // --keyfile is an Arweave wallet (JWK JSON): it mines for the wallet's address and, with live
 // VDF steps and no test options, turns each solution into a block, signs it and posts it to
@@ -56,7 +56,7 @@
 // --medium plans reads for that kind of drive (StorageMedium presets, positions in weave
 // order as the store keeps them); without it, read times are measured as mining goes.
 import { readFileSync } from 'node:fs';
-import { homedir, hostname } from 'node:os';
+import { availableParallelism, homedir, hostname } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Bytes } from '../../src/core/bytes.js';
@@ -65,6 +65,7 @@ import { SliceClaims } from '../../src/storage/slice-claims.js';
 import { FillJob } from '../../src/storage/fill-job.js';
 import { DiskEntropyStore } from './disk-entropy-store.mjs';
 import { NetworkLog } from './network-log.mjs';
+import { EntropyHostWithFallback, NativeEntropyHost } from './native-entropy.mjs';
 import { NodeRandomxPool } from './node-web-worker.mjs';
 import { WeaveHoles } from '../../src/storage/weave-holes.js';
 import { ChunkFetcher } from '../../src/network/chunk-fetcher.js';
@@ -103,7 +104,7 @@ class CommandLineOptions {
   /**
    * `--name value` pairs and bare `--flag`s, with defaults.
    */
-  static DEFAULTS = { partition: null, chunks: '8', vdf: 'server', sample: null, testEase: '1', aimAtHeld: false, stubRandomx: false, address: null, keyfile: null, localnet: null, readBudget: null, state: join(homedir(), '.weave-tab-miner'), store: [], medium: null, runBuffer: '0', fillOnly: false, fillStart: null, fillSlices: null, fetchConcurrency: null, downloadCap: null, fillJob: null, logTimes: false, progressSeconds: '30', packThreads: 'auto', mostFetches: '256', entropyCache: 'auto', entropyDisk: 'auto' };
+  static DEFAULTS = { partition: null, chunks: '8', vdf: 'server', sample: null, testEase: '1', aimAtHeld: false, stubRandomx: false, address: null, keyfile: null, localnet: null, readBudget: null, state: join(homedir(), '.weave-tab-miner'), store: [], medium: null, runBuffer: '0', fillOnly: false, fillStart: null, fillSlices: null, fetchConcurrency: null, downloadCap: null, fillJob: null, logTimes: false, progressSeconds: '30', packThreads: 'auto', mostFetches: '256', entropyCache: 'auto', entropyDisk: 'auto', nativeEntropy: 'auto' };
 
   static parse(argv) {
     const options = CommandLine.parse(argv, CommandLineOptions.DEFAULTS);
@@ -185,11 +186,17 @@ class ServerMiner {
       this.entropySource = new StubEntropySource();
     } else {
       // RandomX in threads, one per core but one: packing uses the machine, and the main thread stays free to fetch and save (a direct host blocked it for each batch's seconds of entropy).
-      const host = NodeRandomxPool.create({ threads: options.packThreads });
-      this.randomxHost = host;
-      console.log(`packing in ${host.parallelism} RandomX thread(s) (${NodeRandomxPool.machineSummary()})`);
+      // A fill packs with the native packer when it is built (one shared dataset with JIT for every core), else in these threads.
+      const nativeBinary = options.nativeEntropy === 'auto' ? NativeEntropyHost.DEFAULT_BINARY : options.nativeEntropy;
+      const useNative = options.fillOnly && options.nativeEntropy !== 'off' && NativeEntropyHost.available(nativeBinary);
+      const host = NodeRandomxPool.create({ threads: useNative ? 1 : options.packThreads });
+      this.randomxHost = useNative
+        ? new EntropyHostWithFallback({ threads: availableParallelism(), start: () => NativeEntropyHost.start({ binary: nativeBinary, threads: availableParallelism(), log: (line) => console.log(line) }), fallback: () => NodeRandomxPool.create({ threads: options.packThreads }), log: (line) => console.log(line) })
+        : host;
+      console.log(useNative ? `packing with native RandomX from ${nativeBinary} (${NodeRandomxPool.machineSummary()})` : `packing in ${host.parallelism} RandomX thread(s) (${NodeRandomxPool.machineSummary()})`);
+      this.packingNatively = useNative;
       this.h0Hasher = new RandomxH0Hasher(host);
-      this.entropySource = new RandomxSquaredEntropySource(host);
+      this.entropySource = new RandomxSquaredEntropySource(this.randomxHost);
     }
   }
 
@@ -263,7 +270,8 @@ class ServerMiner {
     // Entropies kept, from the memory the packing threads leave (8 MiB each): ours (32 a footprint) and 32 for each
     // node address unpacked from, so the node packings allowed per footprint follow from it (PackingAffinity).
     const entropyCacheEntries = this.options.entropyCache === 'auto'
-      ? NodeRandomxPool.autoEntropyCache(this.randomxHost?.parallelism ?? 1)
+      // Native packing keeps its threads in one shared dataset (about 2.5 GiB) rather than 640 MiB each.
+      ? (this.packingNatively ? NodeRandomxPool.autoEntropyCache(1, 2 * 2 ** 30 + NativeEntropyHost.FULL_MEMORY_BYTES) : NodeRandomxPool.autoEntropyCache(this.randomxHost?.parallelism ?? 1))
       : Number(this.options.entropyCache);
     // More on disk (DiskEntropyStore), as many as its free space allows: read back in hundredths of a second, not recomputed in seconds.
     const entropyDirectory = join(this.options.state, 'entropies');
@@ -330,7 +338,7 @@ class ServerMiner {
     const started = performance.now();
     const { held } = await filler.fill({ partitionNumber: this.partitionNumber, partitionUpperBound: this.session.partitionUpperBound, wanted, randomFraction }).finally(() => clearInterval(this.progressTimer));
     await this.weaveHoles?.save().catch((error) => console.error(`warn: holes not saved: ${error.message}`));
-    this.fillSummary = { chunks: held, seconds: (performance.now() - started) / 1000, packSeconds: this.packSeconds ?? 0, randomFraction, partition: this.partitionNumber, code: process.env.WEAVE_CODE_REVISION ?? null, packThreads: this.randomxHost?.parallelism ?? null, peakFetchBytesPerSecond: this.peakFetchBytesPerSecond ?? null, machine: NodeRandomxPool.machineSummary(), fetchConcurrency: `${fetchConcurrency}, ended at ${this.fetchPacer.concurrency}`, sources: this.gateway.chunkSources.summary(), entropies: this.entropySummary?.() ?? null };
+    this.fillSummary = { chunks: held, seconds: (performance.now() - started) / 1000, packSeconds: this.packSeconds ?? 0, randomFraction, partition: this.partitionNumber, code: process.env.WEAVE_CODE_REVISION ?? null, packThreads: this.randomxHost?.parallelism ?? null, packer: this.randomxHost?.host?.mode ? `native, ${this.randomxHost.host.mode}` : 'WebAssembly', peakFetchBytesPerSecond: this.peakFetchBytesPerSecond ?? null, machine: NodeRandomxPool.machineSummary(), fetchConcurrency: `${fetchConcurrency}, ended at ${this.fetchPacer.concurrency}`, sources: this.gateway.chunkSources.summary(), entropies: this.entropySummary?.() ?? null };
   }
 
   /**
