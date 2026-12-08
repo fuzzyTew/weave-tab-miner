@@ -183,6 +183,8 @@ limited to this one bucket. 4000 chunks is about 1 GB, inside B2's free 10 GB.
 | Dec 8, 02:49 | 19 cores, native, 32 saves | 185 | 49 s | fetching idle while each batch packed and queued its save |
 | Dec 8, 02:59 | 19 cores, native, fetch ahead | 171 | 53 s | 30 s at the start asking positions no node has (now remembered) |
 | Dec 8, 03:14 | 23 cores, native | 183 | 58 s | one node serving 99.7% (its answers slowing with load) |
+| Dec 8, 07:45 | 13 cores, native, spread | 213 | 137 s | 11,936 entropies: unpacking from 13 nodes' packings |
+| Dec 8, 08:17 | 19 cores, native, 3 packings | 140 | 54 s | 3 nodes, 3,456 entropies; uploads 8.6 MB/s |
 
 The network log of each fill (NetworkLog; the launcher prints it as the fill ends) is what
 found each of these: requests in flight over time, time waiting by kind of request, the

@@ -141,8 +141,9 @@ A malicious node could feed the page a fake block, wrong chunks, wrong VDF steps
 
 #### Peers
 - [x] Ask several gateways for peer lists, not one (PeerDirectory, `peerListGateways`).
-- [ ] Drop peers whose `/info` height or current block disagrees with the majority. Height
-      done (more than `heightTolerance` blocks from the median); the current block not yet.
+- [x] Drop peers whose `/info` height or current block disagrees with the majority: more
+      than `heightTolerance` blocks from the median, or at the median height naming another
+      current block than most (PeerDirectory.agreeingOnHeight).
 - [x] Rate-limit and cap how many peers are probed, so a peer list cannot make the page
       flood the network (`probeCount`, `probeConcurrency`).
 
