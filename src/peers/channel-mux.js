@@ -56,10 +56,17 @@ export class ChannelMux {
 }
 
 export class ChannelTransport {
-  /** One channel of a ChannelMux, as a numbered transport. */
+  /**
+   * One channel of a ChannelMux, as a numbered transport. Messages that arrive before a
+   * handler is listening are kept and handed to the first one: a signer opens its run's
+   * channel, then sets up its protocol machine (in a worker, taking a while) before it
+   * listens, and a message arriving meanwhile was lost (the pool-signing test stalled in
+   * about one run in three, each party one message short).
+   */
   constructor(mux, channel, members) {
     Object.assign(this, { mux, channel, members });
     this.handlers = [];
+    this.waiting = []; // messages that came before any handler
   }
 
   send({ to, payload }) {
@@ -77,11 +84,19 @@ export class ChannelTransport {
   deliver(fromMemberId, message) {
     const from = this.members.indexOf(fromMemberId);
     if (from < 0) return; // not a party to this channel
-    this.handlers.forEach((handler) => handler({ from, to: message.to === null ? null : this.members.indexOf(message.to), payload: message.payload }));
+    const delivered = { from, to: message.to === null ? null : this.members.indexOf(message.to), payload: message.payload };
+    if (!this.handlers.length) {
+      this.waiting.push(delivered);
+      return;
+    }
+    this.handlers.forEach((handler) => handler(delivered));
   }
 
   onMessage(handler) {
     this.handlers.push(handler);
+    const waiting = this.waiting;
+    this.waiting = [];
+    waiting.forEach((delivered) => handler(delivered));
   }
 
   close() {
