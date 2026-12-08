@@ -98,8 +98,14 @@ export class ArweaveGateway {
     const trustedHolder = (url) => holders.includes(url) && (!sourceRecord || sourceRecord.score(url) >= SourceRecord.UNTRIED_SCORE);
     const rankedSet = new Set(ranked);
     const later = new Set(deferred);
-    // Holders first in the order given, then the rest by rank, then the deferred.
-    const first = holders.filter((url) => rankedSet.has(url) && trustedHolder(url));
+    // Holders first, then the rest by rank, then the deferred. Among the holders, the less loaded first
+    // (SourceRecord.loadedScore; equals keep the order given): one node served 99.7% of a Dec 8 fill
+    // while others held the same chunks, and its answers slowed as more was asked of it.
+    const loaded = (url) => sourceRecord?.loadedScore(url) ?? 0;
+    const first = holders.filter((url) => rankedSet.has(url) && trustedHolder(url))
+      .map((url, index) => ({ url, index, load: loaded(url) }))
+      .sort((left, right) => right.load - left.load || left.index - right.index)
+      .map(({ url }) => url);
     const ordered = [...first, ...ranked.filter((url) => !first.includes(url) && !later.has(url)), ...deferred.filter((url) => rankedSet.has(url))];
     const gatewayUrls = ordered.slice(0, firstGatewayOnly ? 1 : maxSources);
     const lackedBy = []; // sources that answered 4xx for this request

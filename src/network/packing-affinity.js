@@ -9,9 +9,11 @@ export class PackingAffinity {
    * needed their own 32: a fill over 128 nodes packed at 46–58 s a batch, against 6–14 s
    * over three (Dec 7). So each footprint keeps a few warm addresses (at most
    * `addressesPerFootprint`, which the entropy cache must hold besides our own 32): holders
-   * with a warm address are asked first; while there is room, the rest of the holders by
-   * how many of them share an address; once full, other holders come after the gateways,
-   * whose unpacked chunks cost nothing to undo. Gateways are never deferred.
+   * with a warm address are asked first, then holders of as many new addresses as there is
+   * room for, those most holders share first (the gateway spreads requests among the ones
+   * asked first by load, so offering more would warm more than the limit); the other holders
+   * come after the gateways, whose unpacked chunks cost nothing to undo. Gateways are never
+   * deferred.
    *
    * served(nodeUrl, footprintKey, packing) learns each node's address from its replies
    * ("replica_2_9_<address>"; an unpacked reply warms nothing). `keepFootprints` footprints
@@ -55,6 +57,19 @@ export class PackingAffinity {
       if (address) count.set(address, (count.get(address) ?? 0) + 1);
     }
     const weight = (url) => count.get(this.addressOf.get(url)) ?? 0;
-    return { first: [...warmFirst, ...others.sort((left, right) => weight(right) - weight(left))], deferred: [] };
+    // Only as many new addresses as there is room for go first: requests are spread among the
+    // holders asked first (by load), so offering every holder would warm more than the limit.
+    const room = this.addressesPerFootprint - warm.size;
+    const picked = new Set();
+    const first = [...warmFirst];
+    const deferred = [];
+    for (const url of others.sort((left, right) => weight(right) - weight(left))) {
+      const address = this.addressOf.get(url) ?? url; // an unknown address counts as its own
+      if (picked.has(address) || picked.size < room) {
+        picked.add(address);
+        first.push(url);
+      } else deferred.push(url);
+    }
+    return { first, deferred };
   }
 }

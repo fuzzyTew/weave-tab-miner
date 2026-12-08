@@ -21,7 +21,8 @@ class PackingAffinityTest extends TestCase {
     affinity.addressOf.set('http://b2', PackingAffinityTest.address(1));
     affinity.addressOf.set('http://c1', PackingAffinityTest.address(2));
     const room = affinity.order(['http://c1', 'http://x', 'http://b1', 'http://a1', 'http://b2'], 'f');
-    this.report('warm address first, then addresses shared by more holders, unknown last', room.first.join() === 'http://a1,http://b1,http://b2,http://c1,http://x' && room.deferred.length === 0, room.first.join());
+    // Room for one more address (2 allowed, 1 warm): the one most holders share; the others wait behind the gateways.
+    this.report('warm address first, then as many new ones as there is room for, the most shared first', room.first.join() === 'http://a1,http://b1,http://b2' && room.deferred.join() === 'http://c1,http://x', JSON.stringify(room));
     affinity.served('http://b1', 'f', `replica_2_9_${PackingAffinityTest.address(1)}`);
     const full = affinity.order(['http://c1', 'http://b2', 'http://a1'], 'f');
     this.report('once the warm addresses are full, other holders wait behind the gateways', full.first.join() === 'http://b2,http://a1' && full.deferred.join() === 'http://c1', JSON.stringify(full));
