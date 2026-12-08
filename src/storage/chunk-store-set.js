@@ -103,6 +103,8 @@ export class ChunkStoreSet {
         saved = await place.store.save(address, taken);
       } catch (error) {
         this.log(`${place.name} could not save ${taken.length} chunk(s): ${error.message}`);
+        // A provider's cap (B2's storage or daily caps) refuses every write until someone acts: kept for callers that must stop.
+        if (error.capExceeded) this.capError = error;
       }
       if (!saved) {
         allSaved = false;

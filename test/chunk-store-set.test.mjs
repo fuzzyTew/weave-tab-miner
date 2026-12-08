@@ -108,6 +108,13 @@ class ChunkStoreSetTest extends TestCase {
     }
     this.report('an unknown option is refused, naming what it takes', /takes \?target=, &read=, &endpoint=, &region=, &writer=/.test(refused), refused);
     this.report('SavedChunkIndex entries are what the set merges', SavedChunkIndex.emptyEntry().buckets.size === 0);
+    // A provider's cap refusing a save is kept, for a fill that must stop rather than hold chunks it cannot keep.
+    const capped = new MemoryChunkStore();
+    capped.save = async () => { throw Object.assign(new Error('S3 PUT x: 403 Cannot upload files, storage cap exceeded.'), { capExceeded: true }); };
+    const cappedSet = new ChunkStoreSet({ places: [new StoragePlace({ name: 'full bucket', kind: 's3', store: capped, targetBytes: 10 * CHUNK })], log: () => {} });
+    await cappedSet.countHeld();
+    const cappedSave = await cappedSet.save(ADDRESS, ChunkStoreSetTest.chunks(50, 2));
+    this.report('a save refused by the provider\'s cap fails and keeps the reason', cappedSave === false && /storage cap/.test(cappedSet.capError?.message ?? ''));
     this.finish();
   }
 }

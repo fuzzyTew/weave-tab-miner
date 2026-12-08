@@ -296,7 +296,14 @@ class ServerMiner {
       knownHoles: this.weaveHoles ?? null,
       onProgress: (progress) => { this.fetchProgress = progress; },
       gateway: this.gateway, network: this.network, identity: this.identity, entropySource: this.entropySource, storage: this.storage,
-      save: this.store ? (entries) => this.store.save(this.options.address, entries) : undefined,
+      // A fill stops when the bucket's cap refuses writes: going on would only hold chunks it cannot keep, and
+      // its progress cannot be written either, so the launcher would wait out the hour blind (Dec 8). Stopping
+      // with an error marks the machine failed, and the launcher reads its log.
+      save: this.store ? async (entries) => {
+        const saved = await this.store.save(this.options.address, entries);
+        if (!saved && this.store.capError) throw this.store.capError;
+        return saved;
+      } : undefined,
       runCollector: this.runCollector(),
       onPackProgress: (done, total) => process.stdout.write(`\rpacking: entropy ${done}/${total}`),
       onProofsUnplaced: (error) => console.log(`checking chunks' proofs against themselves only, not their blocks: ${error.message}`),
