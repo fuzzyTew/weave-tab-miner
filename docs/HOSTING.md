@@ -177,6 +177,17 @@ limited to this one bucket. 4000 chunks is about 1 GB, inside B2's free 10 GB.
 | Dec 5, 13:05 | 1 packing thread | 781 | 295 s | packing blocked fetching (one thread, main loop) |
 | Dec 5, 13:50 | 12 threads | 760 | 226 s | packing asked one entropy at a time (fixed since) |
 | Dec 5, 14:37 | 25 threads | 371 | 292 s | each batch waited ~10 s for its upload at ~3.3 MB/s (now beside packing) |
+| Dec 7, 23:41 | 19 cores, 8 GB, WebAssembly | 1,403 | 451 s | one node, the pacer down to 2 at once on noise |
+| Dec 8, 00:23 | 19 cores, 8 GB, WebAssembly | 233 | 124 s | packing on 7 of 19 cores (8 GB: 640 MiB a thread) |
+| Dec 8, 02:30 | 19 cores, 16 GB, native | 260 | 46 s | uploads: 4 at once at about 1 MB/s each (Korea to us-east) |
+| Dec 8, 02:49 | 19 cores, native, 32 saves | 185 | 49 s | fetching idle while each batch packed and queued its save |
+| Dec 8, 02:59 | 19 cores, native, fetch ahead | 171 | 53 s | 30 s at the start asking positions no node has (now remembered) |
+| Dec 8, 03:14 | 23 cores, native | 183 | 58 s | one node serving 99.7% (its answers slowing with load) |
+
+The network log of each fill (NetworkLog; the launcher prints it as the fill ends) is what
+found each of these: requests in flight over time, time waiting by kind of request, the
+busiest hosts. Machines differ more than the code between some runs: the same offer type
+gave uploads of 1 to 6 MB/s.
 
 Each cost about $0.01 and destroyed itself. Fetching now peaks at 8–13 MiB/s, mostly from
 arweave.net and turbo-gateway.com; about 13% of positions there are holes in the weave,
