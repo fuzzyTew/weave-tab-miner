@@ -81,6 +81,7 @@ export class ChunkFetcher {
       const weaveByte = next.value;
       inFlight++;
       this.pacer.started();
+      const startedAt = performance.now();
       // GET /chunk/{offset} answers the chunk holding byte offset - 1.
       this.gateway.chunkJson(weaveByte + 1n).then((reply) => {
         const bytes = Bytes.fromBase64Url(reply.chunk);
@@ -89,7 +90,7 @@ export class ChunkFetcher {
         ready.push({ bytes, endOffset: Replica29Layout.storedEndOffset(reply, weaveByte), weaveByte, packing: reply.packing ?? 'unpacked', txPath: reply.tx_path, dataPath: reply.data_path });
         progress.fetched++;
         progress.bytes += bytes.length;
-        this.pacer.finished(bytes.length, true);
+        this.pacer.finished(bytes.length, true, performance.now() - startedAt);
       }, (error) => {
         progress.skipped++;
         // Only a source saying we ask too much (429) counts against asking more at once: holes and

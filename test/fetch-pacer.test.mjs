@@ -1,19 +1,20 @@
-// test/fetch-pacer.test.mjs — FetchPacer on a stand-in clock: it climbs while the rate rises,
-// backs off when it falls or requests fail, stays within its bounds, and holds a download
-// under a bandwidth cap; ChunkFetcher follows it. Run: node test/fetch-pacer.test.mjs
+// test/fetch-pacer.test.mjs — FetchPacer on a stand-in clock: it climbs while sources answer as
+// fast as before, backs off when they slow (crowding) or say they are overloaded, does not back
+// off when only the rate falls (holes, waiting on packing), stays within its bounds, and holds a
+// download under a bandwidth cap; ChunkFetcher follows it. Run: node test/fetch-pacer.test.mjs
 import { FetchPacer } from '../src/network/fetch-pacer.js';
 import { ChunkFetcher } from '../src/network/chunk-fetcher.js';
 import { Bytes } from '../src/core/bytes.js';
 import { TestCase } from './test-case.mjs';
 
 class FetchPacerTest extends TestCase {
-  /** Feeds `pacer` one window at `bytesPerSecond`, `failedShare` of its requests failing. */
-  static window(pacer, clock, bytesPerSecond, failedShare = 0) {
+  /** Feeds `pacer` one window at `bytesPerSecond`, `failedShare` of its requests failing as overload, served ones taking `servedMs`. */
+  static window(pacer, clock, bytesPerSecond, failedShare = 0, servedMs = 500) {
     const requests = 64; // enough for a window at the bound (roundsPerWindow × 20)
     for (let request = 0; request < requests; request++) {
       clock.ms += pacer.windowMs / requests;
       const ok = request >= requests * failedShare;
-      pacer.finished(ok ? (bytesPerSecond * pacer.windowMs) / 1000 / requests : 0, ok);
+      pacer.finished(ok ? (bytesPerSecond * pacer.windowMs) / 1000 / requests : 0, ok, ok ? servedMs : null);
     }
   }
 
@@ -32,14 +33,15 @@ class FetchPacerTest extends TestCase {
       FetchPacerTest.window(pacer, clock, rate);
       seen.push(pacer.concurrency);
     }
-    this.report('while the rate rises it keeps more requests in flight, up to its bound', seen.join() === '7,8,10,12', seen.join());
-    FetchPacerTest.window(pacer, clock, 2.5e6);
-    this.report('when the rate falls by a quarter or more it backs off', pacer.concurrency === 9, `${pacer.concurrency}`);
-    FetchPacerTest.window(pacer, clock, 2.51e6);
-    FetchPacerTest.window(pacer, clock, 2.2e6);
-    this.report('when the rate holds or dips a little it stays', pacer.concurrency === 9, `${pacer.concurrency}`);
+    this.report('while sources answer as fast as before it keeps more requests in flight', seen.join() === '7,8,10,12', seen.join());
+    FetchPacerTest.window(pacer, clock, 1e6);
+    this.report('the rate falling alone (holes, waiting on packing) does not lower it', pacer.concurrency === 15, `${pacer.concurrency}`);
+    FetchPacerTest.window(pacer, clock, 4e6, 0, 1500);
+    this.report('sources slowing to over twice their usual time lowers it', pacer.concurrency === 11, `${pacer.concurrency}`);
+    FetchPacerTest.window(pacer, clock, 0, 1);
+    this.report('a window of nothing served (all holes or failed as overload) does not raise it', pacer.concurrency === 8, `${pacer.concurrency}`);
     FetchPacerTest.window(pacer, clock, 5e6, 0.3);
-    this.report('when many requests fail it backs off even if the rate rose', pacer.concurrency === 6, `${pacer.concurrency}`);
+    this.report('when many requests fail as overload it backs off', pacer.concurrency === 6, `${pacer.concurrency}`);
     for (let window = 0; window < 20; window++) FetchPacerTest.window(pacer, clock, 1e6 * (window + 10));
     this.report('it never passes its bound', pacer.concurrency === 20);
 
