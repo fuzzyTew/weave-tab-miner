@@ -34,6 +34,7 @@ export class AuthenticatedMesh {
     this.handlers = [];
     this.rejected = []; // { from, reason }, the most recent few: what was dropped, and why
     this.pairKeys = new Map(); // member id -> AES-GCM CryptoKey shared with it
+    this.delivering = new Map(); // member id -> the promise of its last message's delivery
     this.sending = Promise.resolve(); // sends in call order: signing is asynchronous, and a later seq overtaking an earlier one would get the earlier dropped
     mesh.onMessage(({ from, message }) => this.receive(from, message));
   }
@@ -119,6 +120,19 @@ export class AuthenticatedMesh {
     }
     if (claims.seq <= (this.lastSeq.get(claims.from) ?? 0)) return this.reject(claims.from, 'a replay, or out of order');
     this.lastSeq.set(claims.from, claims.seq);
+    // Handed on in the order sent, one sender's after another: a sealed message waits for its
+    // decryption, and a broadcast after it from the same member would otherwise overtake it
+    // (a round-based protocol then missed a message: the pool-signing test stalled in about
+    // one run in three, each party one message short).
+    const previous = this.delivering.get(claims.from) ?? Promise.resolve();
+    const delivered = previous.then(() => this.deliver(claims));
+    this.delivering.set(claims.from, delivered);
+    await delivered;
+    if (this.delivering.get(claims.from) === delivered) this.delivering.delete(claims.from);
+  }
+
+  /** Opens a sealed message (if it is one) and hands it to every handler. */
+  async deliver(claims) {
     let body = claims.body;
     if (claims.to !== null) {
       if (typeof body?.sealed !== 'string') return this.reject(claims.from, 'a message for one member must be sealed');
