@@ -18,6 +18,7 @@ import { Bytes } from '../../src/core/bytes.js';
 import { FillJob } from '../../src/storage/fill-job.js';
 import { readFile, writeFile } from 'node:fs/promises';
 import { gunzipSync } from 'node:zlib';
+import { NetworkLog } from './network-log.mjs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -614,16 +615,18 @@ export class FillLauncherCommand {
   /**
    * Each report's network log (NetworkLog, saved by the machine beside its log) copied to
    * fill-network-slice-<n>.json.gz here, where a workflow keeps it, with where the time
-   * went said in a few lines.
+   * went said in a few lines, and with `describe` in a few dozen (NetworkLog.describe).
    */
-  static async fetchNetworkLogs(bucket, reports, { log = console.log, write = writeFile } = {}) {
+  static async fetchNetworkLogs(bucket, reports, { log = console.log, write = writeFile, describe = true } = {}) {
     for (const report of reports.filter((each) => each?.networkLogKey)) {
       try {
         const bytes = await bucket.get(report.networkLogKey);
         if (!bytes) continue;
         await write(`fill-network-slice-${report.slice}.json.gz`, bytes);
-        const { summary } = JSON.parse(gunzipSync(bytes));
+        const saved = JSON.parse(gunzipSync(bytes));
+        const { summary } = saved;
         log(`slice ${report.slice}: ${summary.requests} requests; time waiting by kind: ${Object.entries(summary.byKind).slice(0, 6).map(([kind, group]) => `${kind} ${group.requests} (${Math.round(group.waitMs / 1000)} s, ${group.failed} failed)`).join(', ')}`);
+        if (describe) for (const line of NetworkLog.describe(saved)) log(`  ${line}`);
       } catch (error) {
         log(`slice ${report.slice}: its network log could not be read: ${error.message.split('\n')[0]}`);
       }

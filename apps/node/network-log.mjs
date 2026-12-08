@@ -31,7 +31,9 @@ export class NetworkLog {
 
   wrap(fetchImpl, { bucketHosts = ['backblazeb2.com', 'amazonaws.com'] } = {}) {
     return async (resource, init = {}) => {
-      const url = new URL(typeof resource === 'string' ? resource : resource.url);
+      // A string, a URL, or a Request; anything else is passed on unrecorded, never broken by the log.
+      const url = URL.canParse(String(resource?.url ?? resource)) ? new URL(String(resource?.url ?? resource)) : null;
+      if (!url) return fetchImpl(resource, init);
       const entry = { start: Math.round(this.now() - this.startedAt), host: url.host, kind: NetworkLog.kind(url, bucketHosts), method: init.method ?? 'GET' };
       try {
         const response = await fetchImpl(resource, init);
@@ -87,6 +89,38 @@ export class NetworkLog {
       return Object.fromEntries([...groups].sort(([, left], [, right]) => right.waitMs - left.waitMs));
     };
     return { requests: this.entries.length + this.dropped, dropped: this.dropped, byKind: tally((entry) => entry.kind), byHost: tally((entry) => `${entry.kind} ${entry.host}`) };
+  }
+
+  /**
+   * A saved log (toGzip's JSON, parsed) in a few dozen lines: time by kind, the busiest
+   * hosts, what the nodes met run, and chunk requests over time in `windowMs` steps (how
+   * many started, answered, failed, and how many were in flight at the window's end), so
+   * a slow stretch shows what was or was not happening.
+   */
+  static describe({ summary, identities = {}, entries = [] }, { windowMs = 15_000, hosts = 15 } = {}) {
+    const lines = [];
+    const seconds = (ms) => `${Math.round(ms / 1000)} s`;
+    for (const [kind, group] of Object.entries(summary.byKind)) lines.push(`${kind}: ${group.requests} requests, ${group.failed} failed, waiting ${seconds(group.waitMs)} in all (slowest ${seconds(group.slowestMs)}), ${(group.bytes / 2 ** 20).toFixed(0)} MiB; ${JSON.stringify(group.statuses)}`);
+    lines.push('busiest hosts:');
+    for (const [host, group] of Object.entries(summary.byHost).slice(0, hosts)) lines.push(`  ${host}: ${group.requests} requests, ${group.failed} failed, waiting ${seconds(group.waitMs)} (slowest ${seconds(group.slowestMs)}); ${JSON.stringify(group.statuses)}`);
+    const releases = {};
+    for (const identity of Object.values(identities)) releases[`${identity.network ?? '?'} r${identity.release ?? '?'}`] = (releases[`${identity.network ?? '?'} r${identity.release ?? '?'}`] ?? 0) + 1;
+    lines.push(`nodes met (/info): ${Object.keys(identities).length}; ${JSON.stringify(releases)}`);
+    const chunks = entries.filter((entry) => entry.kind === 'chunk');
+    const last = Math.max(0, ...entries.map((entry) => entry.end ?? entry.start));
+    lines.push(`chunk requests every ${seconds(windowMs)} (started / answered / failed / in flight at end):`);
+    for (let from = 0; from <= last; from += windowMs) {
+      const to = from + windowMs;
+      const started = chunks.filter((entry) => entry.start >= from && entry.start < to).length;
+      const ended = chunks.filter((entry) => entry.end >= from && entry.end < to);
+      const answered = ended.filter((entry) => entry.status === 200).length;
+      const inFlight = chunks.filter((entry) => entry.start < to && entry.end >= to).length;
+      const others = entries.filter((entry) => entry.kind !== 'chunk' && entry.start >= from && entry.start < to);
+      const otherKinds = {};
+      for (const entry of others) otherKinds[entry.kind] = (otherKinds[entry.kind] ?? 0) + 1;
+      lines.push(`  ${seconds(from).padStart(5)}: ${started} / ${answered} / ${ended.length - answered} / ${inFlight}${others.length ? `; also ${JSON.stringify(otherKinds)}` : ''}`);
+    }
+    return lines;
   }
 
   /** Everything, gzipped JSON: { startedAt, summary, identities, holdings, entries }. */

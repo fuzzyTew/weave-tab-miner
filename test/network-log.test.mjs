@@ -5,6 +5,7 @@
 import { gunzipSync } from 'node:zlib';
 import { FillLauncherCommand } from '../apps/node/fill-launch.mjs';
 import { NetworkLog } from '../apps/node/network-log.mjs';
+import { S3Client } from '../src/storage/s3-client.js';
 import { TestCase } from './test-case.mjs';
 
 class NetworkLogTest extends TestCase {
@@ -24,7 +25,7 @@ class NetworkLogTest extends TestCase {
     const info = await (await logged('http://10.0.0.1:1984/info')).json();
     await logged('http://10.0.0.1:1984/footprints/46/12');
     await logged('http://10.0.0.1:1984/chunk/123');
-    await logged('https://s3.us-east-005.backblazeb2.com/weave/x', { method: 'PUT' });
+    await logged(new URL('https://s3.us-east-005.backblazeb2.com/weave/x'), { method: 'PUT' }); // S3Client passes a URL object
     const refused = await logged('http://down.test:1984/chunk/1').then(() => 'answered', (error) => error.message);
     await new Promise((resolve) => setImmediate(resolve)); // clones are read in the background
 
@@ -34,12 +35,17 @@ class NetworkLogTest extends TestCase {
     const { byKind } = log.summary();
     this.report('time waiting is summed by kind', byKind.chunk.requests === 2 && byKind.chunk.failed === 2 && byKind.chunk.waitMs === 80 && byKind.bucket.bytes === 262144);
 
+    // The real S3Client through the log (a fill's bucket writes go this way).
+    const client = new S3Client({ endpoint: 'https://s3.us-east-005.backblazeb2.com', bucket: 'b', region: 'us-east-005', accessKeyId: 'id', secretAccessKey: 'secret', fetchImpl: log.wrap(async () => new Response(null, { status: 200 })) });
+    const put = await client.put('weave/x', new Uint8Array(4)).then(() => 'stored', (error) => error.message);
+    this.report('the bucket client works through the log', put === 'stored' && log.entries.at(-1).kind === 'bucket', put);
+
     const written = new Map();
     const said = [];
     const bucket = { get: async (key) => (key === 'weave/fill-jobs/j/logs/slice-0.network.json.gz' ? log.toGzip() : null) };
     await FillLauncherCommand.fetchNetworkLogs(bucket, [{ slice: 0, networkLogKey: 'weave/fill-jobs/j/logs/slice-0.network.json.gz' }, { slice: 1 }], { log: (line) => said.push(line), write: async (path, bytes) => written.set(path, bytes) });
     const copied = JSON.parse(gunzipSync(written.get('fill-network-slice-0.json.gz')));
-    this.report('the launcher copies each slice\'s network log and says where the time went', written.size === 1 && copied.entries.length === 5 && /chunk 2 \(0 s, 2 failed\)/.test(said[0]), said[0]);
+    this.report('the launcher copies each slice\'s network log and says where the time went', written.size === 1 && copied.entries.length === 6 && /chunk 2 \(0 s, 2 failed\)/.test(said[0]), said[0]);
     this.finish();
   }
 }
