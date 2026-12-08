@@ -18,13 +18,14 @@ export class SourceHoldings {
    *
    * `fetchJson(url)` resolves the parsed JSON or throws an error with `.status`;
    * `timeoutMs` bounds each ask, so a slow node delays the first chunk of a footprint at
-   * most that long. `keepFootprints` answers are kept per node (a fill moves on through
-   * footprints and does not come back).
+   * most that long. `keepFootprints` answers are kept per node: a fill works through
+   * dozens of footprints at once (its batches cross sectors), and with 8 kept one Dec 8
+   * fill asked 1,416 times, mostly again; a node's answer is at most 1,024 positions.
    *
    * Gateways publish no such record (they fetch from nodes themselves), so only nodes are
    * asked; a gateway is never ruled out.
    */
-  constructor({ fetchJson, timeoutMs = 3_000, keepFootprints = 8 }) {
+  constructor({ fetchJson, timeoutMs = 3_000, keepFootprints = 64 }) {
     Object.assign(this, { fetchJson, timeoutMs, keepFootprints });
     this.answers = new Map(); // node URL -> Map("partition/footprint" -> Promise<Set | 'none' | null>)
     // Answers that hold for every footprint, so the node is not asked again: a 404 says it
