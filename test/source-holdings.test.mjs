@@ -1,7 +1,8 @@
 // test/source-holdings.test.mjs — SourceHoldings and Replica29Layout's footprint geometry: the
 // node's own documented /footprints example decodes to the positions it lists; a chunk's
 // footprint location matches the node's numbering; nodes are asked once per footprint; a 404
-// means the node holds none of the partition, anything else says nothing.
+// means the node holds none of the partition, anything else says nothing; neither a 404 nor
+// a 400 is asked again for that partition.
 // Run: node test/source-holdings.test.mjs
 import { Replica29Layout } from '../src/mining/packing.js';
 import { SourceHoldings } from '../src/network/source-holdings.js';
@@ -36,6 +37,12 @@ class SourceHoldingsTest extends TestCase {
     this.report('a node that listed the chunk holds it, and lacks the footprint\'s others', (await holdings.holds('http://holds.test', held)) && (await holdings.lacks('http://holds.test', other)));
     this.report('a 404 means the node holds none of the partition', await holdings.lacks('http://elsewhere.test', held));
     this.report('an older node\'s 400 says nothing either way', !(await holdings.lacks('http://old.test', held)) && !(await holdings.holds('http://old.test', held)));
+    // Another footprint of the same partition: the 404 node and the 400 node are not asked again.
+    const askedBefore = asked.length;
+    const nextFootprint = SimulatedArweave.footprintChunkEnd(104, 6427, 3);
+    await holdings.learn(nodes, nextFootprint);
+    const askedAgain = asked.slice(askedBefore).map((url) => new URL(url).origin);
+    this.report('a node that stores none of the partition, or does not know the request, is not asked again', askedAgain.join() === 'http://holds.test' && (await holdings.lacks('http://elsewhere.test', nextFootprint)) && !(await holdings.lacks('http://old.test', nextFootprint)), askedAgain.join());
     // An answer of one interval far wider than the footprint is read in no time (clamped first).
     const started = performance.now();
     const wide = Replica29Layout.footprintPositions([['0', String(2n ** 60n)]], 104, 6426);

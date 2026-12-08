@@ -27,6 +27,11 @@ export class SourceHoldings {
   constructor({ fetchJson, timeoutMs = 3_000, keepFootprints = 8 }) {
     Object.assign(this, { fetchJson, timeoutMs, keepFootprints });
     this.answers = new Map(); // node URL -> Map("partition/footprint" -> Promise<Set | 'none' | null>)
+    // Answers that hold for every footprint, so the node is not asked again: a 404 says it
+    // stores nothing of that partition; a 400 says it does not know the request (a release
+    // before 89). One Dec 7 fill asked 1,300 times and 844 were these.
+    this.partitionsNotStored = new Map(); // node URL -> Set of partitions
+    this.unsupported = new Set(); // node URLs
   }
 
   static NONE = 'none';
@@ -48,12 +53,20 @@ export class SourceHoldings {
   }
 
   async ask(nodeUrl, { partition, footprint }) {
+    if (this.unsupported.has(nodeUrl)) return null;
+    if (this.partitionsNotStored.get(nodeUrl)?.has(partition)) return SourceHoldings.NONE;
     try {
       const reply = await this.fetchJson(`${nodeUrl}/footprints/${partition}/${footprint}`, { timeoutMs: this.timeoutMs });
       return Replica29Layout.footprintPositions(reply.intervals ?? [], partition, footprint);
     } catch (error) {
-      // A 404 is the node saying it stores nothing of this partition; anything else says nothing.
-      return error.status === 404 ? SourceHoldings.NONE : null;
+      // A 404 is the node saying it stores nothing of this partition; a 400, that it does not know the request; anything else says nothing.
+      if (error.status === 404) {
+        if (!this.partitionsNotStored.has(nodeUrl)) this.partitionsNotStored.set(nodeUrl, new Set());
+        this.partitionsNotStored.get(nodeUrl).add(partition);
+        return SourceHoldings.NONE;
+      }
+      if (error.status === 400) this.unsupported.add(nodeUrl);
+      return null;
     }
   }
 
