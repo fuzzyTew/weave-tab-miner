@@ -673,7 +673,7 @@ export class FillLauncherCommand {
       await bucket.delete(key);
     } catch (error) {
       // S3's reason is in the XML body's <Message>, past the first line.
-      const reason = /<Message>([^<]*)<\/Message>/.exec(error.message)?.[1];
+      const reason = S3Client.xmlText(/<Message>([^<]*)<\/Message>/.exec(error.message)?.[1] ?? "") || null;
       throw new Error(`the bucket does not take writes, so nothing is rented: ${error.message.split('\n')[0]}${reason ? ` ${reason}` : ''}`);
     }
   }
