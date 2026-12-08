@@ -275,7 +275,11 @@ class ServerMiner {
       : Number(this.options.entropyCache);
     // More on disk (DiskEntropyStore), as many as its free space allows: read back in hundredths of a second, not recomputed in seconds.
     const entropyDirectory = join(this.options.state, 'entropies');
-    const diskEntries = this.options.entropyDisk === 'auto' ? await DiskEntropyStore.autoMaxEntries(entropyDirectory) : Number(this.options.entropyDisk);
+    // Not with native packing: it makes an entropy in about 13 ms of wall time on 19 cores, while reading 8 MiB back
+    // from disk took longer (a Dec 8 fill read 3,574, about 28 GB, and spent 199 s packing against 46 s without).
+    const diskEntries = this.options.entropyDisk === 'auto'
+      ? (this.packingNatively ? 0 : await DiskEntropyStore.autoMaxEntries(entropyDirectory))
+      : Number(this.options.entropyDisk);
     const entropySpill = diskEntries > 0 ? await DiskEntropyStore.open({ directory: entropyDirectory, maxEntries: diskEntries }) : null;
     this.entropySpill = entropySpill;
     this.gateway.packingAffinity.addressesPerFootprint = Math.max(1, Math.floor((entropyCacheEntries + diskEntries) / 32) - 1);
