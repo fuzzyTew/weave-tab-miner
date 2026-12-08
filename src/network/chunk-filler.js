@@ -31,7 +31,8 @@ export class ChunkFiller {
    * consecutive chunks together: chunks wait until their run is whole, so each run is
    * written in one request. `pacer` (FetchPacer) sets how many chunks are fetched at once,
    * finding the most that raise the rate and holding under a bandwidth cap; without one,
-   * `concurrency` at once. `checkProofs`: each chunk must agree with the Merkle proofs sent
+   * `concurrency` at once; fetching runs up to `batchesAhead` batches ahead of packing.
+   * `checkProofs`: each chunk must agree with the Merkle proofs sent
    * with it (ChunkProof), else it is skipped; with `placeProofs` too, its tx_path must start
    * from the tx_root of the block holding it (the gateway's weaveBlockIndex), so forged
    * proofs are refused. Where the block index cannot be read, or the chunk is newer than its
@@ -42,10 +43,10 @@ export class ChunkFiller {
    */
   constructor({
     gateway, network = NetworkTarget.MAINNET, identity, entropySource, storage, save = async () => false,
-    concurrency = ChunkFiller.CONCURRENCY, pacer = null, knownHoles = null, saveConcurrency = 4, checkProofs = true, placeProofs = true, batchSize = ChunkFiller.BATCH_SIZE, entropyCacheEntries = 32, entropySpill = null, runCollector = null,
+    concurrency = ChunkFiller.CONCURRENCY, pacer = null, knownHoles = null, saveConcurrency = 4, checkProofs = true, placeProofs = true, batchSize = ChunkFiller.BATCH_SIZE, batchesAhead = 4, entropyCacheEntries = 32, entropySpill = null, runCollector = null,
     onProgress = () => {}, onSkip = () => {}, onPackProgress = () => {}, onBatchHeld = () => {}, onSaving = () => {}, onProofsUnplaced = () => {},
   }) {
-    Object.assign(this, { gateway, network, identity, storage, save, concurrency, pacer, knownHoles, saveConcurrency, checkProofs, placeProofs, batchSize, runCollector, onProgress, onSkip, onPackProgress, onBatchHeld, onSaving, onProofsUnplaced });
+    Object.assign(this, { gateway, network, identity, storage, save, concurrency, pacer, knownHoles, saveConcurrency, checkProofs, placeProofs, batchSize, batchesAhead, runCollector, onProgress, onSkip, onPackProgress, onBatchHeld, onSaving, onProofsUnplaced });
     this.unplacedReasons = new Set();
     this.collecting = null; // the runCollector while a fill large enough to complete runs uses it
     this.savesInFlight = new Set();
@@ -111,15 +112,43 @@ export class ChunkFiller {
       },
       onSkip: this.onSkip,
     });
-    let packing = Promise.resolve();
-    for await (const batch of batches) {
-      await packing;
-      packing = this.packAndHold(batch, { waitForSave: false, checkProofs: this.checkProofs }).then(() => {
-        held += batch.length;
-        if (lastProgress) this.onProgress(lastProgress, held);
-      });
+    // Fetching runs ahead of packing by up to `batchesAhead` batches: the fetcher starts no
+    // requests while its batches wait to be taken, and taking them only after each was packed
+    // and its save queued left it idle for much of a fill (Dec 8, NetworkLog: often nothing
+    // in flight while the pacer allowed 31).
+    const waitingBatches = [];
+    let fetchingDone = false;
+    let fetchingError = null;
+    let wakePacking = null;
+    let wakeFetching = null;
+    const fetching = (async () => {
+      try {
+        for await (const batch of batches) {
+          while (waitingBatches.length >= this.batchesAhead) await new Promise((resolve) => { wakeFetching = resolve; });
+          waitingBatches.push(batch);
+          wakePacking?.();
+        }
+      } catch (error) {
+        fetchingError = error;
+      } finally {
+        fetchingDone = true;
+        wakePacking?.();
+      }
+    })();
+    for (;;) {
+      if (!waitingBatches.length) {
+        if (fetchingDone) break;
+        await new Promise((resolve) => { wakePacking = resolve; });
+        continue;
+      }
+      const batch = waitingBatches.shift();
+      wakeFetching?.();
+      await this.packAndHold(batch, { waitForSave: false, checkProofs: this.checkProofs });
+      held += batch.length;
+      if (lastProgress) this.onProgress(lastProgress, held);
     }
-    await packing;
+    await fetching;
+    if (fetchingError) throw fetchingError;
     await this.drainSaves();
     if (this.collecting) {
       // Chunks still waiting for whole runs go now; in the fill's spread-out order that is most of

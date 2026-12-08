@@ -195,6 +195,17 @@ class ChunkFillerTest extends TestCase {
     this.report('a fill run again from the same start skips the chunks it holds', [...again.heldEndsInPartition(partitionNumber)].length === 20 && fetchedEnds.every((end) => !firstRun.has(String(end))), `${[...again.heldEndsInPartition(partitionNumber)].length} held, ${fetchedEnds.length} fetched, all new`);
     const fromMemory = [14e9, 1.4e9, 0.2e9].map((free) => ChunkFiller.saveConcurrencyFor(free));
     this.report('saves at once follow free memory, within bounds', fromMemory.join() === '32,10,4', fromMemory.join());
+    // Fetching runs ahead while a batch packs: with packing slow, requests for later batches are made before the first is held.
+    const timeline = [];
+    const slowEntropy = { isStub: true, entropy: async () => { await new Promise((resolve) => setTimeout(resolve, 20)); return ChunkFillerTest.zeros; } };
+    const ahead = ChunkFillerTest.filler({ storage: new HeldStorage({ loadChunk: async () => null }), saved: [], entropySource: slowEntropy, entropyCacheEntries: 0 });
+    const asks = ahead.gateway.chunkJson.bind(ahead.gateway);
+    ahead.gateway.chunkJson = (offset) => { timeline.push('ask'); return asks(offset); };
+    ahead.onBatchHeld = () => timeline.push('held');
+    await ahead.fill({ partitionNumber: 20, partitionUpperBound: 100n * ConsensusConstants.PARTITION_SIZE, wanted: 64, randomFraction: 0 });
+    const asksBeforeFirstHeld = timeline.indexOf('held');
+    // The first batch, then up to batchesAhead (4) more waiting, while it packs: over 40 asks; taking each batch only once packed allowed about two batches.
+    this.report('fetching runs ahead of packing', asksBeforeFirstHeld >= 40, `${asksBeforeFirstHeld} requests before the first batch was held`);
     this.finish();
   }
 }
