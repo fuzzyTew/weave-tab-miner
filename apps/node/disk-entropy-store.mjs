@@ -14,6 +14,12 @@ export class DiskEntropyStore {
     Object.assign(this, { directory, maxEntries });
     this.held = new Map(); // key hex -> true, least recently used first
     this.writes = 0;
+    this.writing = new Set(); // writes under way, for flushed()
+  }
+
+  /** Resolves once every write begun so far has finished (or failed). */
+  async flushed() {
+    while (this.writing.size) await Promise.allSettled([...this.writing]);
   }
 
   /** An entropy's size: 8 MiB (replica 2.9). */
@@ -53,7 +59,13 @@ export class DiskEntropyStore {
     return new Uint8Array(await readFile(this.path(keyHex)));
   }
 
-  async write(keyHex, bytes) {
+  write(keyHex, bytes) {
+    const writing = this.writeNow(keyHex, bytes).finally(() => this.writing.delete(writing));
+    this.writing.add(writing);
+    return writing;
+  }
+
+  async writeNow(keyHex, bytes) {
     if (this.maxEntries <= 0 || this.held.has(keyHex)) return;
     const temporary = `${this.path(keyHex)}.writing`;
     await writeFile(temporary, bytes);

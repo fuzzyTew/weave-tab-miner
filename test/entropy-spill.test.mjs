@@ -21,9 +21,10 @@ class EntropySpillTest extends TestCase {
     return source;
   }
 
-  /** Lets pending spill writes (started on eviction, not awaited) finish. */
-  static async settle() {
-    for (let round = 0; round < 20; round++) await new Promise((resolve) => setImmediate(resolve));
+  /** Lets pending spill writes (started on eviction, not awaited) finish: the entropy settles first, then the store's write. */
+  static async settle(spill) {
+    await new Promise((resolve) => setImmediate(resolve));
+    await spill.flushed();
   }
 
   async run() {
@@ -33,14 +34,14 @@ class EntropySpillTest extends TestCase {
       const source = EntropySpillTest.source();
       const cache = new EntropyCache({ source, maxEntries: 2, spill });
       for (const key of [1, 2, 3, 4, 5]) await cache.entropy(new Uint8Array([key]));
-      await EntropySpillTest.settle();
+      await EntropySpillTest.settle(spill);
       this.report('entropies pushed out of memory are written to disk', spill.writes === 3 && (await readdir(directory)).length === 3, `${spill.writes} written`);
 
       const again = await cache.entropy(new Uint8Array([1]));
       this.report('and read back from there, not computed again', cache.readBack === 1 && source.computedKeys.length === 5 && again[0] === 1 && again.length === 64);
 
       for (const key of [6, 7, 8, 9]) await cache.entropy(new Uint8Array([key]));
-      await EntropySpillTest.settle();
+      await EntropySpillTest.settle(spill);
       const files = await readdir(directory);
       this.report('the disk keeps at most its limit, least recently used out first', files.sort().join(' ') === '04 05 06 07' && !files.some((name) => name.endsWith('.writing')), files.join(' '));
 
