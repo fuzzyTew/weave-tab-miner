@@ -5,7 +5,7 @@
 //                       [--vdf server|local|replay] [--sample data/sample-block.json]
 //                       [--stub-randomx] [--test-ease 1000000000] [--aim-at-held]
 //                       [--store /path/to/folder | s3://bucket/prefix]... [--run-buffer GiB] [--medium nvme|hard-drive|usb-flash|disc-library]
-//                       [--fill-only] [--fill-start 0.25 | --fill-slices 8 --fill-job <id>] [--log-times] [--fetch-concurrency auto|32] [--most-fetches 256] [--download-cap MB/s] [--progress-seconds 30] [--pack-threads auto|4] [--entropy-cache auto|160] [--entropy-disk auto|0] [--native-entropy auto|off|<path>] [--packings-per-footprint auto|N]
+//                       [--fill-only] [--fill-start 0.25 | --fill-slices 8 --fill-job <id>] [--log-times] [--fetch-concurrency auto|32] [--most-fetches 256] [--download-cap MB/s] [--progress-seconds 30] [--pack-threads auto|4] [--entropy-cache auto|160] [--entropy-disk auto|0] [--native-entropy auto|off|<path>] [--packings-per-footprint auto|N] [--save-concurrency auto|N]
 //
 // --keyfile is an Arweave wallet (JWK JSON): it mines for the wallet's address and, with live
 // VDF steps and no test options, turns each solution into a block, signs it and posts it to
@@ -104,7 +104,7 @@ class CommandLineOptions {
   /**
    * `--name value` pairs and bare `--flag`s, with defaults.
    */
-  static DEFAULTS = { partition: null, chunks: '8', vdf: 'server', sample: null, testEase: '1', aimAtHeld: false, stubRandomx: false, address: null, keyfile: null, localnet: null, readBudget: null, state: join(homedir(), '.weave-tab-miner'), store: [], medium: null, runBuffer: '0', fillOnly: false, fillStart: null, fillSlices: null, fetchConcurrency: null, downloadCap: null, fillJob: null, logTimes: false, progressSeconds: '30', packThreads: 'auto', mostFetches: '256', entropyCache: 'auto', entropyDisk: 'auto', nativeEntropy: 'auto', packingsPerFootprint: 'auto' };
+  static DEFAULTS = { partition: null, chunks: '8', vdf: 'server', sample: null, testEase: '1', aimAtHeld: false, stubRandomx: false, address: null, keyfile: null, localnet: null, readBudget: null, state: join(homedir(), '.weave-tab-miner'), store: [], medium: null, runBuffer: '0', fillOnly: false, fillStart: null, fillSlices: null, fetchConcurrency: null, downloadCap: null, fillJob: null, logTimes: false, progressSeconds: '30', packThreads: 'auto', mostFetches: '256', entropyCache: 'auto', entropyDisk: 'auto', nativeEntropy: 'auto', packingsPerFootprint: 'auto', saveConcurrency: 'auto' };
 
   static parse(argv) {
     const options = CommandLine.parse(argv, CommandLineOptions.DEFAULTS);
@@ -290,7 +290,10 @@ class ServerMiner {
     console.log(`keeping ${entropyCacheEntries} entropies in memory (${(entropyCacheEntries / 128).toFixed(1)} GiB) and ${diskEntries} on disk (${(diskEntries / 128).toFixed(1)} GiB): up to ${this.gateway.packingAffinity.addressesPerFootprint} node packing(s) a footprint`);
     // Saves at once, from the memory free (each holds a batch, 32 MiB): far from the bucket a single upload ran at
     // about 1 MB/s (Korea to B2's us-east, Dec 7), so four at once held the whole fill to under 4 MB/s, fetching idle.
-    const saveConcurrency = ChunkFiller.saveConcurrencyFor(freemem());
+    // --save-concurrency N sets it instead, to measure how a machine's uploads scale with their number.
+    const saveConcurrency = this.options.saveConcurrency === 'auto' ? ChunkFiller.saveConcurrencyFor(freemem()) : Number(this.options.saveConcurrency);
+    if (!(saveConcurrency >= 1)) throw new Error(`--save-concurrency is auto or a whole number of saves at once, not ${this.options.saveConcurrency}`);
+    this.saveConcurrency = saveConcurrency;
     console.log(`saving up to ${saveConcurrency} batches at once`);
     const filler = new ChunkFiller({
       entropyCacheEntries,
@@ -359,7 +362,7 @@ class ServerMiner {
     const started = performance.now();
     const { held } = await filler.fill({ partitionNumber: this.partitionNumber, partitionUpperBound: this.session.partitionUpperBound, wanted, randomFraction }).finally(() => clearInterval(this.progressTimer));
     await this.weaveHoles?.save().catch((error) => console.error(`warn: holes not saved: ${error.message}`));
-    this.fillSummary = { chunks: held, seconds: (performance.now() - started) / 1000, packSeconds: this.packSeconds ?? 0, randomFraction, partition: this.partitionNumber, code: process.env.WEAVE_CODE_REVISION ?? null, packThreads: this.randomxHost?.parallelism ?? null, packer: this.randomxHost?.host?.mode ? `native, ${this.randomxHost.host.mode}` : 'WebAssembly', peakFetchBytesPerSecond: this.peakFetchBytesPerSecond ?? null, machine: NodeRandomxPool.machineSummary(), fetchConcurrency: `${fetchConcurrency}, ended at ${this.fetchPacer.concurrency}`, sources: this.gateway.chunkSources.summary(), entropies: this.entropySummary?.() ?? null };
+    this.fillSummary = { chunks: held, seconds: (performance.now() - started) / 1000, packSeconds: this.packSeconds ?? 0, randomFraction, partition: this.partitionNumber, code: process.env.WEAVE_CODE_REVISION ?? null, packThreads: this.randomxHost?.parallelism ?? null, packer: this.randomxHost?.host?.mode ? `native, ${this.randomxHost.host.mode}` : 'WebAssembly', peakFetchBytesPerSecond: this.peakFetchBytesPerSecond ?? null, machine: NodeRandomxPool.machineSummary(), fetchConcurrency: `${fetchConcurrency}, ended at ${this.fetchPacer.concurrency}`, saveConcurrency: this.saveConcurrency ?? null, sources: this.gateway.chunkSources.summary(), entropies: this.entropySummary?.() ?? null };
   }
 
   /**
