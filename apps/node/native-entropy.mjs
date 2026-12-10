@@ -33,6 +33,19 @@ export class NativeEntropyHost {
   // A 2 GiB dataset, a little over, and room for each thread's eight 2 MiB scratchpads and answers in flight.
   static FULL_MEMORY_BYTES = 2.5 * 2 ** 30;
 
+  /**
+   * Threads for --pack-threads `option` on a machine of `cores` (what the system reports:
+   * usually hyperthreads already): "auto" is one a core; "1.5x" is a multiple of the cores,
+   * to measure whether more threads than cores pack faster (RandomX waits on memory, so a
+   * thread past the cores can still help); a bare number is that many.
+   */
+  static threadsFor(option, cores) {
+    const multiple = /^(\d+(?:\.\d+)?)x$/.exec(String(option));
+    const threads = option === 'auto' ? cores : multiple ? Math.round(Number(multiple[1]) * cores) : Number(option);
+    if (!(Number.isInteger(threads) && threads >= 1)) throw new Error(`--pack-threads is auto, a multiple of the cores such as 1.5x, or a number, not ${option}`);
+    return threads;
+  }
+
   static available(binary = NativeEntropyHost.DEFAULT_BINARY) {
     return existsSync(binary);
   }

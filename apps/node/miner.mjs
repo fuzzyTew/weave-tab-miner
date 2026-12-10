@@ -5,7 +5,7 @@
 //                       [--vdf server|local|replay] [--sample data/sample-block.json]
 //                       [--stub-randomx] [--test-ease 1000000000] [--aim-at-held]
 //                       [--store /path/to/folder | s3://bucket/prefix]... [--run-buffer GiB] [--medium nvme|hard-drive|usb-flash|disc-library]
-//                       [--fill-only] [--fill-start 0.25 | --fill-slices 8 --fill-job <id>] [--log-times] [--fetch-concurrency auto|32] [--most-fetches 256] [--download-cap MB/s] [--progress-seconds 30] [--pack-threads auto|4] [--entropy-cache auto|160] [--entropy-disk auto|0] [--native-entropy auto|off|<path>] [--packings-per-footprint auto|N] [--save-concurrency auto|N]
+//                       [--fill-only] [--fill-start 0.25 | --fill-slices 8 --fill-job <id>] [--log-times] [--fetch-concurrency auto|32] [--most-fetches 256] [--download-cap MB/s] [--progress-seconds 30] [--pack-threads auto|1.5x|4] [--entropy-cache auto|160] [--entropy-disk auto|0] [--native-entropy auto|off|<path>] [--packings-per-footprint auto|N] [--save-concurrency auto|N]
 //
 // --keyfile is an Arweave wallet (JWK JSON): it mines for the wallet's address and, with live
 // VDF steps and no test options, turns each solution into a block, signs it and posts it to
@@ -190,8 +190,9 @@ class ServerMiner {
       const nativeBinary = options.nativeEntropy === 'auto' ? NativeEntropyHost.DEFAULT_BINARY : options.nativeEntropy;
       const useNative = options.fillOnly && options.nativeEntropy !== 'off' && NativeEntropyHost.available(nativeBinary);
       const host = NodeRandomxPool.create({ threads: useNative ? 1 : options.packThreads });
+      const nativeThreads = useNative ? NativeEntropyHost.threadsFor(options.packThreads, availableParallelism()) : null;
       this.randomxHost = useNative
-        ? new EntropyHostWithFallback({ threads: availableParallelism(), start: () => NativeEntropyHost.start({ binary: nativeBinary, threads: availableParallelism(), cacheEntries: NodeRandomxPool.autoEntropyCache(1, 2 * 2 ** 30 + NativeEntropyHost.FULL_MEMORY_BYTES), log: (line) => console.log(line) }), fallback: () => NodeRandomxPool.create({ threads: options.packThreads }), log: (line) => console.log(line) })
+        ? new EntropyHostWithFallback({ threads: nativeThreads, start: () => NativeEntropyHost.start({ binary: nativeBinary, threads: nativeThreads, cacheEntries: NodeRandomxPool.autoEntropyCache(1, 2 * 2 ** 30 + NativeEntropyHost.FULL_MEMORY_BYTES), log: (line) => console.log(line) }), fallback: () => NodeRandomxPool.create({ threads: options.packThreads }), log: (line) => console.log(line) })
         : host;
       console.log(useNative ? `packing with native RandomX from ${nativeBinary} (${NodeRandomxPool.machineSummary()})` : `packing in ${host.parallelism} RandomX thread(s) (${NodeRandomxPool.machineSummary()})`);
       this.packingNatively = useNative;
