@@ -41,12 +41,15 @@ class NativeEntropyTest extends TestCase {
     const starts = [0, 8192 * 5, 8 * 2 ** 20 - 8192];
     const slices = await native.entropySlices(keys[1], starts, 8192);
     const outside = await native.entropySlices(keys[1], [8 * 2 ** 20], 8192).then(() => 'answered', (error) => error.message);
+    await new Promise((resolve) => setTimeout(resolve, 50)); // the count lines come on the error stream, beside the answers
+    const counts = { ...native.counts };
     native.close();
     const wasm = new RandomxDirectHost(RandomxBundle.fromText(readFileSync(new URL('../vendor/randomx-arweave/randomx-arweave.iife.js', import.meta.url), 'utf8')));
     const fromWasm = await wasm.entropy(keys[1]);
     this.report('native entropy is the WebAssembly packer\'s, byte for byte', fromNative[1].length === 8 * 2 ** 20 && Bytes.equal(fromNative[1], fromWasm));
     this.report('slices are the entropy\'s bytes at each start, joined', slices.length === 3 * 8192 && starts.every((start, index) => Bytes.equal(slices.subarray(index * 8192, (index + 1) * 8192), fromWasm.subarray(start, start + 8192))));
     this.report('a slice past the end is refused, not made up', /could not make/.test(outside), outside);
+    this.report('it counts what RandomX made apart from what its cache served', counts.made === 3 && counts.reused + counts.joined === 2, JSON.stringify(counts));
     this.report('each answer goes to its own request', !Bytes.equal(fromNative[0], fromNative[1]) && !Bytes.equal(fromNative[1], fromNative[2]));
     this.finish();
   }

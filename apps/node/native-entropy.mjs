@@ -23,6 +23,8 @@ export class NativeEntropyHost {
     this.buffered = [];
     this.bufferedBytes = 0;
     this.stderrTail = '';
+    this.stderrPartial = ''; // a line not yet ended
+    this.counts = { made: 0, reused: 0, joined: 0 }; // what the process says it computed, served from its cache, and waited for
     child.stdout.on('data', (data) => this.received(data));
     child.on('exit', (code, signal) => this.failAll(new Error(`weave-entropy ended (${signal ?? `exit ${code}`}): ${this.stderrTail.trim().split('\n').at(-1) ?? ''}`)));
   }
@@ -59,11 +61,30 @@ export class NativeEntropyHost {
       child.on('error', reject);
       child.on('exit', (code, signal) => reject(new Error(`weave-entropy ended before it was ready (${signal ?? `exit ${code}`}): ${host.stderrTail.trim()}`)));
       child.stderr.on('data', (data) => {
-        host.stderrTail = (host.stderrTail + data).slice(-2000);
-        for (const line of String(data).split('\n').filter(Boolean)) log(`weave-entropy: ${line}`);
-        if (/^ready/m.test(String(data))) resolve(host);
+        for (const line of host.stderrLines(data)) {
+          if (host.counted(line)) continue;
+          host.stderrTail = (host.stderrTail + line + '\n').slice(-2000);
+          log(`weave-entropy: ${line}`);
+          if (/^ready/.test(line)) resolve(host);
+        }
       });
     });
+  }
+
+  /** The whole lines in a piece of the process's error output (a line can end in a later piece). */
+  stderrLines(data) {
+    const lines = (this.stderrPartial + data).split('\n');
+    this.stderrPartial = lines.pop();
+    return lines.filter(Boolean);
+  }
+
+  /** Takes a "counts: made N reused N joined N" line into `counts`; false for any other line. */
+  counted(line) {
+    const found = /^counts: made (\d+) reused (\d+) joined (\d+)$/.exec(line);
+    if (!found) return false;
+    // Threads write these lines at once, so one can arrive after a later one: each count only grows.
+    this.counts = { made: Math.max(this.counts.made, Number(found[1])), reused: Math.max(this.counts.reused, Number(found[2])), joined: Math.max(this.counts.joined, Number(found[3])) };
+    return true;
   }
 
   /** The whole entropy for `key` (8 MiB). */

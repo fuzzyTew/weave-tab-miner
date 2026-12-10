@@ -201,6 +201,9 @@ class EntropyServer {
         queue.pop_front();
       }
       const Entropy entropy = entropyFor(worker, request.key);
+      // One line a request, for the host to count (it keeps these lines out of its log): what
+      // RandomX actually computed, beside what its cache served and what waited on another thread.
+      std::fprintf(stderr, "counts: made %lu reused %lu joined %lu\n", madeCount.load(), reusedCount.load(), joinedCount.load());
       if (!entropy) {
         answer(request.id, nullptr, 0);
         continue;
@@ -231,13 +234,17 @@ class EntropyServer {
       auto found = cache.find(name);
       if (found != cache.end()) {
         recentlyUsed.splice(recentlyUsed.end(), recentlyUsed, found->second.second);
+        reusedCount++;
         return found->second.first;
       }
       auto inProgress = makingNow.find(name);
       if (inProgress != makingNow.end()) pending = inProgress->second;
       else makingNow.emplace(name, making.get_future().share());
     }
-    if (pending.valid()) return pending.get();
+    if (pending.valid()) {
+      joinedCount++;
+      return pending.get();
+    }
 
     auto made = std::make_shared<std::vector<unsigned char>>();
     const Entropy entropy = worker.entropyFor(key, *made) ? Entropy(made) : nullptr;
@@ -253,6 +260,7 @@ class EntropyServer {
         }
       }
     }
+    madeCount++;
     making.set_value(entropy);
     return entropy;
   }
@@ -269,6 +277,7 @@ class EntropyServer {
   const unsigned int threads;
   const size_t cacheEntries;
   std::mutex cacheMutex;
+  std::atomic<unsigned long> madeCount{0}, reusedCount{0}, joinedCount{0}; // entropies computed, served from the cache, and waited for while another thread made them
   std::list<std::string> recentlyUsed; // least recently used first
   std::map<std::string, std::pair<Entropy, std::list<std::string>::iterator>> cache;
   std::map<std::string, std::shared_future<Entropy>> makingNow;
