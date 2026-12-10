@@ -185,6 +185,16 @@ limited to this one bucket. 4000 chunks is about 1 GB, inside B2's free 10 GB.
 | Dec 8, 03:14 | 23 cores, native | 183 | 58 s | one node serving 99.7% (its answers slowing with load) |
 | Dec 8, 07:45 | 13 cores, native, spread | 213 | 137 s | 11,936 entropies: unpacking from 13 nodes' packings |
 | Dec 8, 08:17 | 19 cores, native, 3 packings | 140 | 54 s | 3 nodes, 3,456 entropies; uploads 8.6 MB/s |
+| Dec 9, 00:29 | 13 cores, native (Korea) | 173 | 55 s | fetching: the pacer held 22 at once on slower answers (3 nodes at 0.39 s) |
+| Dec 9, 00:36 | same, 64 fetches at once | 116 | 77 s | fetching (0.55 s an answer, twice as many served) |
+| Dec 9, 00:40 | same, 128 at once, 64 saves | 108 | 82 s | packing: fetches often idle, waiting for it |
+
+The same machine measured its own uploads to B2 first (`--upload-bench 4,16,64`: 8 MiB
+objects): 10.0 MiB/s with 4 at once (2.8 MiB/s each), 19.4 with 16, 19.0 with 64. So from
+Korea one upload is slow but about 16 at once reach the machine's path to us-east (~160 Mbit/s
+of its advertised 624), and a fill's saves (up to 32 at once) were not what held it. On that
+13-core machine the three come close: packing about 12 MiB/s, fetching 15 or more with enough
+in flight, uploads 19. The pacer now backs off only when sources serve less (FetchPacer).
 
 The network log of each fill (NetworkLog; the launcher prints it as the fill ends) is what
 found each of these: requests in flight over time, time waiting by kind of request, the
