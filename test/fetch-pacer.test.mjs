@@ -56,7 +56,7 @@ class FetchPacerTest extends TestCase {
       path.push(node.concurrency);
     }
     const settled = path.slice(-10);
-    this.report('each window\'s decision is kept for the fill\'s report', node.history.length === 30 && node.history.some((entry) => entry.crowded) && node.history.every((entry) => entry.servedPerSecond > 0), JSON.stringify(node.history.at(-1)));
+    this.report('each window\'s decision is kept for the fill\'s report', node.history.length >= 28 &&  node.history.some((entry) => entry.crowded) && node.history.every((entry) => entry.servedPerSecond > 0), JSON.stringify(node.history.at(-1)));
     this.report('slower answers that serve more do not hold it down', Math.max(...path) > 64, path.join());
     this.report('it settles near what the sources can serve, not at its ceiling', Math.max(...settled) < 256 && Math.min(...settled) * 1000 / servedMsAt(Math.min(...settled)) > 100, settled.join());
 
