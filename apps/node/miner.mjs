@@ -250,10 +250,11 @@ class ServerMiner {
     const fetchConcurrency = this.options.fetchConcurrency ?? (this.options.fillOnly ? 'auto' : String(ChunkFiller.CONCURRENCY));
     const bytesPerSecondCap = this.options.downloadCap ? Number(this.options.downloadCap) * 1e6 : null;
     this.fetchPacer = fetchConcurrency === 'auto'
-      // A fill starts at 16 at once: most of a request is waiting (on holes and slow sources), and the pacer finds the rest.
+      // A fill starts at 64 at once: most of a request is waiting (on holes and slow sources), 64 and 128 both beat 22 (Dec 9),
+      // and a fill of a few minutes is too short to climb there from 16; the pacer finds the rest.
       // The ceiling is high: a fill is mostly waiting (a chunk takes about a second), and 64 at once held the best runs near
       // 64 chunks/s whatever the link; the pacer climbs only while the rate rises, and backs off on 429.
-      ? new FetchPacer({ startConcurrency: this.options.fillOnly ? 16 : ChunkFiller.CONCURRENCY, maxConcurrency: Number(this.options.mostFetches), bytesPerSecondCap })
+      ? new FetchPacer({ startConcurrency: this.options.fillOnly ? 64 : ChunkFiller.CONCURRENCY, maxConcurrency: Number(this.options.mostFetches), bytesPerSecondCap })
       : new FetchPacer({ startConcurrency: Number(fetchConcurrency), fixed: true, bytesPerSecondCap });
     // Holes earlier fills found in this partition are skipped, and new ones added (a bucket's own record: WeaveHoles).
     const bucket = this.fillBucket;
@@ -362,7 +363,7 @@ class ServerMiner {
     const started = performance.now();
     const { held } = await filler.fill({ partitionNumber: this.partitionNumber, partitionUpperBound: this.session.partitionUpperBound, wanted, randomFraction }).finally(() => clearInterval(this.progressTimer));
     await this.weaveHoles?.save().catch((error) => console.error(`warn: holes not saved: ${error.message}`));
-    this.fillSummary = { chunks: held, seconds: (performance.now() - started) / 1000, packSeconds: this.packSeconds ?? 0, randomFraction, partition: this.partitionNumber, code: process.env.WEAVE_CODE_REVISION ?? null, packThreads: this.randomxHost?.parallelism ?? null, packer: this.randomxHost?.host?.mode ? `native, ${this.randomxHost.host.mode}` : 'WebAssembly', peakFetchBytesPerSecond: this.peakFetchBytesPerSecond ?? null, machine: NodeRandomxPool.machineSummary(), fetchConcurrency: `${fetchConcurrency}, ended at ${this.fetchPacer.concurrency}`, saveConcurrency: this.saveConcurrency ?? null, sources: this.gateway.chunkSources.summary(), entropies: this.entropySummary?.() ?? null };
+    this.fillSummary = { chunks: held, seconds: (performance.now() - started) / 1000, packSeconds: this.packSeconds ?? 0, randomFraction, partition: this.partitionNumber, code: process.env.WEAVE_CODE_REVISION ?? null, packThreads: this.randomxHost?.parallelism ?? null, packer: this.randomxHost?.host?.mode ? `native, ${this.randomxHost.host.mode}` : 'WebAssembly', peakFetchBytesPerSecond: this.peakFetchBytesPerSecond ?? null, machine: NodeRandomxPool.machineSummary(), fetchConcurrency: `${fetchConcurrency}, ended at ${this.fetchPacer.concurrency}`, saveConcurrency: this.saveConcurrency ?? null, fetchPacing: this.fetchPacer.fixed ? null : this.fetchPacer.history.map(({ concurrency, servedPerSecond, crowded }) => `${concurrency}${crowded ? '!' : ''}:${servedPerSecond ?? '-'}`).join(' '), sources: this.gateway.chunkSources.summary(), entropies: this.entropySummary?.() ?? null };
   }
 
   /**

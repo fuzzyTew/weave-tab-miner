@@ -32,8 +32,9 @@ export class FetchPacer {
    * More accurate would be to measure per source, since a crowd of requests can slow one
    * node while another idles; ArweaveGateway's SourceRecord already spreads them by load.
    */
-  constructor({ startConcurrency = 6, minConcurrency = 2, maxConcurrency = 64, fixed = false, bytesPerSecondCap = null, requestBytes = 256 * 1024, burstSeconds = 2, windowMs = 5_000, roundsPerWindow = 3, latencyRise = 8, crowdedShare = 0.8, bestFade = 0.995, minimumGain = 0.05, now = () => performance.now() } = {}) {
-    Object.assign(this, { minConcurrency, maxConcurrency, fixed, bytesPerSecondCap, requestBytes, burstSeconds, windowMs, roundsPerWindow, latencyRise, crowdedShare, bestFade, minimumGain, now });
+  constructor({ startConcurrency = 6, minConcurrency = 2, maxConcurrency = 64, fixed = false, bytesPerSecondCap = null, requestBytes = 256 * 1024, burstSeconds = 2, windowMs = 5_000, roundsPerWindow = 3, latencyRise = 8, crowdedShare = 0.8, bestFade = 0.995, minimumGain = 0.05, historyLength = 64, now = () => performance.now() } = {}) {
+    Object.assign(this, { minConcurrency, maxConcurrency, fixed, bytesPerSecondCap, requestBytes, burstSeconds, windowMs, roundsPerWindow, latencyRise, crowdedShare, bestFade, minimumGain, historyLength, now });
+    this.history = []; // { concurrency (before the change), medianMs, servedPerSecond, failing, crowded } a window
     this.mostServedPerSecond = 0; // Little's law's estimate, fading by bestFade a window
     this.mostServedAt = 0; // the concurrency it was seen at
     this.concurrency = fixed ? startConcurrency : Math.min(maxConcurrency, Math.max(minConcurrency, startConcurrency));
@@ -95,6 +96,9 @@ export class FetchPacer {
       this.mostServedAt = this.concurrency;
     }
     this.lastServedPerSecond = servedPerSecond;
+    // Each window's decision, so a fill's report shows how the pacer moved and why (the last `historyLength`).
+    this.history.push({ concurrency: this.concurrency, medianMs, servedPerSecond: servedPerSecond === null ? null : Math.round(servedPerSecond), failing: Math.round(failing * 100) / 100, crowded });
+    if (this.history.length > this.historyLength) this.history.shift();
     if (failing >= 0.2 || crowded || (medianMs !== null && medianMs > this.latencyRise * this.lowestMedianMs)) {
       this.concurrency = Math.max(this.minConcurrency, Math.floor(this.concurrency * 0.75));
     } else if (medianMs !== null) {
