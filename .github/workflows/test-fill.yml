@@ -35,6 +35,9 @@ on:
       save_concurrency:
         description: Batch uploads at once (auto from free memory, or a number, to see how uploads scale)
         default: auto
+      fetch_concurrency:
+        description: Chunk requests at once (auto paces by latency, or a fixed number)
+        default: auto
       upload_bench:
         description: Before filling, measure uploads at these numbers at once (e.g. 8,32,96; empty skips)
         default: ''
@@ -85,12 +88,14 @@ jobs:
           FOLDER: ${{ inputs.folder }}
           SAVE_CONCURRENCY: ${{ inputs.save_concurrency }}
           UPLOAD_BENCH: ${{ inputs.upload_bench }}
+          FETCH_CONCURRENCY: ${{ inputs.fetch_concurrency }}
         run: |
           # With a launcher-only account the store and address come from it; given as secrets otherwise.
           node apps/node/fill-launcher.mjs ${WEAVE_STORE:+--store "$WEAVE_STORE"} ${WEAVE_ADDRESS:+--address "$WEAVE_ADDRESS"} \
             --machines 1 --chunks "$CHUNKS" --max-dollars "$MAX_DOLLARS" --max-hours 1 --yes \
             ${PARTITION:+--partition "$PARTITION"} ${FOLDER:+--folder "$FOLDER"} \
-            ${SAVE_CONCURRENCY:+--save-concurrency "$SAVE_CONCURRENCY"} ${UPLOAD_BENCH:+--upload-bench "$UPLOAD_BENCH"} 2>&1 | tee fill-launch.log
+            ${SAVE_CONCURRENCY:+--save-concurrency "$SAVE_CONCURRENCY"} ${UPLOAD_BENCH:+--upload-bench "$UPLOAD_BENCH"} \
+            ${FETCH_CONCURRENCY:+--fetch-concurrency "$FETCH_CONCURRENCY"} 2>&1 | tee fill-launch.log
           exit "${PIPESTATUS[0]}"
 
       - name: Keep the launcher's output

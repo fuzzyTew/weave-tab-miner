@@ -72,7 +72,7 @@ export class FillMachineScript {
       // The native packer (one shared RandomX dataset with JIT for every core); if it cannot be built, the miner packs in WebAssembly and says so.
       FillMachineScript.NATIVE_BUILD,
       ...(uploadBench ? [FillMachineScript.uploadBench(store, uploadBench, job.uploadBenchFolder)] : []),
-      `timeout ${Math.round(maxHours * 3600)} node apps/node/miner.mjs --address ${quote(address)} --partition ${plan.partition} --chunks ${plan.chunksPerMachine} --fill-only --fill-slices ${plan.machines} --fill-job ${job.jobId} --log-times --fetch-concurrency ${fetchConcurrency} --save-concurrency ${quote(saveConcurrency)}${downloadCap ? ` --download-cap ${downloadCap}` : ''} --run-buffer ${runBufferGib} --store ${quote(store)} 2>&1 | tee /root/fill.log`,
+      `timeout ${Math.round(maxHours * 3600)} node apps/node/miner.mjs --address ${quote(address)} --partition ${plan.partition} --chunks ${plan.chunksPerMachine} --fill-only --fill-slices ${plan.machines} --fill-job ${job.jobId} --log-times --fetch-concurrency ${quote(fetchConcurrency)} --save-concurrency ${quote(saveConcurrency)}${downloadCap ? ` --download-cap ${downloadCap}` : ''} --run-buffer ${runBufferGib} --store ${quote(store)} 2>&1 | tee /root/fill.log`,
       // The status stays in FILL_STATUS for the hosts' last step (a failed Vast.ai machine waits for its log to be read).
       'FILL_STATUS=${PIPESTATUS[0]}; echo "$(date -u +%T) fill ended with status $FILL_STATUS"',
       afterwards,
