@@ -1,5 +1,5 @@
-// test/fetch-pacer.test.mjs — FetchPacer on a stand-in clock: it climbs while sources answer as
-// fast as before, backs off when they slow (crowding) or say they are overloaded, does not back
+// test/fetch-pacer.test.mjs — FetchPacer on a stand-in clock: it climbs while sources serve as
+// much or more, backs off when they serve less at as many in flight (crowding) or say they are overloaded, does not back
 // off when only the rate falls (holes, waiting on packing), stays within its bounds, and holds a
 // download under a bandwidth cap; ChunkFetcher follows it. Run: node test/fetch-pacer.test.mjs
 import { FetchPacer } from '../src/network/fetch-pacer.js';
@@ -10,7 +10,7 @@ import { TestCase } from './test-case.mjs';
 class FetchPacerTest extends TestCase {
   /** Feeds `pacer` one window at `bytesPerSecond`, `failedShare` of its requests failing as overload, served ones taking `servedMs`. */
   static window(pacer, clock, bytesPerSecond, failedShare = 0, servedMs = 500) {
-    const requests = 64; // enough for a window at the bound (roundsPerWindow × 20)
+    const requests = Math.max(64, pacer.roundsPerWindow * pacer.concurrency); // enough to close a window
     for (let request = 0; request < requests; request++) {
       clock.ms += pacer.windowMs / requests;
       const ok = request >= requests * failedShare;
@@ -37,13 +37,27 @@ class FetchPacerTest extends TestCase {
     FetchPacerTest.window(pacer, clock, 1e6);
     this.report('the rate falling alone (holes, waiting on packing) does not lower it', pacer.concurrency === 15, `${pacer.concurrency}`);
     FetchPacerTest.window(pacer, clock, 4e6, 0, 1500);
-    this.report('sources slowing to over twice their usual time lowers it', pacer.concurrency === 11, `${pacer.concurrency}`);
+    this.report('sources serving less than before at as many in flight (crowding) lowers it', pacer.concurrency === 11, `${pacer.concurrency}`);
     FetchPacerTest.window(pacer, clock, 0, 1);
     this.report('a window of nothing served (all holes or failed as overload) does not raise it', pacer.concurrency === 8, `${pacer.concurrency}`);
     FetchPacerTest.window(pacer, clock, 5e6, 0.3);
     this.report('when many requests fail as overload it backs off', pacer.concurrency === 6, `${pacer.concurrency}`);
     for (let window = 0; window < 20; window++) FetchPacerTest.window(pacer, clock, 1e6 * (window + 10));
-    this.report('it never passes its bound', pacer.concurrency === 20);
+    this.report('it never passes its bound', pacer.concurrency === 20, `${pacer.concurrency}`);
+
+    // As Dec 9: answers slowing from 390 ms at 22 to 550 ms at 64 serve twice as much, so it climbs on;
+    // past what the sources can serve (time each growing as fast as the number in flight) it stops.
+    const nodeClock = { ms: 0 };
+    const node = new FetchPacer({ startConcurrency: 16, maxConcurrency: 256, now: () => nodeClock.ms });
+    const servedMsAt = (inFlight) => Math.max(390 + (inFlight - 22) * 3.8, inFlight * 1000 / 150); // serving at most 150 a second
+    const path = [];
+    for (let window = 0; window < 30; window++) {
+      FetchPacerTest.window(node, nodeClock, 1e6, 0, servedMsAt(node.concurrency));
+      path.push(node.concurrency);
+    }
+    const settled = path.slice(-10);
+    this.report('slower answers that serve more do not hold it down', Math.max(...path) > 64, path.join());
+    this.report('it settles near what the sources can serve, not at its ceiling', Math.max(...settled) < 256 && Math.min(...settled) * 1000 / servedMsAt(Math.min(...settled)) > 100, settled.join());
 
     const capped = new FetchPacer({ bytesPerSecondCap: 1_000_000, requestBytes: 250_000, burstSeconds: 1, now: () => clock.ms });
     let started = 0;

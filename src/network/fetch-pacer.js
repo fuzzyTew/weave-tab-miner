@@ -8,10 +8,17 @@ export class FetchPacer {
    * `roundsPerWindow` × `concurrency` requests have finished, so a window is not noise) it
    * looks at what the sources said and how long they took:
    *   - down by a quarter when a fifth of requests fail as overload (finished's `ok` false:
-   *     the caller decides what counts, e.g. 429), or when the window's median time for a
-   *     served request is over `latencyRise` times the lowest such median seen: sources
-   *     slowing as more is asked of them is what crowding looks like;
+   *     the caller decides what counts, e.g. 429), or when the sources serve fewer than
+   *     `crowdedShare` of the most they have served at as many in flight as then or more, or
+   *     no real gain (`minimumGain`) on it with over a quarter more in flight: crowding is more asked and less served;
    *   - otherwise up by a quarter (at least one).
+   * What the sources serve is estimated by Little's law (in flight = rate × time each:
+   * concurrency / median served time), which counts only served requests' times, so holes and
+   * the fetcher waiting do not move it. Slower answers alone do not lower it: three nodes
+   * answered in 0.39 s at 22 at once and in 0.55 s at 64, serving twice as much, and a fill
+   * at 128 went faster still (Dec 9; the latency rule then held fills near 22). The most
+   * served fades by `bestFade` a window, so a source slowing for good is followed down.
+   * `latencyRise` remains a guard: a median over that many times the lowest seen lowers it.
    * The download rate alone does not lower it: it falls for reasons more requests do not
    * cause (a stretch of holes, the fetcher waiting for packing or saving), and a hill climb
    * on it walked a fill down to 2 requests at once while its node answered in under 2 s
@@ -25,8 +32,10 @@ export class FetchPacer {
    * More accurate would be to measure per source, since a crowd of requests can slow one
    * node while another idles; ArweaveGateway's SourceRecord already spreads them by load.
    */
-  constructor({ startConcurrency = 6, minConcurrency = 2, maxConcurrency = 64, fixed = false, bytesPerSecondCap = null, requestBytes = 256 * 1024, burstSeconds = 2, windowMs = 5_000, roundsPerWindow = 3, latencyRise = 2, now = () => performance.now() } = {}) {
-    Object.assign(this, { minConcurrency, maxConcurrency, fixed, bytesPerSecondCap, requestBytes, burstSeconds, windowMs, roundsPerWindow, latencyRise, now });
+  constructor({ startConcurrency = 6, minConcurrency = 2, maxConcurrency = 64, fixed = false, bytesPerSecondCap = null, requestBytes = 256 * 1024, burstSeconds = 2, windowMs = 5_000, roundsPerWindow = 3, latencyRise = 8, crowdedShare = 0.8, bestFade = 0.995, minimumGain = 0.05, now = () => performance.now() } = {}) {
+    Object.assign(this, { minConcurrency, maxConcurrency, fixed, bytesPerSecondCap, requestBytes, burstSeconds, windowMs, roundsPerWindow, latencyRise, crowdedShare, bestFade, minimumGain, now });
+    this.mostServedPerSecond = 0; // Little's law's estimate, fading by bestFade a window
+    this.mostServedAt = 0; // the concurrency it was seen at
     this.concurrency = fixed ? startConcurrency : Math.min(maxConcurrency, Math.max(minConcurrency, startConcurrency));
     this.window = FetchPacer.emptyWindow(now());
     this.lastRate = null;
@@ -74,7 +83,19 @@ export class FetchPacer {
     const served = this.window.servedMs.sort((left, right) => left - right);
     const medianMs = served.length ? served[Math.floor(served.length / 2)] : null;
     if (medianMs !== null) this.lowestMedianMs = Math.min(this.lowestMedianMs, medianMs);
-    if (failing >= 0.2 || (medianMs !== null && medianMs > this.latencyRise * this.lowestMedianMs)) {
+    const servedPerSecond = medianMs ? (this.concurrency * 1000) / medianMs : null;
+    this.mostServedPerSecond *= this.bestFade;
+    // Fewer served counts only at as many in flight as served the most: below that, less is expected.
+    // Past it by a quarter with no more served is crowding too: the extra requests only queue.
+    const crowded = servedPerSecond !== null && this.concurrency >= this.mostServedAt
+      && (servedPerSecond < this.crowdedShare * this.mostServedPerSecond || (this.concurrency >= 1.25 * this.mostServedAt && servedPerSecond <= (1 + this.minimumGain) * this.mostServedPerSecond));
+    // Only a real gain moves the best (and where it was seen) up: noise around a plateau must not carry it to the ceiling.
+    if (servedPerSecond !== null && (servedPerSecond > (1 + this.minimumGain) * this.mostServedPerSecond || this.concurrency <= this.mostServedAt && servedPerSecond >= this.mostServedPerSecond)) {
+      this.mostServedPerSecond = servedPerSecond;
+      this.mostServedAt = this.concurrency;
+    }
+    this.lastServedPerSecond = servedPerSecond;
+    if (failing >= 0.2 || crowded || (medianMs !== null && medianMs > this.latencyRise * this.lowestMedianMs)) {
       this.concurrency = Math.max(this.minConcurrency, Math.floor(this.concurrency * 0.75));
     } else if (medianMs !== null) {
       this.concurrency = Math.min(this.maxConcurrency, this.concurrency + Math.max(1, Math.floor(this.concurrency / 4)));
