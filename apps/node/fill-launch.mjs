@@ -54,7 +54,13 @@ export class FillMachineScript {
     + 'cmake -S native/weave-entropy -B native/weave-entropy/build -DCMAKE_BUILD_TYPE=Release && cmake --build native/weave-entropy/build -j "$(nproc)"; '
     + 'echo "$(date -u +%T) native packer build ended with status $?"';
 
-  static build({ repoUrl, ref, store, address, plan, job, maxHours, env, runBufferGib, afterwards, fetchConcurrency = 'auto', downloadCap = null }) {
+  /**
+   * With `uploadBench` (write concurrencies, e.g. "8,32,96"), the machine first measures its
+   * uploads to the bucket (bucket-bench.mjs, writes only, objects of 8 MiB deleted after, every
+   * version), so a fill's upload rate can be told apart from the machine's link and from how
+   * many uploads ran at once (`saveConcurrency`, the miner's --save-concurrency).
+   */
+  static build({ repoUrl, ref, store, address, plan, job, maxHours, env, runBufferGib, afterwards, fetchConcurrency = 'auto', downloadCap = null, saveConcurrency = 'auto', uploadBench = null }) {
     const quote = (value) => `'${String(value).replaceAll("'", "'\\''")}'`;
     const exports = Object.entries(env).map(([name, value]) => `export ${name}=${quote(value)}`).join('\n');
     // Nothing is quietened: what each step prints goes to the instance's log (the provider's
@@ -65,11 +71,23 @@ export class FillMachineScript {
       `git init /w && cd /w && git fetch --depth 1 ${quote(repoUrl)} ${quote(ref)} && git checkout FETCH_HEAD && git log -1 --format='code at %H' && export WEAVE_CODE_REVISION=$(git rev-parse HEAD)`,
       // The native packer (one shared RandomX dataset with JIT for every core); if it cannot be built, the miner packs in WebAssembly and says so.
       FillMachineScript.NATIVE_BUILD,
-      `timeout ${Math.round(maxHours * 3600)} node apps/node/miner.mjs --address ${quote(address)} --partition ${plan.partition} --chunks ${plan.chunksPerMachine} --fill-only --fill-slices ${plan.machines} --fill-job ${job.jobId} --log-times --fetch-concurrency ${fetchConcurrency}${downloadCap ? ` --download-cap ${downloadCap}` : ''} --run-buffer ${runBufferGib} --store ${quote(store)} 2>&1 | tee /root/fill.log`,
+      ...(uploadBench ? [FillMachineScript.uploadBench(store, uploadBench, job.uploadBenchFolder)] : []),
+      `timeout ${Math.round(maxHours * 3600)} node apps/node/miner.mjs --address ${quote(address)} --partition ${plan.partition} --chunks ${plan.chunksPerMachine} --fill-only --fill-slices ${plan.machines} --fill-job ${job.jobId} --log-times --fetch-concurrency ${fetchConcurrency} --save-concurrency ${quote(saveConcurrency)}${downloadCap ? ` --download-cap ${downloadCap}` : ''} --run-buffer ${runBufferGib} --store ${quote(store)} 2>&1 | tee /root/fill.log`,
       // The status stays in FILL_STATUS for the hosts' last step (a failed Vast.ai machine waits for its log to be read).
       'FILL_STATUS=${PIPESTATUS[0]}; echo "$(date -u +%T) fill ended with status $FILL_STATUS"',
       afterwards,
     ].join('\n');
+  }
+
+  /**
+   * The upload measurement's step: as many 8 MiB objects as the most at once, written at
+   * each of `concurrencies`, its numbers saved under `resultsFolder` (one file a machine) for
+   * the launcher to print; a failure is said and the fill goes on.
+   */
+  static uploadBench(store, concurrencies, resultsFolder) {
+    if (!/^\d+(,\d+)*$/.test(concurrencies)) throw new Error(`--upload-bench is write concurrencies such as 8,32,96, not ${concurrencies}`);
+    const most = Math.max(...concurrencies.split(',').map(Number));
+    return `echo "$(date -u +%T) measuring uploads to the bucket"; node apps/node/bucket-bench.mjs '${store.replaceAll("'", "'\\''")}' --objects ${most} --run 32 --writes ${concurrencies} --concurrency none --results "${resultsFolder}$(hostname).json" || echo "$(date -u +%T) the upload measurement failed (status $?); filling anyway"`;
   }
 }
 
@@ -578,7 +596,7 @@ export class LauncherAccount {
 
 export class FillLauncherCommand {
   /** The command line: options as in the file's header, keys from the environment. */
-  static DEFAULTS = { store: null, address: null, partition: null, machines: '1', chunks: '4000', maxDollars: '2', maxHours: '2', maxDollarsPerHour: '0.3', minCores: '8', minMbps: '500', ref: 'main', repo: 'https://github.com/fuzzyTew/weave-tab-miner', runBuffer: '2', dryRun: false, yes: false, hosts: null, akashMaxUaktPerBlock: '1000', showPassphrase: false, fetchConcurrency: 'auto', downloadCap: null, makeLauncherAccount: false, clearBucket: false, folder: null };
+  static DEFAULTS = { store: null, address: null, partition: null, machines: '1', chunks: '4000', maxDollars: '2', maxHours: '2', maxDollarsPerHour: '0.3', minCores: '8', minMbps: '500', ref: 'main', repo: 'https://github.com/fuzzyTew/weave-tab-miner', runBuffer: '2', dryRun: false, yes: false, hosts: null, akashMaxUaktPerBlock: '1000', showPassphrase: false, fetchConcurrency: 'auto', saveConcurrency: 'auto', uploadBench: null, downloadCap: null, makeLauncherAccount: false, clearBucket: false, folder: null };
 
   /** What the command asks for when it is not given: [option or environment name, question, default, secret]. */
   static QUESTIONS = [
@@ -676,6 +694,23 @@ export class FillLauncherCommand {
         if (describe) for (const line of NetworkLog.describe(saved)) log(`  ${line}`);
       } catch (error) {
         log(`slice ${report.slice}: its network log could not be read: ${error.message.split('\n')[0]}`);
+      }
+    }
+  }
+
+  /** Prints each machine's upload measurement (FillMachineScript.uploadBench) saved under `job`. */
+  static async printUploadBenches(bucket, job, { log = console.log } = {}) {
+    const { keys } = await bucket.list({ prefix: job.uploadBenchFolder }).catch((error) => {
+      log(`the upload measurements could not be listed: ${error.message.split('\n')[0]}`);
+      return { keys: [] };
+    });
+    for (const key of keys) {
+      try {
+        const { objectBytes, phases } = JSON.parse(new TextDecoder().decode(await bucket.get(key)));
+        log(`uploads from ${key.slice(job.uploadBenchFolder.length).replace(/\.json$/, '')}, objects of ${objectBytes / 2 ** 20} MiB:`);
+        for (const phase of phases) log(`  ${phase.label}: ${phase.mebibytesPerSecond.toFixed(1)} MiB/s in all, ${phase.oneRequestMebibytesPerSecond.toFixed(1)} MiB/s each, median ${Math.round(phase.medianMs)} ms, ${phase.failures} failed, other statuses: ${phase.otherStatuses}`);
+      } catch (error) {
+        log(`${key}: could not be read: ${error.message.split('\n')[0]}`);
       }
     }
   }
@@ -813,7 +848,7 @@ export class FillLauncherCommand {
       console.log(`estimating speed from ${model.calibratedFrom.packing} report(s) for packing (${model.packChunksPerThreadSecond.toFixed(1)} chunks a thread-second) and ${model.calibratedFrom.sources} for sources (${(model.sourceBytesPerSecond / 2 ** 20).toFixed(1)} MiB/s a machine)`);
       const hosts = FillLauncherCommand.hostsFor(options, env, model);
       const job = new FillJob({ prefix });
-      const script = FillMachineScript.build({ repoUrl: options.repo, ref: options.ref, store: options.store, address: options.address, plan, job, maxHours: Number(options.maxHours), env: bucketEnv, runBufferGib: options.runBuffer, afterwards: hosts.afterwards, fetchConcurrency: options.fetchConcurrency, downloadCap: options.downloadCap });
+      const script = FillMachineScript.build({ repoUrl: options.repo, ref: options.ref, store: options.store, address: options.address, plan, job, maxHours: Number(options.maxHours), env: bucketEnv, runBufferGib: options.runBuffer, afterwards: hosts.afterwards, fetchConcurrency: options.fetchConcurrency, downloadCap: options.downloadCap, saveConcurrency: options.saveConcurrency, uploadBench: options.uploadBench });
       const meter = new ProgressLine();
       const launcher = new FillLauncher({ log: (line) => meter.print(line), hosts, bucket, job, plan, script, maxDollars: Number(options.maxDollars), maxHours: Number(options.maxHours) });
       console.log(`plan: ${plan.machines} machine(s) × ${plan.chunksPerMachine} chunks = ${(plan.totalBytes / 1e9).toFixed(2)} GB of partition ${plan.partition} into ${options.store}, on ${hosts.name}, as fill job ${job.jobId}`);
@@ -838,6 +873,7 @@ export class FillLauncherCommand {
       const reports = await launcher.run(offered);
       console.log(JSON.stringify(reports, null, 2));
       await FillLauncherCommand.fetchNetworkLogs(bucket, reports);
+      if (options.uploadBench) await FillLauncherCommand.printUploadBenches(bucket, job);
     } catch (error) {
       console.error(`error: ${error.message}`);
       process.exitCode = 1;

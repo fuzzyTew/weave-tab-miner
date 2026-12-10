@@ -142,6 +142,19 @@ class FillLauncherTest extends TestCase {
     this.report('every machine runs the same script, claiming one of the slices, under a time limit, then the hosts\' last step', /timeout 7200 node apps\/node\/miner\.mjs .*--fill-slices 4 --fill-job job9 /.test(script) && script.endsWith('sleep infinity'));
     this.report('the machine passes the revision it checked out to the miner', script.includes('export WEAVE_CODE_REVISION=$(git rev-parse HEAD)'));
     this.report('it fits Vast.ai\'s 4048-character limit', script.length < 4048, `${script.length} characters`);
+    const benchJob = new FillJob({ prefix: 'weave/', jobId: 'job9' });
+    const benched = FillMachineScript.build({ repoUrl: 'https://example.test/repo', ref: 'abc123', store: 's3://bucket/weave', address: 'A'.repeat(43), plan, job: benchJob, maxHours: 2, env: {}, runBufferGib: 2, afterwards: 'sleep infinity', saveConcurrency: '64', uploadBench: '8,32,96' });
+    const benchAt = benched.indexOf('bucket-bench.mjs');
+    this.report('an upload measurement runs before the fill, writes only, saving its numbers in the job', benchAt > 0 && benchAt < benched.indexOf('miner.mjs') && /--objects 96 --run 32 --writes 8,32,96 --concurrency none --results "weave\/fill-jobs\/job9\/upload-bench\/\$\(hostname\)\.json" \|\| echo/.test(benched), benched.slice(benchAt, benchAt + 200));
+    this.report('the saves at once reach the miner', /miner\.mjs .*--save-concurrency '64'/.test(benched) && /--save-concurrency 'auto'/.test(script));
+    this.report('with the measurement it still fits Vast.ai\'s limit', benched.length < 4048, `${benched.length} characters`);
+    const badBench = (() => { try { FillMachineScript.uploadBench('s3://b/w', '8;rm', 'x/'); return 'accepted'; } catch (error) { return error.message; } })();
+    this.report('concurrencies other than numbers are refused, never put in the script', /--upload-bench is write concurrencies/.test(badBench), badBench);
+    const printed = [];
+    const results = { objectBytes: 8 * 2 ** 20, phases: [{ label: 'write, 8 at a time', mebibytesPerSecond: 9.5, oneRequestMebibytesPerSecond: 1.2, medianMs: 6600, failures: 0, otherStatuses: 'none' }] };
+    const benchBucket = { list: async ({ prefix }) => ({ keys: prefix === 'weave/fill-jobs/job9/upload-bench/' ? ['weave/fill-jobs/job9/upload-bench/C.12345.json'] : [] }), get: async () => new TextEncoder().encode(JSON.stringify(results)) };
+    await FillLauncherCommand.printUploadBenches(benchBucket, benchJob, { log: (line) => printed.push(line) });
+    this.report('the launcher prints each machine\'s measurement', printed[0] === 'uploads from C.12345, objects of 8 MiB:' && printed[1] === '  write, 8 at a time: 9.5 MiB/s in all, 1.2 MiB/s each, median 6600 ms, 0 failed, other statuses: none', printed.join(' | '));
 
     const written = new Map();
     const akash = new AkashHosts({ path: '/tmp/deploy.yaml', cpu: 8, maxUaktPerBlock: 1000, log: () => {}, writeFile: async (path, text) => written.set(path, text) });

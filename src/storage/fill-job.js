@@ -43,6 +43,11 @@ export class FillJob {
     return `${this.prefix}${FillJob.FOLDER}${this.jobId}/`;
   }
 
+  /** Where machines save their upload measurements (FillMachineScript.uploadBench), one file each. */
+  get uploadBenchFolder() {
+    return `${this.folder}upload-bench/`;
+  }
+
   claimKey(slice) {
     return `${this.folder}claims/slice-${slice}.json`;
   }
