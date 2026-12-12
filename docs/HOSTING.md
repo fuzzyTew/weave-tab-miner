@@ -189,6 +189,16 @@ limited to this one bucket. 4000 chunks is about 1 GB, inside B2's free 10 GB.
 | Dec 9, 00:36 | same, 64 fetches at once | 116 | 77 s | fetching (0.55 s an answer, twice as many served) |
 | Dec 9, 00:40 | same, 128 at once, 64 saves | 108 | 82 s | packing: fetches often idle, waiting for it |
 
+| Dec 10, 01:37 | 19 cores, 38 threads (2×), Korea | 122 | 91 s | packing: 1,220 entropies; 2× threads gained ~2% on 93 s |
+| Dec 12, 11:05 | 12 cores (France), 17 threads | 85 | 49 s | 160 entropies made, 160 distinct |
+| Dec 12, 11:08 | same type, 11 threads | 93 | 59 s | 640 entropies made, 640 distinct: about 1 thread-second each |
+
+Entropies made equal the distinct ones asked for, so nothing is computed twice; what varies
+is what the chunks need: 32 a footprint for our packing, plus 32 for each node packing they
+arrive in. At about a thread-second an entropy, our own packing alone is about 8 MiB a
+thread-second (1,024 chunks per 32), far above fetching or uploading; unpacking from several
+node packings is what makes packing the limit. Threads past the cores add little.
+
 The same machine measured its own uploads to B2 first (`--upload-bench 4,16,64`: 8 MiB
 objects): 10.0 MiB/s with 4 at once (2.8 MiB/s each), 19.4 with 16, 19.0 with 64. So from
 Korea one upload is slow but about 16 at once reach the machine's path to us-east (~160 Mbit/s
