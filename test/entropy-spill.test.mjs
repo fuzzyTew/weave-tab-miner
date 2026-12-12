@@ -39,6 +39,7 @@ class EntropySpillTest extends TestCase {
 
       const again = await cache.entropy(new Uint8Array([1]));
       this.report('and read back from there, not computed again', cache.readBack === 1 && source.computedKeys.length === 5 && again[0] === 1 && again.length === 64);
+      this.report('it counts the different entropies asked for (the least any source could make)', cache.distinct === 5, `${cache.distinct}`);
 
       for (const key of [6, 7, 8, 9]) await cache.entropy(new Uint8Array([key]));
       await EntropySpillTest.settle(spill);

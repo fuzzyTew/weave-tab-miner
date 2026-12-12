@@ -343,7 +343,7 @@ class ServerMiner {
     this.entropySummary = () => {
       const cache = filler.entropySource;
       // `asked` counts every request; with the native packer `native` says what RandomX actually computed (made) and what its own cache served.
-      return { asked: cache.computed, native: this.randomxHost?.host?.counts ?? null, reusedInMemory: cache.reused, readFromDisk: cache.readBack, writtenToDisk: entropySpill?.writes ?? 0, diskWriteFailures: cache.spillFailures };
+      return { asked: cache.computed, distinct: cache.distinct, native: this.randomxHost?.host?.counts ?? null, reusedInMemory: cache.reused, readFromDisk: cache.readBack, writtenToDisk: entropySpill?.writes ?? 0, diskWriteFailures: cache.spillFailures };
     };
     if (this.options.sample) {
       // The saved block's two chunks, from its own proofs, unless the store has them already.

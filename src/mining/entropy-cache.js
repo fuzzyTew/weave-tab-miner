@@ -25,6 +25,14 @@ export class EntropyCache {
     this.reused = 0;
     this.readBack = 0;
     this.spillFailures = 0;
+    // Every key asked for, to tell a source's recomputing (made over this) from what the
+    // chunks need (this: 32 a footprint for each packing involved). About 70 bytes a key.
+    this.distinctKeys = new Set();
+  }
+
+  /** How many different entropies were asked for: the least any source could have made. */
+  get distinct() {
+    return this.distinctKeys.size;
   }
 
   /**
@@ -45,6 +53,7 @@ export class EntropyCache {
   async entropySlices(key, starts, length) {
     if (this.slicesNatively) {
       this.computed++; // made or kept by the source; counted as asked for
+      this.distinctKeys.add(Bytes.toHex(key));
       return this.source.entropySlices(key, starts, length);
     }
     return EntropySlices.cut(await this.entropy(key), starts, length);
@@ -62,6 +71,7 @@ export class EntropyCache {
       return this.source.entropy(key);
     }
     const keyHex = Bytes.toHex(key);
+    this.distinctKeys.add(keyHex);
     const held = this.entries.get(keyHex);
     if (held) {
       this.reused++;
