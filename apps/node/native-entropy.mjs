@@ -148,7 +148,10 @@ export class NativeEntropyHost {
 
   take(count) {
     const joined = this.buffered.length === 1 ? this.buffered[0] : Buffer.concat(this.buffered);
-    const taken = Buffer.from(joined.subarray(0, count)); // a copy, so the rest of the pipe's buffer can go
+    // A copy, so the rest of the pipe's buffer can go; in its own memory (not Node's shared pool), so the slices after the
+    // 8-byte header start on a word boundary and ChunkPacker.xorInto takes them four bytes at a time.
+    const taken = Buffer.allocUnsafeSlow(count);
+    joined.copy(taken, 0, 0, count);
     const rest = joined.subarray(count);
     this.buffered = rest.length ? [rest] : [];
     this.bufferedBytes = rest.length;

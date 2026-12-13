@@ -244,6 +244,21 @@ export class ChunkPacker {
   }
 
   /**
+   * XORs `source` into `target` (equal lengths), four bytes at a time when both start on a
+   * 4-byte boundary (fresh chunk buffers do; a pipe's answers may not), else a byte at a time.
+   * Every packed byte passes through here on the fill's one main thread.
+   */
+  static xorInto(target, source) {
+    if (target.byteOffset % 4 === 0 && source.byteOffset % 4 === 0 && target.length % 4 === 0) {
+      const targetWords = new Uint32Array(target.buffer, target.byteOffset, target.length / 4);
+      const sourceWords = new Uint32Array(source.buffer, source.byteOffset, source.length / 4);
+      for (let index = 0; index < targetWords.length; index++) targetWords[index] ^= sourceWords[index];
+      return;
+    }
+    for (let index = 0; index < target.length; index++) target[index] ^= source[index];
+  }
+
+  /**
    * Pack chunks given as [{ bytes, endOffset }]. Returns one 256 KiB packed buffer per
    * chunk, in order. `onEntropy(done, total)` reports progress per entropy computed.
    */
@@ -270,8 +285,7 @@ export class ChunkPacker {
       const material = slicing ? await this.entropySource.entropySlices(key, sliceStarts, subChunkSize) : await this.entropySource.entropy(key);
       uses.forEach(([chunkIndex, subChunkIndex], use) => {
         const sliceStart = slicing ? use * subChunkSize : sliceStarts[use];
-        const target = packed[chunkIndex].subarray(subChunkIndex * subChunkSize, (subChunkIndex + 1) * subChunkSize);
-        for (let index = 0; index < subChunkSize; index++) target[index] ^= material[sliceStart + index];
+        ChunkPacker.xorInto(packed[chunkIndex].subarray(subChunkIndex * subChunkSize, (subChunkIndex + 1) * subChunkSize), material.subarray(sliceStart, sliceStart + subChunkSize));
       });
       onEntropy(++done, jobs.length);
     };
