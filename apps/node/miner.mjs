@@ -55,11 +55,13 @@
 // and WEAVE_S3_REGION for buckets that do not name theirs.
 // --medium plans reads for that kind of drive (StorageMedium presets, positions in weave
 // order as the store keeps them); without it, read times are measured as mining goes.
+import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { availableParallelism, freemem, homedir, hostname } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Bytes } from '../../src/core/bytes.js';
+import { Sha256 } from '../../src/core/sha256.js';
 import { ConsensusConstants } from '../../src/core/constants.js';
 import { SliceClaims } from '../../src/storage/slice-claims.js';
 import { FillJob } from '../../src/storage/fill-job.js';
@@ -129,6 +131,8 @@ class ServerMiner {
 
   /** The command's entry point: parses `argv`, runs, and reports an error as the exit code. */
   static async main(argv) {
+    // Node's SHA-256 for large inputs: chunk proofs and the bucket's signatures hash every chunk (Sha256.useHostDigest says why).
+    Sha256.useHostDigest((parts) => { const hash = createHash('sha256'); for (const part of parts) hash.update(part); return new Uint8Array(hash.digest()); });
     let miner = null;
     try {
       const options = CommandLineOptions.parse(argv);

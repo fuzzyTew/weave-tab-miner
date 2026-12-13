@@ -121,6 +121,25 @@ export class Sha256 {
   }
 
   static hash(...parts) {
+    const length = parts.reduce((sum, part) => sum + part.length, 0);
+    if (Sha256.hostDigest && length >= Sha256.hostDigestFrom) return Sha256.hostDigest(parts);
     return Sha256.shared.digest(Bytes.concat(...parts));
   }
+
+  /**
+   * A synchronous SHA-256 the host offers (Node's node:crypto), used for inputs of
+   * `fromBytes` or more: plain JavaScript hashes about 125 MiB/s, Node's about 13 times
+   * that, and a fill hashes every chunk twice (its proof, and the bucket's signature), on
+   * the one thread that also unpacks, packs and fetches (Dec 13: 12 s of a 75 s fill
+   * checking proofs). `digest(parts)` takes Uint8Arrays and answers 32 bytes. Short inputs
+   * stay here: a call into the host costs more than they do. Browsers have no synchronous
+   * one (WebCrypto's is asynchronous), so they keep this class's.
+   */
+  static useHostDigest(digest, { fromBytes = 4096 } = {}) {
+    Sha256.hostDigest = digest;
+    Sha256.hostDigestFrom = fromBytes;
+  }
+
+  static hostDigest = null;
+  static hostDigestFrom = Infinity;
 }
