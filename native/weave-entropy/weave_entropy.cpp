@@ -15,6 +15,7 @@
 // bytes. Answers come in the order they finish, not the order asked.
 // Progress and errors go to stderr as text; "ready" once it takes requests.
 #include <atomic>
+#include <chrono>
 #include <condition_variable>
 #include <future>
 #include <list>
@@ -203,7 +204,7 @@ class EntropyServer {
       const Entropy entropy = entropyFor(worker, request.key);
       // One line a request, for the host to count (it keeps these lines out of its log): what
       // RandomX actually computed, beside what its cache served and what waited on another thread.
-      std::fprintf(stderr, "counts: made %lu reused %lu joined %lu\n", madeCount.load(), reusedCount.load(), joinedCount.load());
+      std::fprintf(stderr, "counts: made %lu reused %lu joined %lu making_ms %lu\n", madeCount.load(), reusedCount.load(), joinedCount.load(), makingMicroseconds.load() / 1000);
       if (!entropy) {
         answer(request.id, nullptr, 0);
         continue;
@@ -247,7 +248,9 @@ class EntropyServer {
     }
 
     auto made = std::make_shared<std::vector<unsigned char>>();
+    const auto makingStarted = std::chrono::steady_clock::now();
     const Entropy entropy = worker.entropyFor(key, *made) ? Entropy(made) : nullptr;
+    makingMicroseconds += std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - makingStarted).count();
     {
       std::lock_guard<std::mutex> lock(cacheMutex);
       makingNow.erase(name);
@@ -277,7 +280,7 @@ class EntropyServer {
   const unsigned int threads;
   const size_t cacheEntries;
   std::mutex cacheMutex;
-  std::atomic<unsigned long> madeCount{0}, reusedCount{0}, joinedCount{0}; // entropies computed, served from the cache, and waited for while another thread made them
+  std::atomic<unsigned long> madeCount{0}, reusedCount{0}, joinedCount{0}, makingMicroseconds{0}; // makingMicroseconds: thread time in RandomX, summed over threads; // entropies computed, served from the cache, and waited for while another thread made them
   std::list<std::string> recentlyUsed; // least recently used first
   std::map<std::string, std::pair<Entropy, std::list<std::string>::iterator>> cache;
   std::map<std::string, std::shared_future<Entropy>> makingNow;

@@ -24,7 +24,7 @@ export class NativeEntropyHost {
     this.bufferedBytes = 0;
     this.stderrTail = '';
     this.stderrPartial = ''; // a line not yet ended
-    this.counts = { made: 0, reused: 0, joined: 0 }; // what the process says it computed, served from its cache, and waited for
+    this.counts = { made: 0, reused: 0, joined: 0, makingMs: 0 }; // what the process says it computed, served from its cache, waited for, and the thread time computing
     child.stdout.on('data', (data) => this.received(data));
     child.on('exit', (code, signal) => this.failAll(new Error(`weave-entropy ended (${signal ?? `exit ${code}`}): ${this.stderrTail.trim().split('\n').at(-1) ?? ''}`)));
   }
@@ -78,12 +78,12 @@ export class NativeEntropyHost {
     return lines.filter(Boolean);
   }
 
-  /** Takes a "counts: made N reused N joined N" line into `counts`; false for any other line. */
+  /** Takes a "counts: made N reused N joined N making_ms N" line into `counts`; false for any other line. */
   counted(line) {
-    const found = /^counts: made (\d+) reused (\d+) joined (\d+)$/.exec(line);
+    const found = /^counts: made (\d+) reused (\d+) joined (\d+)(?: making_ms (\d+))?$/.exec(line);
     if (!found) return false;
     // Threads write these lines at once, so one can arrive after a later one: each count only grows.
-    this.counts = { made: Math.max(this.counts.made, Number(found[1])), reused: Math.max(this.counts.reused, Number(found[2])), joined: Math.max(this.counts.joined, Number(found[3])) };
+    this.counts = { made: Math.max(this.counts.made, Number(found[1])), reused: Math.max(this.counts.reused, Number(found[2])), joined: Math.max(this.counts.joined, Number(found[3])), makingMs: Math.max(this.counts.makingMs, Number(found[4] ?? 0)) };
     return true;
   }
 
