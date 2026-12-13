@@ -193,6 +193,15 @@ limited to this one bucket. 4000 chunks is about 1 GB, inside B2's free 10 GB.
 | Dec 12, 11:05 | 12 cores (France), 17 threads | 85 | 49 s | 160 entropies made, 160 distinct |
 | Dec 12, 11:08 | same type, 11 threads | 93 | 59 s | 640 entropies made, 640 distinct: about 1 thread-second each |
 
+| Dec 13, 09:49 | 12 cores (France), 1 packing a footprint | 75 | 41 s | packing split: unpack 7, check proofs 12, pack 22 s; RandomX 20 thread-s for 160 entropies |
+| Dec 13, 09:56 | same, node:crypto SHA-256, word XOR | 75 | 23 s | unpack 1, check 5, pack 18 s; fetching ramps up and tails off |
+
+RandomX itself is cheap: about 0.13 thread-seconds an entropy (makingMs over made), so our
+own packing is about 64 MiB a thread-second and unpacking one node packing halves that. The
+rest of "packing" was the fill's one JavaScript thread: hashing every chunk in plain
+JavaScript (proofs, and again for the bucket's signature), byte-wise XOR, and the fetching
+it shares the thread with.
+
 Entropies made equal the distinct ones asked for, so nothing is computed twice; what varies
 is what the chunks need: 32 a footprint for our packing, plus 32 for each node packing they
 arrive in. At about a thread-second an entropy, our own packing alone is about 8 MiB a
