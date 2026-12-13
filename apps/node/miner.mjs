@@ -330,8 +330,10 @@ class ServerMiner {
           : `saved them in ${seconds.toFixed(0)} s (${(bytes / 2 ** 20 / Math.max(seconds, 0.001)).toFixed(1)} MiB/s)`);
         this.reportFillProgress().catch((error) => console.error(`warn: progress not saved: ${error.message}`));
       },
-      onBatchHeld: ({ count, seconds }) => {
+      onBatchHeld: ({ count, seconds, phases }) => {
         this.packSeconds = (this.packSeconds ?? 0) + seconds;
+        this.packPhases ??= { unpack: 0, check: 0, pack: 0 };
+        for (const [phase, phaseSeconds] of Object.entries(phases ?? {})) this.packPhases[phase] += phaseSeconds;
         this.heldSoFar = (this.heldSoFar ?? 0) + count;
         console.log(`\npacked and held ${count} chunks in ${seconds.toFixed(0)} s`);
         this.reportFillProgress().catch((error) => console.error(`warn: progress not saved: ${error.message}`));
@@ -365,7 +367,7 @@ class ServerMiner {
     const started = performance.now();
     const { held } = await filler.fill({ partitionNumber: this.partitionNumber, partitionUpperBound: this.session.partitionUpperBound, wanted, randomFraction }).finally(() => clearInterval(this.progressTimer));
     await this.weaveHoles?.save().catch((error) => console.error(`warn: holes not saved: ${error.message}`));
-    this.fillSummary = { chunks: held, seconds: (performance.now() - started) / 1000, packSeconds: this.packSeconds ?? 0, randomFraction, partition: this.partitionNumber, code: process.env.WEAVE_CODE_REVISION ?? null, packThreads: this.randomxHost?.parallelism ?? null, packer: this.randomxHost?.host?.mode ? `native, ${this.randomxHost.host.mode}` : 'WebAssembly', peakFetchBytesPerSecond: this.peakFetchBytesPerSecond ?? null, machine: NodeRandomxPool.machineSummary(), fetchConcurrency: `${fetchConcurrency}, ended at ${this.fetchPacer.concurrency}`, saveConcurrency: this.saveConcurrency ?? null, fetchPacing: this.fetchPacer.fixed ? null : this.fetchPacer.history.map(({ concurrency, servedPerSecond, crowded }) => `${concurrency}${crowded ? '!' : ''}:${servedPerSecond ?? '-'}`).join(' '), sources: this.gateway.chunkSources.summary(), entropies: this.entropySummary?.() ?? null };
+    this.fillSummary = { chunks: held, seconds: (performance.now() - started) / 1000, packSeconds: this.packSeconds ?? 0, packPhases: this.packPhases ?? null, randomFraction, partition: this.partitionNumber, code: process.env.WEAVE_CODE_REVISION ?? null, packThreads: this.randomxHost?.parallelism ?? null, packer: this.randomxHost?.host?.mode ? `native, ${this.randomxHost.host.mode}` : 'WebAssembly', peakFetchBytesPerSecond: this.peakFetchBytesPerSecond ?? null, machine: NodeRandomxPool.machineSummary(), fetchConcurrency: `${fetchConcurrency}, ended at ${this.fetchPacer.concurrency}`, saveConcurrency: this.saveConcurrency ?? null, fetchPacing: this.fetchPacer.fixed ? null : this.fetchPacer.history.map(({ concurrency, servedPerSecond, crowded }) => `${concurrency}${crowded ? '!' : ''}:${servedPerSecond ?? '-'}`).join(' '), sources: this.gateway.chunkSources.summary(), entropies: this.entropySummary?.() ?? null };
   }
 
   /**

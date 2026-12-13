@@ -21,7 +21,8 @@ export class ChunkFiller {
    * `onSaving({ chunks, bytes, seconds? })` when the chunks a RunCollector still holds are
    * saved at the end (without `seconds` as it starts, with them when done);
    * `onSkip(weaveByte, error)` for a chunk no source had; `onPackProgress(done, total)`
-   * for entropies; `onBatchHeld({ count, seconds })` after each batch is packed and saved.
+   * for entropies; `onBatchHeld({ count, seconds, phases })` after each batch is packed and saved
+   * (`phases`: seconds unpacking, checking proofs, and packing).
    * `entropyCacheEntries`: packing entropies kept between batches (EntropyCache): 32 (256
    * MiB) packs a position set's 1024 chunks with 32 entropies instead of 256; 0 for devices
    * short of memory. Chunks that nodes send in their own packing need 32 more for each node
@@ -194,6 +195,7 @@ export class ChunkFiller {
     const started = performance.now();
     // Chunks a node sent in its own replica 2.9 packing are unpacked first; any other packing is skipped (it cannot be undone here).
     const unpacked = await ChunkPacker.unpacked(chunks, this.entropySource);
+    const unpackedAt = performance.now();
     unpacked.forEach((chunk, index) => { if (!chunk) this.onSkip(chunks[index].endOffset - 1n, new Error(`sent in a packing this cannot undo: ${chunks[index].packing}`)); });
     // A chunk that disagrees with its own proofs (garbage, truncated, unpacked wrongly) is skipped, not packed and kept.
     // One at a time: the first finds its block and loads the index around it, so the rest are found without asking.
@@ -211,10 +213,14 @@ export class ChunkFiller {
     }
     chunks = checked;
     if (!chunks.length) return;
+    const checkedAt = performance.now();
     const packed = await new ChunkPacker(this.identity, this.entropySource).packChunks(chunks, this.onPackProgress);
     const entries = packed.map((packedChunk, index) => [chunks[index].endOffset, packedChunk]);
     for (const [endOffset, packedChunk] of entries) this.storage.add(endOffset, packedChunk);
-    this.onBatchHeld({ count: chunks.length, seconds: (performance.now() - started) / 1000 });
+    const heldAt = performance.now();
+    // Where the time went: unpacking (the nodes' packings), checking proofs (hashing, and the block index), packing for us.
+    const phases = { unpack: (unpackedAt - started) / 1000, check: (checkedAt - unpackedAt) / 1000, pack: (heldAt - checkedAt) / 1000 };
+    this.onBatchHeld({ count: chunks.length, seconds: (heldAt - started) / 1000, phases });
     // With a runCollector, chunks wait until their run is whole, then save as one object.
     await this.queueSave(this.collecting ? this.collecting.add(entries) : entries);
     if (waitForSave) await this.drainSaves();
