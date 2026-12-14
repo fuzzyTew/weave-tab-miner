@@ -196,6 +196,12 @@ limited to this one bucket. 4000 chunks is about 1 GB, inside B2's free 10 GB.
 | Dec 13, 09:49 | 12 cores (France), 1 packing a footprint | 75 | 41 s | packing split: unpack 7, check proofs 12, pack 22 s; RandomX 20 thread-s for 160 entropies |
 | Dec 13, 09:56 | same, node:crypto SHA-256, word XOR | 75 | 23 s | unpack 1, check 5, pack 18 s; fetching ramps up and tails off |
 
+| Dec 14, 00:59 | 20 cores (Korea), 12,000 chunks | 312 | 91 s | sources: nothing served for the first ~75 s (footprint probes, failures), then ~65 chunks/s; 0.83 s a chunk request |
+
+The 12,000-chunk fill cost about $0.0044 of machine time (6m20s at $0.042/h) for 3 GB:
+about $1.50 a TB of filling, beside B2's storage. Its RandomX took 0.32 thread-s an entropy
+(832 in 263 s), against 0.13 on the France machines.
+
 RandomX itself is cheap: about 0.13 thread-seconds an entropy (makingMs over made), so our
 own packing is about 64 MiB a thread-second and unpacking one node packing halves that. The
 rest of "packing" was the fill's one JavaScript thread: hashing every chunk in plain
