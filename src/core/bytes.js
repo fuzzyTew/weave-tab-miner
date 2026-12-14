@@ -7,6 +7,15 @@ export class Bytes {
    * are big-endian ("network order"), as in Erlang's <<N:256>>.
    */
   static fromBase64Url(text) {
+    // The host's decoder when it has one, about 5 times faster: a fill decodes every chunk
+    // (256 KiB each) on its one main thread. Uint8Array.fromBase64 is the standard one
+    // (newer browsers); Node's Buffer is the other. Both accept missing padding. Buffer skips
+    // characters outside the alphabet where atob throws: callers check what they decode (proofs, hashes).
+    if (Uint8Array.fromBase64) return Uint8Array.fromBase64(text, { alphabet: 'base64url' });
+    if (globalThis.Buffer) {
+      const decoded = globalThis.Buffer.from(text, 'base64url');
+      return new Uint8Array(decoded.buffer, decoded.byteOffset, decoded.length);
+    }
     const base64 = text.replace(/-/g, '+').replace(/_/g, '/');
     const padded = base64 + '='.repeat((4 - (base64.length % 4)) % 4);
     const binary = atob(padded);
