@@ -633,20 +633,22 @@ export class FillLauncherCommand {
    * random whole one, below the newest `recentPartitionsSkipped` (the newest is still
    * growing, and mining reads only below the partition upper bound, which trails the weave).
    */
-  static async choosePartition({ bucket, prefix, currentBlock, knownWeaveSize = null, random = Math.random, recentPartitionsSkipped = 2, survey = null, log = console.log }) {
-    const listed = async (folder) => (await bucket.list({ prefix: `${prefix}${folder}` }).catch(() => ({ keys: [] }))).keys;
-    const keys = [...(await listed(FillJob.FOLDER)), ...(await listed('fill-reports/'))].filter((key) => key.endsWith('.json') && !key.endsWith('.progress.json') && !key.includes('/claims/')).sort().reverse();
-    for (const key of keys) {
-      const body = await bucket.get(key).catch(() => null);
-      const partition = body ? JSON.parse(new TextDecoder().decode(body)).partition : undefined;
-      if (Number.isSafeInteger(partition)) return { partition, why: 'the one this bucket\'s earlier fills used' };
-    }
+  /**
+   * Which partition a fill without --partition takes. A bucket filled before keeps its
+   * partition (mining power grows with chunks held there), unless a survey of the nodes
+   * finds it held less than `keepShare` as well as the best: test fills kept walking
+   * partition 100 into stretches no node served, so a 12,000-chunk fill got nothing for its
+   * first 75 s (Dec 14). A new bucket takes the best-held partition, or a random one.
+   */
+  static async choosePartition({ bucket, prefix, currentBlock, knownWeaveSize = null, random = Math.random, recentPartitionsSkipped = 2, survey = null, keepShare = 0.5, log = console.log }) {
+    const earlier = await FillLauncherCommand.earlierPartition(bucket, prefix);
     // The weave only grows, so when the current block cannot be had (a network that blocks
     // it), a size it had once (`knownWeaveSize`, the saved sample block's) still bounds a choice.
     let weaveSize;
     try {
       weaveSize = BigInt((await currentBlock()).weave_size);
     } catch (error) {
+      if (earlier !== null) return { partition: earlier, why: 'the one this bucket\'s earlier fills used' };
       if (knownWeaveSize === null) throw error;
       log(`the current block could not be read (${error.message.split('\n').slice(1).join('; ')}); choosing among partitions the weave already had`);
       weaveSize = BigInt(knownWeaveSize);
@@ -656,14 +658,35 @@ export class FillLauncherCommand {
     // The partition the reachable nodes hold best (PartitionSurvey): mining power is in how many chunks are held, not which, so a well-held one fills fastest for the same worth.
     if (survey) {
       try {
-        const scores = await survey(Array.from({ length: wholePartitions }, (_, partition) => partition));
+        const candidates = Array.from({ length: wholePartitions }, (_, partition) => partition);
+        if (earlier !== null && !candidates.includes(earlier)) candidates.push(earlier);
+        const scores = await survey(candidates);
         log(`nodes' holdings, best partitions: ${scores.slice(0, 5).map((score) => `${score.partition} (${score.holders.toFixed(1)} holders a chunk, ${(score.covered * 100).toFixed(0)}% covered)`).join(', ')}`);
-        if (scores[0]?.holders > 0) return { partition: scores[0].partition, why: `the one the nodes asked hold best (${scores[0].holders.toFixed(1)} holders a chunk)` };
+        const best = scores[0];
+        if (earlier !== null) {
+          const earlierScore = scores.find((score) => score.partition === earlier);
+          if (!best?.holders || (earlierScore?.holders ?? 0) >= keepShare * best.holders) return { partition: earlier, why: `the one this bucket's earlier fills used (${(earlierScore?.holders ?? 0).toFixed(1)} holders a chunk)` };
+          return { partition: best.partition, why: `the nodes hold it best (${best.holders.toFixed(1)} holders a chunk), and this bucket's earlier partition ${earlier} much less (${(earlierScore?.holders ?? 0).toFixed(1)})` };
+        }
+        if (best?.holders > 0) return { partition: best.partition, why: `the one the nodes asked hold best (${best.holders.toFixed(1)} holders a chunk)` };
       } catch (error) {
-        log(`the nodes' holdings could not be surveyed (${error.message.split('\n')[0]}); choosing at random`);
+        log(`the nodes' holdings could not be surveyed (${error.message.split('\n')[0]}); ${earlier !== null ? 'keeping the earlier partition' : 'choosing at random'}`);
       }
     }
+    if (earlier !== null) return { partition: earlier, why: 'the one this bucket\'s earlier fills used' };
     return { partition: Math.floor(random() * wholePartitions), why: `chosen at random among partitions 0 to ${wholePartitions - 1}` };
+  }
+
+  /** The partition this bucket's newest fill (job or report) used, or null. */
+  static async earlierPartition(bucket, prefix) {
+    const listed = async (folder) => (await bucket.list({ prefix: `${prefix}${folder}` }).catch(() => ({ keys: [] }))).keys;
+    const keys = [...(await listed(FillJob.FOLDER)), ...(await listed('fill-reports/'))].filter((key) => key.endsWith('.json') && !key.endsWith('.progress.json') && !key.includes('/claims/')).sort().reverse();
+    for (const key of keys) {
+      const body = await bucket.get(key).catch(() => null);
+      const partition = body ? JSON.parse(new TextDecoder().decode(body)).partition : undefined;
+      if (Number.isSafeInteger(partition)) return partition;
+    }
+    return null;
   }
 
   /**

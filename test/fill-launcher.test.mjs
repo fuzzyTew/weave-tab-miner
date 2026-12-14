@@ -191,6 +191,10 @@ class FillLauncherTest extends TestCase {
     this.report('a new bucket with a survey gets the partition the nodes hold best, among the whole ones', held.partition === 5 && surveyed.length === 8 && /hold best/.test(held.why), held.why);
     const failedSurvey = await FillLauncherCommand.choosePartition({ bucket: empty, prefix: 'weave/', currentBlock: weave, random: () => 0.999, log: () => {}, survey: async () => { throw new Error('no nodes answered'); } });
     this.report('a survey that fails leaves the random choice', failedSurvey.partition === 7);
+    const keptWell = await FillLauncherCommand.choosePartition({ bucket: filled, prefix: 'weave/', currentBlock: weave, log: () => {}, survey: async () => [{ partition: 5, holders: 9.5, covered: 1 }, { partition: 3, holders: 6, covered: 0.9 }] });
+    this.report('a filled bucket keeps its partition while the nodes hold it at least half as well as the best', keptWell.partition === 3, keptWell.why);
+    const movedOff = await FillLauncherCommand.choosePartition({ bucket: filled, prefix: 'weave/', currentBlock: weave, log: () => {}, survey: async (partitions) => [{ partition: 5, holders: 9.5, covered: 1 }, { partition: 3, holders: partitions.includes(3) ? 1.2 : 0, covered: 0.2 }] });
+    this.report('and moves to the best-held one when its own is held much less', movedOff.partition === 5 && /earlier partition 3 much less/.test(movedOff.why), movedOff.why);
 
     // The page's account, opened by passphrase, fills in the bucket and keys, and keeps what was typed for next time.
     const backup = new AccountBackup({ iterations: 1000 }); // few rounds: the test is about the flow, not the strength
