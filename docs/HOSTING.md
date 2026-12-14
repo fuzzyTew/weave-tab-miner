@@ -198,6 +198,8 @@ limited to this one bucket. 4000 chunks is about 1 GB, inside B2's free 10 GB.
 
 | Dec 14, 00:59 | 20 cores (Korea), 12,000 chunks | 312 | 91 s | sources: nothing served for the first ~75 s (footprint probes, failures), then ~65 chunks/s; 0.83 s a chunk request |
 
+| Dec 14, 16:11 | 12 cores (France), host base64 decoding | 132 | 12 s | packing: unpack 0.2, check 3, pack 9 s; still nothing served for the first ~70 s |
+
 The 12,000-chunk fill cost about $0.0044 of machine time (6m20s at $0.042/h) for 3 GB:
 about $1.50 a TB of filling, beside B2's storage. Its RandomX took 0.32 thread-s an entropy
 (832 in 263 s), against 0.13 on the France machines.
