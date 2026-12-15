@@ -50,6 +50,12 @@ class WeaveHolesTest extends TestCase {
     const nodesLacked = new Error('no gateway succeeded for GET /chunk/9:\nGET http://1.2.3.4:1984/chunk/9: Error: HTTP 404 Not Found: \nGET http://5.6.7.8:1984/chunk/9: Error: HTTP 404 Not Found: ');
     const timedOut = new Error('no gateway succeeded for GET /chunk/9:\nGET http://1.2.3.4:1984/chunk/9: TimeoutError: timed out');
     this.report('a chunk every node asked lacked is told apart from one that timed out', ChunkFetcher.isLackedByAllAsked(nodesLacked) && !ChunkFetcher.isLackedByAllAsked(timedOut));
+    // As Dec 14: two said they lack it, one gateway was busy, one timed out; it is lacked. One "lacked" alone among silence is not enough, nor any other answer.
+    const mostlyLacked = new Error('no gateway succeeded for GET /chunk/9:\nGET http://1.2.3.4:1984/chunk/9: Error: HTTP 404 Not Found: \nGET https://arweave.net/chunk/9: Error: HTTP 400 Bad Request: \nGET https://busy.test/chunk/9: Error: HTTP 503 Service Unavailable: \nGET https://slow.test/chunk/9: TimeoutError: The operation was aborted due to timeout');
+    const oneLacked = new Error('no gateway succeeded for GET /chunk/9:\nGET http://1.2.3.4:1984/chunk/9: Error: HTTP 404 Not Found: \nGET https://busy.test/chunk/9: Error: HTTP 503 Service Unavailable: ');
+    const badProof = new Error('no gateway succeeded for GET /chunk/9:\nGET http://1.2.3.4:1984/chunk/9: Error: HTTP 404 Not Found: \nGET http://5.6.7.8:1984/chunk/9: Error: proof does not check against the block index');
+    this.report('lacked by two, the rest only busy or silent, counts as lacked', ChunkFetcher.isLackedByAllAsked(mostlyLacked));
+    this.report('but not one lacking amid silence, nor beside a source that answered otherwise', !ChunkFetcher.isLackedByAllAsked(oneLacked) && !ChunkFetcher.isLackedByAllAsked(badProof));
     finder.markUnavailable(900n);
     await finder.save();
     const laterFill = new WeaveHoles({ bucket: unavailableBucket, prefix: 'weave/', partition: 5, writer: 'w2', retryAfterMs: 1000, now: () => clock });

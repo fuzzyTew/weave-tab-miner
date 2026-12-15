@@ -63,13 +63,19 @@ export class ChunkFetcher {
   }
 
   /**
-   * Whether every source asked answered that it lacks the chunk (HTTP 4xx), whoever they
-   * were: with only nodes asked this is not a hole (isMissingEverywhere), but worth not
-   * asking again soon (WeaveHoles.markUnavailable).
+   * Whether the sources asked lack the chunk, whoever they were: with only nodes asked this
+   * is not a hole (isMissingEverywhere), but worth not asking again soon
+   * (WeaveHoles.markUnavailable). At least `saidLacking` must answer so (HTTP 4xx), and the
+   * rest may only have failed to answer (5xx, timeouts, refused connections): one busy
+   * gateway's 503 used to keep such a position asked first by every fill, each taking about
+   * 70 s to fail its first batch (Dec 14). An answer of any other kind (a chunk whose proof
+   * failed, say) means someone has it.
    */
-  static isLackedByAllAsked(error) {
+  static isLackedByAllAsked(error, { saidLacking = 2 } = {}) {
     const reasons = String(error?.message ?? '').split('\n').slice(1).filter(Boolean);
-    return reasons.length > 0 && reasons.every((reason) => /HTTP 4\d\d/.test(reason));
+    const lacking = reasons.filter((reason) => /HTTP 4\d\d/.test(reason)).length;
+    const unanswered = reasons.filter((reason) => /HTTP 5\d\d|TimeoutError|AbortError|fetch failed|ECONNREFUSED|ECONNRESET|ETIMEDOUT|EAI_AGAIN|ENOTFOUND/.test(reason)).length;
+    return reasons.length > 0 && lacking >= Math.min(saidLacking, reasons.length) && lacking + unanswered === reasons.length;
   }
 
   /**
