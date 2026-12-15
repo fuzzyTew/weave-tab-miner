@@ -74,7 +74,7 @@ export class ChunkFetcher {
   static isLackedByAllAsked(error, { saidLacking = 2 } = {}) {
     const reasons = String(error?.message ?? '').split('\n').slice(1).filter(Boolean);
     const lacking = reasons.filter((reason) => /HTTP 4\d\d/.test(reason)).length;
-    const unanswered = reasons.filter((reason) => /HTTP 5\d\d|TimeoutError|AbortError|fetch failed|ECONNREFUSED|ECONNRESET|ETIMEDOUT|EAI_AGAIN|ENOTFOUND/.test(reason)).length;
+    const unanswered = reasons.filter((reason) => /HTTP 5\d\d|TimeoutError|AbortError|fetch failed|ECONNREFUSED|ECONNRESET|ETIMEDOUT|EAI_AGAIN|ENOTFOUND|UND_ERR|terminated|other side closed/.test(reason)).length;
     return reasons.length > 0 && lacking >= Math.min(saidLacking, reasons.length) && lacking + unanswered === reasons.length;
   }
 
