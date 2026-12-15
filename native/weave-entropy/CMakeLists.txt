@@ -56,3 +56,11 @@ endif()
 # OpenSSL's SHA256_* (deprecated in 3.0, still there) is what randomx_squared.cpp calls.
 target_compile_options(weave-entropy PRIVATE -Wno-deprecated-declarations)
 target_link_libraries(weave-entropy PRIVATE randomx OpenSSL::Crypto Threads::Threads)
+# WEAVE_ENTROPY_PORTABLE: the binary GitHub Actions builds once for every fill machine
+# (.github/workflows/native-binary.yml) carries its C++ runtime and OpenSSL's libcrypto
+# inside, so it needs only the machine's C library (glibc, as in the node:22 image it is
+# built in). Configure with -DOPENSSL_USE_STATIC_LIBS=TRUE too, so find_package picks libcrypto.a.
+option(WEAVE_ENTROPY_PORTABLE "Link the C++ runtime statically, for a prebuilt binary" OFF)
+if(WEAVE_ENTROPY_PORTABLE)
+  target_link_options(weave-entropy PRIVATE -static-libstdc++ -static-libgcc)
+endif()

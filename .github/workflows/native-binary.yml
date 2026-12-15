@@ -1,0 +1,46 @@
+# Builds the native packer (native/weave-entropy) once and publishes it as a release, so fill
+# machines download it instead of spending about a minute building it each (FillMachineScript
+# falls back to building when there is no release for its code). The release is named after
+# the git tree of native/weave-entropy, so any change to that folder makes a new one and a
+# machine always gets the binary of the code it checked out.
+name: Native packer binary
+
+on:
+  push:
+    branches: [main]
+    paths: ['native/weave-entropy/**', '.github/workflows/native-binary.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    # The fill machines' image (VastHosts' default), so the binary's C library matches theirs.
+    container: node:22
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          apt-get update && apt-get install -y cmake g++ libssl-dev
+          cmake -S native/weave-entropy -B native/weave-entropy/build -DCMAKE_BUILD_TYPE=Release -DWEAVE_ENTROPY_PORTABLE=ON -DOPENSSL_USE_STATIC_LIBS=TRUE
+          cmake --build native/weave-entropy/build -j "$(nproc)"
+          cd native/weave-entropy/build
+          ldd weave-entropy
+          sha256sum weave-entropy > weave-entropy.sha256
+          cat weave-entropy.sha256
+      - name: Test against the WebAssembly packer
+        run: |
+          npm ci --ignore-scripts
+          node test/native-entropy.test.mjs
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          apt-get install -y gh || true
+          tree=$(git rev-parse HEAD:native/weave-entropy)
+          tag="weave-entropy-$tree"
+          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then echo "$tag is already published"; exit 0; fi
+          gh release create "$tag" --repo "$GITHUB_REPOSITORY" --title "Native packer $tree" --notes "native/weave-entropy at tree $tree (commit $GITHUB_SHA), built in node:22 with its C++ runtime and libcrypto inside" native/weave-entropy/build/weave-entropy native/weave-entropy/build/weave-entropy.sha256
