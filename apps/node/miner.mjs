@@ -57,7 +57,8 @@
 // order as the store keeps them); without it, read times are measured as mining goes.
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
-import { availableParallelism, freemem, homedir, hostname } from 'node:os';
+import { availableParallelism, homedir, hostname } from 'node:os';
+import { HostMemory } from './host-memory.mjs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Bytes } from '../../src/core/bytes.js';
@@ -297,7 +298,7 @@ class ServerMiner {
     // Saves at once, from the memory free (each holds a batch, 32 MiB): far from the bucket a single upload ran at
     // about 1 MB/s (Korea to B2's us-east, Dec 7), so four at once held the whole fill to under 4 MB/s, fetching idle.
     // --save-concurrency N sets it instead, to measure how a machine's uploads scale with their number.
-    const saveConcurrency = this.options.saveConcurrency === 'auto' ? ChunkFiller.saveConcurrencyFor(freemem()) : Number(this.options.saveConcurrency);
+    const saveConcurrency = this.options.saveConcurrency === 'auto' ? ChunkFiller.saveConcurrencyFor(HostMemory.shared.free()) : Number(this.options.saveConcurrency);
     if (!(saveConcurrency >= 1)) throw new Error(`--save-concurrency is auto or a whole number of saves at once, not ${this.options.saveConcurrency}`);
     this.saveConcurrency = saveConcurrency;
     console.log(`saving up to ${saveConcurrency} batches at once`);

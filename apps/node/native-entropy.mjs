@@ -2,7 +2,7 @@
 // (native/weave-entropy), for a fill machine: one shared RandomX dataset with JIT for all cores.
 import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { freemem } from 'node:os';
+import { HostMemory } from './host-memory.mjs';
 
 export class NativeEntropyHost {
   /**
@@ -53,7 +53,7 @@ export class NativeEntropyHost {
   }
 
   /** Starts the process; resolves once it says it is ready, or rejects with what it said. */
-  static start({ binary = NativeEntropyHost.DEFAULT_BINARY, threads, fullMemory = freemem() > NativeEntropyHost.FULL_MEMORY_BYTES, cacheEntries = 64, log = () => {} }) {
+  static start({ binary = NativeEntropyHost.DEFAULT_BINARY, threads, fullMemory = HostMemory.shared.free() > NativeEntropyHost.FULL_MEMORY_BYTES, cacheEntries = 64, log = () => {} }) {
     const args = ['--threads', String(threads), '--cache-entries', String(cacheEntries), ...(fullMemory ? [] : ['--light'])];
     const child = spawn(binary, args, { stdio: ['pipe', 'pipe', 'pipe'] });
     const host = new NativeEntropyHost({ child, threads, mode: fullMemory ? 'full memory' : 'light' });
