@@ -203,6 +203,9 @@ limited to this one bucket. 4000 chunks is about 1 GB, inside B2's free 10 GB.
 | Dec 15, 07:20 | 8 cores, 8 GB (Korea) | 411 | 33 s | sources: ~75 s with nothing served again; 1,837 MiB fetched for 1,000 MiB of chunks (racing) |
 | Dec 15, 07:30 | same type | — | — | killed (status 137): sized from the machine's 15.5 GiB, not the container's 8 GB; it skipped 300 positions the run before marked unavailable |
 
+| Dec 15, 22:44 | 12 cores (France), fresh bucket, partition 61 | 87 | 19 s | start fixed: 657 chunks served in the first 15 s; fetching done by ~60 s, then uploads |
+| Dec 15, 22:50 | same, prebuilt native packer | 78 | 20 s | packer ready 4 s after the machine ran; 1,348 MiB fetched for 1,000 MiB (racing) |
+
 The 12,000-chunk fill cost about $0.0044 of machine time (6m20s at $0.042/h) for 3 GB:
 about $1.50 a TB of filling, beside B2's storage. Its RandomX took 0.32 thread-s an entropy
 (832 in 263 s), against 0.13 on the France machines.
