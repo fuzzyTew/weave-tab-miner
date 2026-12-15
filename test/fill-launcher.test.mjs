@@ -142,6 +142,8 @@ class FillLauncherTest extends TestCase {
     this.report('every machine runs the same script, claiming one of the slices, under a time limit, then the hosts\' last step', /timeout 7200 node apps\/node\/miner\.mjs .*--fill-slices 4 --fill-job job9 /.test(script) && script.endsWith('sleep infinity'));
     this.report('the machine passes the revision it checked out to the miner', script.includes('export WEAVE_CODE_REVISION=$(git rev-parse HEAD)'));
     this.report('it fits Vast.ai\'s 4048-character limit', script.length < 4048, `${script.length} characters`);
+    const native = FillMachineScript.nativeStep('https://github.com/owner/repo.git');
+    this.report('the native packer comes from the release for its code\'s tree, checked, else is built', native.includes('U=https://github.com/owner/repo/releases/download/weave-entropy-$T') && native.includes('git rev-parse HEAD:native/weave-entropy') && native.includes('sha256sum -c weave-entropy.sha256') && /else .*cmake --build/.test(native) && script.includes('releases/download/weave-entropy-'));
     const benchJob = new FillJob({ prefix: 'weave/', jobId: 'job9' });
     const benched = FillMachineScript.build({ repoUrl: 'https://example.test/repo', ref: 'abc123', store: 's3://bucket/weave', address: 'A'.repeat(43), plan, job: benchJob, maxHours: 2, env: {}, runBufferGib: 2, afterwards: 'sleep infinity', saveConcurrency: '64', uploadBench: '8,32,96' });
     const benchAt = benched.indexOf('bucket-bench.mjs');

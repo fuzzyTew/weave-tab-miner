@@ -49,10 +49,22 @@ export class FillMachineScript {
    * idle, since Akash restarts a container that exits). Output stays in /root/fill.log.
    */
   // Builds the native packer, installing its tools if missing; a failure is said and the fill goes on.
-  static NATIVE_BUILD = 'echo "$(date -u +%T) building the native packer"; '
-    + '(command -v cmake && command -v g++ && test -e /usr/include/openssl/sha.h) >/dev/null || (apt-get update && apt-get install -y cmake g++ libssl-dev); '
-    + 'cmake -S native/weave-entropy -B native/weave-entropy/build -DCMAKE_BUILD_TYPE=Release && cmake --build native/weave-entropy/build -j "$(nproc)"; '
-    + 'echo "$(date -u +%T) native packer build ended with status $?"';
+  /**
+   * The native packer: downloaded from the release native-binary.yml made for this checkout's
+   * native/weave-entropy tree (named after its git tree id) and checked against the release's
+   * SHA-256 (against a damaged download; whoever can publish a release can change the code
+   * too), else built here, about a minute of a short fill's machine time.
+   */
+  static nativeStep(repoUrl) {
+    const releases = `${repoUrl.replace(/\.git$/, '')}/releases/download`;
+    return 'echo "$(date -u +%T) getting the native packer"; B=native/weave-entropy/build; mkdir -p $B; '
+      + `T=$(git rev-parse HEAD:native/weave-entropy); U=${releases}/weave-entropy-$T; `
+      + 'if curl -fsSL "$U/weave-entropy" -o $B/weave-entropy && curl -fsSL "$U/weave-entropy.sha256" -o $B/weave-entropy.sha256 && (cd $B && sha256sum -c weave-entropy.sha256); then chmod +x $B/weave-entropy; echo "$(date -u +%T) downloaded the native packer for tree $T"; else '
+      + 'echo "$(date -u +%T) no prebuilt native packer for tree $T; building it"; rm -f $B/weave-entropy; '
+      + '(command -v cmake && command -v g++ && test -e /usr/include/openssl/sha.h) >/dev/null || (apt-get update && apt-get install -y cmake g++ libssl-dev); '
+      + 'cmake -S native/weave-entropy -B $B -DCMAKE_BUILD_TYPE=Release && cmake --build $B -j "$(nproc)"; '
+      + 'echo "$(date -u +%T) native packer build ended with status $?"; fi';
+  }
 
   /**
    * With `uploadBench` (write concurrencies, e.g. "8,32,96"), the machine first measures its
@@ -70,7 +82,7 @@ export class FillMachineScript {
       'echo "$(date -u +%T) fill machine starting"',
       `git init /w && cd /w && git fetch --depth 1 ${quote(repoUrl)} ${quote(ref)} && git checkout FETCH_HEAD && git log -1 --format='code at %H' && export WEAVE_CODE_REVISION=$(git rev-parse HEAD)`,
       // The native packer (one shared RandomX dataset with JIT for every core); if it cannot be built, the miner packs in WebAssembly and says so.
-      FillMachineScript.NATIVE_BUILD,
+      FillMachineScript.nativeStep(repoUrl),
       ...(uploadBench ? [FillMachineScript.uploadBench(store, uploadBench, job.uploadBenchFolder)] : []),
       `timeout ${Math.round(maxHours * 3600)} node apps/node/miner.mjs --address ${quote(address)} --partition ${plan.partition} --chunks ${plan.chunksPerMachine} --fill-only --fill-slices ${plan.machines} --fill-job ${job.jobId} --log-times --fetch-concurrency ${quote(fetchConcurrency)} --save-concurrency ${quote(saveConcurrency)} --pack-threads ${quote(packThreads)} --packings-per-footprint ${quote(packingsPerFootprint)}${downloadCap ? ` --download-cap ${downloadCap}` : ''} --run-buffer ${runBufferGib} --store ${quote(store)} 2>&1 | tee /root/fill.log`,
       // The status stays in FILL_STATUS for the hosts' last step (a failed Vast.ai machine waits for its log to be read).
