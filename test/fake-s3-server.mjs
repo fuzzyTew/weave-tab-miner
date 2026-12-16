@@ -1,13 +1,16 @@
 // test/fake-s3-server.mjs — an S3-compatible bucket on a local port, in memory, for tests of
-// the page and the Node miner keeping chunks in a bucket: path-style GET, PUT, DELETE and
-// ListObjectsV2, with CORS as a browser needs it. It checks that each request is signed
+// the page and the Node miner keeping chunks in a bucket: path-style GET, PUT, DELETE,
+// ListObjectsV2 and multipart uploads (parts of `partMinimum` or more but the last), with CORS as a browser needs it. It checks that each request is signed
 // (an AWS4-HMAC-SHA256 Authorization header) but not the signature itself, which
 // test/s3-chunk-store.test.mjs checks against AWS's published example.
 import http from 'node:http';
 
 export class FakeS3Server {
-  constructor({ bucket = 'weave', cors = true } = {}) {
+  constructor({ bucket = 'weave', cors = true, partMinimum = 5 * 2 ** 20 } = {}) {
     this.bucket = bucket;
+    this.partMinimum = partMinimum;
+    this.uploads = new Map(); // upload id -> { key, parts: Map(partNumber -> Buffer) }
+    this.uploadsMade = 0;
     this.allowsPages = cors; // false: a bucket whose CORS rules do not cover the page
     this.objects = new Map(); // key -> Buffer
     this.requests = 0;
@@ -47,6 +50,17 @@ export class FakeS3Server {
     const key = rest.join('/');
     if (request.method === 'PUT' && !key && url.searchParams.has('cors')) return this.keepCors(request, response);
     if (request.method === 'GET' && !key && url.searchParams.get('list-type') === '2') return this.list(url.searchParams, response);
+    if (request.method === 'GET' && !key && url.searchParams.has('uploads')) {
+      const prefix = url.searchParams.get('prefix') ?? '';
+      const uploads = [...this.uploads].filter(([, upload]) => upload.key.startsWith(prefix));
+      return response.writeHead(200).end(`<ListMultipartUploadsResult>${uploads.map(([id, upload]) => `<Upload><Key>${FakeS3Server.escape(upload.key)}</Key><UploadId>${id}</UploadId></Upload>`).join('')}</ListMultipartUploadsResult>`);
+    }
+    if (request.method === 'POST' && url.searchParams.has('uploads')) {
+      const id = `upload-${++this.uploadsMade}`;
+      this.uploads.set(id, { key, parts: new Map() });
+      return response.writeHead(200).end(`<InitiateMultipartUploadResult><UploadId>${id}</UploadId></InitiateMultipartUploadResult>`);
+    }
+    if (url.searchParams.has('uploadId')) return this.multipart(request, response, key, url.searchParams);
     if (request.method === 'GET') {
       const object = this.objects.get(key);
       if (!object) return response.writeHead(404).end('no such key');
@@ -69,6 +83,33 @@ export class FakeS3Server {
       return undefined;
     }
     return response.writeHead(405).end();
+  }
+
+  /** A part, a completion (joining the named parts in order, as S3 checks: each but the last `partMinimum` or more), or an abort. */
+  multipart(request, response, key, params) {
+    const upload = this.uploads.get(params.get('uploadId'));
+    if (!upload || upload.key !== key) return response.writeHead(404).end('<Error><Code>NoSuchUpload</Code></Error>');
+    if (request.method === 'DELETE') {
+      this.uploads.delete(params.get('uploadId'));
+      return response.writeHead(204).end();
+    }
+    const body = [];
+    request.on('data', (piece) => body.push(piece));
+    request.on('end', () => {
+      if (request.method === 'PUT') {
+        const partNumber = Number(params.get('partNumber'));
+        upload.parts.set(partNumber, Buffer.concat(body));
+        return response.writeHead(200, { etag: `"etag-${partNumber}"` }).end();
+      }
+      const named = [...Buffer.concat(body).toString().matchAll(/<PartNumber>(\d+)<\/PartNumber><ETag>&quot;etag-(\d+)&quot;<\/ETag>/g)].map((match) => Number(match[1]));
+      const parts = named.map((partNumber) => upload.parts.get(partNumber));
+      if (!named.length || parts.some((part) => !part)) return response.writeHead(400).end('<Error><Code>InvalidPart</Code></Error>');
+      if (parts.slice(0, -1).some((part) => part.length < this.partMinimum)) return response.writeHead(400).end('<Error><Code>EntityTooSmall</Code></Error>');
+      this.objects.set(key, Buffer.concat(parts));
+      this.uploads.delete(params.get('uploadId'));
+      return response.writeHead(200).end('<CompleteMultipartUploadResult/>');
+    });
+    return undefined;
   }
 
   /** PutBucketCors: keeps the rules (as text) for a test to read, after checking the body's MD5 as AWS does. */

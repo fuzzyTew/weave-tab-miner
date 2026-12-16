@@ -172,6 +172,65 @@ export class S3Client {
   }
 
   /**
+   * Multipart upload (S3's way of building one object from parts sent separately): starts
+   * one for `key` and answers its upload id. The object does not exist until
+   * completeMultipartUpload; the parts are stored (and count toward a storage cap) until
+   * then or abortMultipartUpload. B2 takes parts of 5 MB to 5 GB (only the last may be
+   * smaller) and up to 10,000 of them.
+   */
+  async createMultipartUpload(key) {
+    const response = await this.request('POST', key, { query: { uploads: '' } });
+    const uploadId = /<UploadId>([\s\S]*?)<\/UploadId>/.exec(await response.text())?.[1];
+    if (!uploadId) throw new Error(`S3 POST ${key}?uploads: no UploadId in the answer`);
+    return S3Client.xmlText(uploadId);
+  }
+
+  /** Sends part `partNumber` (1 to 10,000) of an upload; answers its ETag, which completing needs. */
+  async uploadPart(key, uploadId, partNumber, bytes) {
+    const startedAt = this.transfers.now();
+    try {
+      const response = await this.request('PUT', key, { body: bytes, query: { partNumber, uploadId } });
+      this.transfers.record({ direction: 'up', bytes: bytes.length, startedAt });
+      const etag = response.headers.get('etag');
+      if (!etag) throw new Error(`S3 PUT ${key} part ${partNumber}: no ETag in the answer`);
+      return etag;
+    } catch (error) {
+      this.transfers.record({ direction: 'up', startedAt, failed: true });
+      throw error;
+    }
+  }
+
+  /** Joins an upload's parts ([{ partNumber, etag }], any order) into the object, in part-number order. */
+  async completeMultipartUpload(key, uploadId, parts) {
+    const ordered = [...parts].sort((first, second) => first.partNumber - second.partNumber);
+    const xml = `<CompleteMultipartUpload>${ordered.map(({ partNumber, etag }) => `<Part><PartNumber>${partNumber}</PartNumber><ETag>${S3Client.xmlEscaped(etag)}</ETag></Part>`).join('')}</CompleteMultipartUpload>`;
+    const response = await this.request('POST', key, { query: { uploadId }, body: new TextEncoder().encode(xml) });
+    // S3 can answer 200 and still have failed, with an <Error> in the body.
+    const text = await response.text();
+    if (/<Error>/.test(text)) throw new Error(`S3 POST ${key}?uploadId: ${text.slice(0, 300)}`);
+  }
+
+  /** Drops an unfinished upload and its stored parts. */
+  async abortMultipartUpload(key, uploadId) {
+    await this.request('DELETE', key, { query: { uploadId } });
+  }
+
+  /** Unfinished uploads under `prefix`: [{ key, uploadId }] (first page: up to 1,000). */
+  async listMultipartUploads({ prefix = '' } = {}) {
+    const response = await this.request('GET', '', { query: { uploads: '', prefix } });
+    const xml = response ? await response.text() : '';
+    return [...xml.matchAll(/<Upload>([\s\S]*?)<\/Upload>/g)].map(([, upload]) => ({
+      key: S3Client.xmlText(/<Key>([\s\S]*?)<\/Key>/.exec(upload)?.[1] ?? ''),
+      uploadId: S3Client.xmlText(/<UploadId>([\s\S]*?)<\/UploadId>/.exec(upload)?.[1] ?? ''),
+    }));
+  }
+
+  /** Text escaped for XML. */
+  static xmlEscaped(text) {
+    return String(text).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+  }
+
+  /**
    * Deletes a key; with `versionId`, that version for good. Without one, a bucket that keeps
    * versions (B2's default) only hides the key behind a delete marker and keeps its bytes,
    * which still count toward the storage cap: deleteEverything removes every version.
