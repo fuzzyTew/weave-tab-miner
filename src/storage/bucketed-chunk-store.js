@@ -36,18 +36,29 @@ export class BucketedChunkStore {
 
   /** Saves packed chunks ([[endOffset, packedChunk]]); resolves whether all were saved. */
   async save(address, entries) {
-    const { buckets } = await this.savedIndex(address);
     const aligned = entries.map(([end, chunk]) => [BigInt(end), chunk]).filter(([end]) => HeldStorage.bucketNumber(end) !== null);
     if (aligned.length < entries.length) this.log(`${this.constructor.name}: skipped ${entries.length - aligned.length} chunk(s) below the strict data split threshold, which it does not keep`);
-    await this.writeChunks(address, aligned);
+    // writeChunks may answer buckets not readable yet (a pack still being uploaded in parts):
+    // their index bits wait for markSaved, so a reader never sees a chunk it cannot read.
+    const notYetReadable = new Set(await this.writeChunks(address, aligned) ?? []);
+    await this.markSaved(address, aligned.map(([end]) => HeldStorage.bucketNumber(end)).filter((bucketNumber) => !notYetReadable.has(bucketNumber)));
+    return aligned.length === entries.length;
+  }
+
+  /** Sets the index bits of `bucketNumbers` (saved and readable) and writes the pages they touch. */
+  async markSaved(address, bucketNumbers) {
+    if (!bucketNumbers.length) return;
+    const { buckets } = await this.savedIndex(address);
     const touched = new Set();
-    for (const [end] of aligned) {
-      const bucketNumber = HeldStorage.bucketNumber(end);
+    for (const bucketNumber of bucketNumbers) {
       buckets.add(bucketNumber);
       touched.add(BucketSet.locate(bucketNumber).page);
     }
     await this.writeIndexPages(address, [...touched].map((page) => [page, buckets.pages.get(page)]));
-    return aligned.length === entries.length;
+  }
+
+  /** Finishes writes still under way (none here; S3ChunkStore's multipart packs); resolves when all are readable. */
+  async flush() {
   }
 
   /** The packed chunk ending at `end`, or null when it is not saved. */

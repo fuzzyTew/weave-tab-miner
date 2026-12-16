@@ -119,6 +119,18 @@ export class ChunkStoreSet {
     return allSaved && remaining.length === 0;
   }
 
+  /** Finishes every place's writes still under way (S3ChunkStore's packs in parts); a place that fails is logged and the rest still finish. */
+  async flush() {
+    for (const place of this.places) {
+      try {
+        await place.store.flush?.();
+      } catch (error) {
+        this.log(`${place.name} could not finish its writes: ${error.message}`);
+        if (error.capExceeded) this.capError = error;
+      }
+    }
+  }
+
   /** The packed chunk ending at `end`, or null when no place has it. */
   async loadOne(address, end) {
     const place = await this.placeHolding(address, end);

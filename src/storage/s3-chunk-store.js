@@ -30,16 +30,26 @@ export class S3ChunkStore extends BucketedChunkStore {
    * A fill too small to complete runs (a run needs 64 positions of all 1024 sectors) would
    * otherwise write each chunk as its own object: thousands of PUTs (B2 slowed one-object
    * writes to 7–11 MiB/s) and of deletes to clear them. Such a batch goes up as one pack
-   * instead, read a chunk at a time by range, as a single chunk is.
+   * instead, read a chunk at a time by range, as a single chunk is. With `packParts` over 1,
+   * that many batches go into one pack object, sent as the parts of a multipart upload as
+   * they come (each batch a part; B2 takes parts of `partMinimum` or more but the last), so
+   * a fill makes a few large files, not hundreds (the user clears test files by hand). A
+   * pack's chunks become readable, and get their index bits, when it completes: after
+   * `packParts` batches, or at flush(). A writer that stopped before completing leaves an
+   * unfinished upload; the next writer of that name aborts it before its first pack, and
+   * those chunks are filled again.
    *
    * Several hosts may fill one bucket at once: each keeps its own index pages under its
    * `writerId`, and a reader joins every writer's pages (a bit set by any is set), so no
    * writer can overwrite another's. Pages are found by listing the index folder; the
    * earlier layout's index (index/page-<n>.bits with index/pages.json) is read too.
    */
-  constructor({ client, prefix = '', concurrency = 8, runBuckets = 64, packMinimum = 8, writerId = 'main', log = () => {} }) {
+  constructor({ client, prefix = '', concurrency = 8, runBuckets = 64, packMinimum = 8, packParts = 1, partMinimum = 5 * 2 ** 20, writerId = 'main', log = () => {} }) {
     super({ log });
-    Object.assign(this, { client, prefix: S3ChunkStore.folder(prefix), concurrency, runBuckets, packMinimum });
+    Object.assign(this, { client, prefix: S3ChunkStore.folder(prefix), concurrency, runBuckets, packMinimum, packParts, partMinimum });
+    this.openPacks = new Map(); // address -> the pack taking parts now (see openPack)
+    this.finishingPacks = new Set(); // Promises of packs closed but not yet completed
+    this.unfinishedAborted = new Map(); // address -> Promise: this writer's earlier unfinished uploads aborted
     this.useWriter(writerId);
     this.runIndexes = new Map(); // address -> BucketSet of run numbers written whole
     this.packIndexes = new Map(); // address -> Promise of { located: Map(bucket -> { id, writer, position }), directories: Map(writer -> { packs }) }
@@ -135,8 +145,104 @@ export class S3ChunkStore extends BucketedChunkStore {
       }
       await this.writeIndexPages(address, [...touched].map((page) => [page, runIndex.pages.get(page)]), 'run-');
     }
+    if (rest.length >= this.packMinimum && this.packParts > 1 && rest.length * ConsensusConstants.DATA_CHUNK_SIZE >= this.partMinimum) return this.writePackPart(address, rest);
     if (rest.length >= this.packMinimum) await this.writePack(address, rest);
     else await this.forEach(rest, ([end, chunk]) => this.client.put(this.key(address, `chunks/${HeldStorage.bucketNumber(end)}`), chunk));
+    return [];
+  }
+
+  /**
+   * Chunks as the next part of the pack being built (opening one when none is): answers
+   * their buckets, which become readable when the pack completes. The pack closes to new
+   * parts after `packParts`, and completes once its last part is in.
+   */
+  async writePackPart(address, entries) {
+    const sorted = [...entries].sort(([left], [right]) => (left < right ? -1 : 1));
+    const { pack, part } = await this.takePart(address, sorted.map(([end]) => HeldStorage.bucketNumber(end)));
+    try {
+      part.etag = await this.client.uploadPart(pack.key, await pack.uploadId, part.partNumber, S3ChunkStore.joined(sorted.map(([, chunk]) => chunk)));
+    } catch (error) {
+      pack.failed ??= error; // the pack cannot complete; its other parts' chunks are filled again later
+      throw error;
+    } finally {
+      pack.partsDone++;
+      if (pack.closed && pack.partsDone === pack.parts.length) pack.allPartsIn();
+    }
+    return part.buckets;
+  }
+
+  /**
+   * The next part of the pack this writer is adding to for `address` (opened, as a multipart
+   * upload, when there is none), holding `buckets`: { pack, part }. Taken in one step after
+   * the await, so saves running at once never put more than `packParts` parts in a pack.
+   */
+  async takePart(address, buckets) {
+    if (!this.unfinishedAborted.has(address)) this.unfinishedAborted.set(address, this.abortUnfinished(address));
+    await this.unfinishedAborted.get(address);
+    const pack = this.openPack(address);
+    const part = { partNumber: pack.parts.length + 1, buckets, etag: null };
+    pack.parts.push(part);
+    if (pack.parts.length >= this.packParts) this.closePack(address, pack);
+    return { pack, part };
+  }
+
+  /** The pack this writer is adding parts to for `address`, opened (as a multipart upload) when there is none. */
+  openPack(address) {
+    if (!this.openPacks.has(address)) {
+      // Time and a count, so a writer restarted under the same name never reuses an id.
+      const id = `${Date.now().toString(36)}-${(this.packsWritten++).toString(36)}`;
+      const key = this.key(address, `packs/${this.writerId}/${id}`);
+      const pack = { id, key, uploadId: this.client.createMultipartUpload(key), parts: [], partsDone: 0, closed: false, failed: null };
+      pack.uploadId.catch(() => {}); // awaited by each part, which reports it
+      pack.partsIn = new Promise((resolve) => { pack.allPartsIn = resolve; });
+      this.openPacks.set(address, pack);
+    }
+    return this.openPacks.get(address);
+  }
+
+  /** Takes no more parts into `pack`; it completes once those it has are in. */
+  closePack(address, pack) {
+    if (pack.closed) return;
+    pack.closed = true;
+    if (this.openPacks.get(address) === pack) this.openPacks.delete(address);
+    if (pack.partsDone === pack.parts.length) pack.allPartsIn();
+    const finishing = pack.partsIn.then(() => this.completePack(address, pack));
+    this.finishingPacks.add(finishing);
+    finishing.catch((error) => this.log(`pack ${pack.id} of ${address} could not be completed: ${error.message}`)).finally(() => this.finishingPacks.delete(finishing));
+  }
+
+  /** Joins a closed pack's parts into its object, names its buckets in the writer's directory, and sets their index bits. */
+  async completePack(address, pack) {
+    const uploadId = await pack.uploadId;
+    if (pack.failed || !pack.parts.length) {
+      await this.client.abortMultipartUpload(pack.key, uploadId);
+      if (pack.failed) throw new Error(`a part failed (${pack.failed.message}), so the pack was dropped; its chunks are filled again later`);
+      return;
+    }
+    await this.client.completeMultipartUpload(pack.key, uploadId, pack.parts.map(({ partNumber, etag }) => ({ partNumber, etag })));
+    const buckets = pack.parts.flatMap((part) => part.buckets); // parts join in part-number order, which is the order they were added
+    const index = await this.packIndex(address);
+    const directory = index.directories.get(this.writerId) ?? { packs: {} };
+    index.directories.set(this.writerId, directory);
+    directory.packs[pack.id] = buckets;
+    buckets.forEach((bucket, position) => index.located.set(bucket, { id: pack.id, writer: this.writerId, position }));
+    await this.writePackDirectory(address, this.writerId, directory);
+    await this.markSaved(address, buckets);
+  }
+
+  /** Aborts this writer's unfinished uploads for `address`: left by an earlier run of it that stopped before completing them. */
+  async abortUnfinished(address) {
+    const unfinished = await this.client.listMultipartUploads({ prefix: this.key(address, `packs/${this.writerId}/`) });
+    await this.forEach(unfinished, ({ key, uploadId }) => this.client.abortMultipartUpload(key, uploadId));
+    if (unfinished.length) this.log(`aborted ${unfinished.length} unfinished pack upload(s) an earlier run of ${this.writerId} left`);
+  }
+
+  /** Completes every pack under way; resolves when their chunks are readable. Throws the first failure, after waiting for the rest. */
+  async flush() {
+    for (const [address, pack] of [...this.openPacks]) this.closePack(address, pack);
+    const results = await Promise.allSettled([...this.finishingPacks]);
+    const failed = results.find((result) => result.status === 'rejected');
+    if (failed) throw failed.reason;
   }
 
   /** Chunks as one pack object, then this writer's pack directory naming its buckets. */
