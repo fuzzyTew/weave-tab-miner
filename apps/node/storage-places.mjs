@@ -11,9 +11,10 @@ export class NodeStoragePlaces {
    * The storage place a --store names (StoragePlace.parse): a folder (FileChunkStore) or
    * s3://bucket/prefix (S3ChunkStore, its key from the environment), with its target and
    * read budget; `readBudget` is --read-budget, for places that set none ("free" for a
-   * bucket, "unlimited" for a folder, when that is not given either).
+   * bucket, "unlimited" for a folder, when that is not given either). `packParts`: batches
+   * per pack object in a bucket (S3ChunkStore; 1 keeps one object a batch).
    */
-  static placeFor(spec, { readBudget = null, log, environment = process.env }) {
+  static placeFor(spec, { readBudget = null, packParts = 1, log, environment = process.env }) {
     const { location, targetBytes, readBudget: ownBudget, endpoint, region, writerId } = StoragePlace.parse(spec);
     const s3 = /^s3:\/\/([^/]+)\/?(.*)$/.exec(location);
     if (!s3) {
@@ -24,7 +25,7 @@ export class NodeStoragePlaces {
     const missing = Object.entries({ WEAVE_S3_ENDPOINT: settings.endpoint, WEAVE_S3_REGION: settings.region, AWS_ACCESS_KEY_ID: settings.accessKeyId, AWS_SECRET_ACCESS_KEY: settings.secretAccessKey }).filter(([, value]) => !value).map(([name]) => name);
     if (missing.length) throw new Error(`an s3:// store needs ${missing.join(', ')} in the environment (or &endpoint= and &region= in the store for those two)`);
     const client = new S3Client({ ...settings, bucket: s3[1] });
-    return new StoragePlace({ name: location, kind: 's3', store: new S3ChunkStore({ client, prefix: s3[2] ?? '', writerId: writerId ?? 'main', log }), targetBytes, readBudget: ownBudget ?? readBudget ?? 'free' });
+    return new StoragePlace({ name: location, kind: 's3', store: new S3ChunkStore({ client, prefix: s3[2] ?? '', writerId: writerId ?? 'main', packParts, log }), targetBytes, readBudget: ownBudget ?? readBudget ?? 'free' });
   }
 
 }

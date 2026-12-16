@@ -5,7 +5,7 @@
 //                       [--vdf server|local|replay] [--sample data/sample-block.json]
 //                       [--stub-randomx] [--test-ease 1000000000] [--aim-at-held]
 //                       [--store /path/to/folder | s3://bucket/prefix]... [--run-buffer GiB] [--medium nvme|hard-drive|usb-flash|disc-library]
-//                       [--fill-only] [--fill-start 0.25 | --fill-slices 8 --fill-job <id>] [--log-times] [--fetch-concurrency auto|32] [--most-fetches 256] [--download-cap MB/s] [--progress-seconds 30] [--pack-threads auto|1.5x|4] [--entropy-cache auto|160] [--entropy-disk auto|0] [--native-entropy auto|off|<path>] [--packings-per-footprint auto|N] [--save-concurrency auto|N]
+//                       [--fill-only] [--fill-start 0.25 | --fill-slices 8 --fill-job <id>] [--log-times] [--fetch-concurrency auto|32] [--most-fetches 256] [--download-cap MB/s] [--progress-seconds 30] [--pack-threads auto|1.5x|4] [--entropy-cache auto|160] [--entropy-disk auto|0] [--native-entropy auto|off|<path>] [--packings-per-footprint auto|N] [--save-concurrency auto|N] [--pack-parts auto|N]
 //
 // --keyfile is an Arweave wallet (JWK JSON): it mines for the wallet's address and, with live
 // VDF steps and no test options, turns each solution into a block, signs it and posts it to
@@ -107,7 +107,7 @@ class CommandLineOptions {
   /**
    * `--name value` pairs and bare `--flag`s, with defaults.
    */
-  static DEFAULTS = { partition: null, chunks: '8', vdf: 'server', sample: null, testEase: '1', aimAtHeld: false, stubRandomx: false, address: null, keyfile: null, localnet: null, readBudget: null, state: join(homedir(), '.weave-tab-miner'), store: [], medium: null, runBuffer: '0', fillOnly: false, fillStart: null, fillSlices: null, fetchConcurrency: null, downloadCap: null, fillJob: null, logTimes: false, progressSeconds: '30', packThreads: 'auto', mostFetches: '256', entropyCache: 'auto', entropyDisk: 'auto', nativeEntropy: 'auto', packingsPerFootprint: 'auto', saveConcurrency: 'auto' };
+  static DEFAULTS = { partition: null, chunks: '8', vdf: 'server', sample: null, testEase: '1', aimAtHeld: false, stubRandomx: false, address: null, keyfile: null, localnet: null, readBudget: null, state: join(homedir(), '.weave-tab-miner'), store: [], medium: null, runBuffer: '0', fillOnly: false, fillStart: null, fillSlices: null, fetchConcurrency: null, downloadCap: null, fillJob: null, logTimes: false, progressSeconds: '30', packThreads: 'auto', mostFetches: '256', entropyCache: 'auto', entropyDisk: 'auto', nativeEntropy: 'auto', packingsPerFootprint: 'auto', saveConcurrency: 'auto', packParts: 'auto' };
 
   static parse(argv) {
     const options = CommandLine.parse(argv, CommandLineOptions.DEFAULTS);
@@ -183,7 +183,7 @@ class ServerMiner {
     options.address = identity.address;
     // With stores, chunks leave memory once saved and are read back when a step needs them.
     const log = (message) => console.error(`warn: ${message}`);
-    this.store = options.store.length ? new ChunkStoreSet({ places: options.store.map((spec) => NodeStoragePlaces.placeFor(spec, { readBudget: options.readBudget, log })), log }) : null;
+    this.store = options.store.length ? new ChunkStoreSet({ places: options.store.map((spec) => NodeStoragePlaces.placeFor(spec, { readBudget: options.readBudget, packParts: options.packParts === 'auto' ? (options.fillOnly ? 32 : 1) : Number(options.packParts), log })), log }) : null;
     this.storage = this.store ? new HeldStorage({ loadChunk: (end) => this.store.loadOne(options.address, end), loadChunks: (ends) => this.store.loadSome(options.address, ends) }) : new HeldStorage();
     this.lastMinedStep = -1;
     if (options.stubRandomx) {
@@ -371,6 +371,8 @@ class ServerMiner {
     const randomFraction = this.options.fillStart === null ? Math.random() : Number(this.options.fillStart);
     const started = performance.now();
     const { held } = await filler.fill({ partitionNumber: this.partitionNumber, partitionUpperBound: this.session.partitionUpperBound, wanted, randomFraction }).finally(() => clearInterval(this.progressTimer));
+    // Packs still taking parts complete now, so their chunks are readable before the fill reports them.
+    await this.store?.flush();
     await this.weaveHoles?.save().catch((error) => console.error(`warn: holes not saved: ${error.message}`));
     this.fillSummary = { chunks: held, seconds: (performance.now() - started) / 1000, packSeconds: this.packSeconds ?? 0, packPhases: this.packPhases ?? null, randomFraction, partition: this.partitionNumber, code: process.env.WEAVE_CODE_REVISION ?? null, packThreads: this.randomxHost?.parallelism ?? null, packer: this.randomxHost?.host?.mode ? `native, ${this.randomxHost.host.mode}` : 'WebAssembly', peakFetchBytesPerSecond: this.peakFetchBytesPerSecond ?? null, machine: NodeRandomxPool.machineSummary(), fetchConcurrency: `${fetchConcurrency}, ended at ${this.fetchPacer.concurrency}`, saveConcurrency: this.saveConcurrency ?? null, fetchPacing: this.fetchPacer.fixed ? null : this.fetchPacer.history.map(({ concurrency, servedPerSecond, crowded }) => `${concurrency}${crowded ? '!' : ''}:${servedPerSecond ?? '-'}`).join(' '), sources: this.gateway.chunkSources.summary(), entropies: this.entropySummary?.() ?? null };
   }
