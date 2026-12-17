@@ -1,6 +1,7 @@
 // src/network/gateway.js — HTTP access to Arweave through public gateways, shared by the miner,
 // the wallet lookups and transaction submission. Works in browsers and in Node 18+.
 import { SourceRecord } from './source-record.js';
+import { ChunkAnswer } from '../blocks/chunk-answer.js';
 import { SourceHoldings } from './source-holdings.js';
 import { PackingAffinity } from './packing-affinity.js';
 import { WeaveBlockIndex } from './weave-block-index.js';
@@ -90,6 +91,9 @@ export class ArweaveGateway {
    */
   async request(path, { method = 'GET', body = undefined, headers = {}, readAs = 'json', firstGatewayOnly = false, maxSources = Infinity, timeoutMs = this.timeoutMs, sourceRecord = null, missingAfter = Infinity, skip = new Set(), holders = [], deferred = [], lacksTrusted = false, raceAfterMs = null, mostRacing = 2, onAnswered = () => {} } = {}) {
     const failures = [];
+    // `path` and `readAs` may differ by source (a function of its URL; readAs then also takes the response):
+    // ArweaveGateway.chunk asks nodes for /chunk2 (binary) and gateways for /chunk (JSON).
+    const pathFor = typeof path === 'function' ? path : () => path;
     const ranked = (sourceRecord ? sourceRecord.ranked(this.gatewayUrls) : this.gatewayUrls).filter((url) => !skip.has(url));
     // A source that said it holds the thing goes first, unless its record says it keeps failing:
     // a node can list chunks it will not serve (replica 2.9 data it does not unpack, seen live).
@@ -114,8 +118,9 @@ export class ArweaveGateway {
 
     // One source's try: its answer, or a thrown error with `status` for an HTTP refusal.
     const ask = async (gatewayUrl, signal) => {
-      const response = await this.fetchImpl(gatewayUrl + path, { method, body, headers: typeof headers === 'function' ? headers(gatewayUrl) : headers, signal });
+      const response = await this.fetchImpl(gatewayUrl + pathFor(gatewayUrl), { method, body, headers: typeof headers === 'function' ? headers(gatewayUrl) : headers, signal });
       if (!response.ok) throw Object.assign(new Error(`HTTP ${response.status} ${response.statusText}: ${ArweaveGateway.briefBody(await response.text())}`), { status: response.status });
+      if (typeof readAs === 'function') return readAs(response, gatewayUrl);
       return readAs === 'bytes' ? new Uint8Array(await response.arrayBuffer())
         : readAs === 'json' ? JSON.parse(await response.text()) : await response.text();
     };
@@ -139,7 +144,7 @@ export class ArweaveGateway {
       if (lacked && trusted) trustedLacks++;
       sourceRecord?.record(gatewayUrl, lacked ? null : false);
       // fetch's own message ("fetch failed") hides why; the cause says (refused, reset, DNS, certificate).
-      const reason = `${method} ${gatewayUrl + path}: ${error.name}: ${error.message}${error.cause ? ` (${error.cause.code ?? ''}${error.cause.code ? ' ' : ''}${error.cause.message ?? error.cause})` : ''}`;
+      const reason = `${method} ${gatewayUrl + pathFor(gatewayUrl)}: ${error.name}: ${error.message}${error.cause ? ` (${error.cause.code ?? ''}${error.cause.code ? ' ' : ''}${error.cause.message ?? error.cause})` : ''}`;
       failures.push(reason);
       this.log(`request failed — ${reason}`);
     };
@@ -195,7 +200,7 @@ export class ArweaveGateway {
     // `missing`: sources whose word counts said they lack it (all asked, or missingAfter of them), so
     // it is a hole in the weave; not when only nodes that store other parts said so, or any timed out.
     const missing = trustedLacks > 0 && (trustedLacks >= missingAfter || trustedLacks === failures.length);
-    throw Object.assign(new Error(`no gateway succeeded for ${method} ${path}:\n${failures.join('\n')}`), { missing });
+    throw Object.assign(new Error(`no gateway succeeded for ${method} ${pathFor('')}:\n${failures.join('\n')}`), { missing });
   }
 
   /**
@@ -246,6 +251,25 @@ export class ArweaveGateway {
    * whichever serve, nodes or gateways, are asked first, and ones that do not drop back.
    */
   async chunkJson(endOffset) {
+    return this.chunkRequest(endOffset, { path: `/chunk/${endOffset.toString()}`, readAs: 'json' });
+  }
+
+  /**
+   * The chunk holding byte endOffset - 1 as a ChunkAnswer, asked as chunkJson asks, but of
+   * nodes as GET /chunk2 (binary: a quarter fewer bytes than base64 in JSON) and of gateways
+   * as GET /chunk (JSON; they do not serve /chunk2). Each source's answer is read in its own
+   * encoding; one that does not parse counts as that source failing.
+   */
+  async chunk(endOffset) {
+    const peers = new Set(this.peerUrls);
+    return this.chunkRequest(endOffset, {
+      path: (sourceUrl) => `/${peers.has(sourceUrl) ? 'chunk2' : 'chunk'}/${endOffset.toString()}`,
+      readAs: async (response, sourceUrl) => (peers.has(sourceUrl) ? ChunkAnswer.fromBinary(new Uint8Array(await response.arrayBuffer())) : ChunkAnswer.fromJson(JSON.parse(await response.text()))),
+    });
+  }
+
+  /** chunkJson's and chunk's shared asking: which sources, in what order, with what headers; `path` and `readAs` as request takes them. */
+  async chunkRequest(endOffset, { path, readAs }) {
     // Nodes are asked once per footprint (1024 chunks) what they hold; those that said they lack this one are passed over.
     const skip = new Set();
     const holders = new Set();
@@ -274,7 +298,7 @@ export class ArweaveGateway {
     // asked first, four of them could use every try on 404s for a chunk the gateways have (Dec 7).
     const unknownNodes = this.sourceHoldings ? this.peerUrls.filter((url) => !skip.has(url) && !holders.has(url)) : [];
     const deferred = [...crowded, ...unknownNodes];
-    const reply = await this.request(`/chunk/${endOffset.toString()}`, { headers, maxSources: this.chunkMaxSources, timeoutMs: this.chunkTimeoutMs, missingAfter: this.chunkMissingAfter, sourceRecord: this.chunkSources, skip, holders: first, deferred, lacksTrusted: noNodeHoldsIt, raceAfterMs: this.chunkLatency.raceAfterMs(), onAnswered: (sourceUrl, milliseconds) => this.chunkLatency.add(milliseconds) });
+    const reply = await this.request(path, { readAs, headers, maxSources: this.chunkMaxSources, timeoutMs: this.chunkTimeoutMs, missingAfter: this.chunkMissingAfter, sourceRecord: this.chunkSources, skip, holders: first, deferred, lacksTrusted: noNodeHoldsIt, raceAfterMs: this.chunkLatency.raceAfterMs(), onAnswered: (sourceUrl, milliseconds) => this.chunkLatency.add(milliseconds) });
     if (reply.servedBy && peers.has(reply.servedBy)) this.packingAffinity.served(reply.servedBy, footprintKey, reply.packing);
     return reply;
   }

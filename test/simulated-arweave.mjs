@@ -1,6 +1,7 @@
 // test/simulated-arweave.mjs — a stand-in Arweave network for tests: sources that serve chunks
 // after a delay, holes in the weave that no source has, sources that never answer, and sources
 // that refuse when crowded; its fetch() goes where ArweaveGateway's fetchImpl does.
+import { ChunkAnswer } from '../src/blocks/chunk-answer.js';
 import { Bytes } from '../src/core/bytes.js';
 import { ConsensusConstants } from '../src/core/constants.js';
 import { Replica29Layout } from '../src/mining/packing.js';
@@ -58,7 +59,9 @@ export class SimulatedArweave {
   static response(status, body) {
     return {
       ok: status >= 200 && status < 300, status, statusText: { 200: 'OK', 404: 'Not Found', 429: 'Too Many Requests' }[status] ?? '',
-      text: async () => body, arrayBuffer: async () => new TextEncoder().encode(body).buffer,
+      // A body of bytes (a /chunk2 answer) or of text.
+      text: async () => (typeof body === 'string' ? body : new TextDecoder().decode(body)),
+      arrayBuffer: async () => (typeof body === 'string' ? new TextEncoder().encode(body) : body).slice().buffer,
     };
   }
 
@@ -109,12 +112,14 @@ export class SimulatedArweave {
       });
       const footprintPath = pathname.match(/^\/footprints\/(\d+)\/(\d+)$/);
       if (footprintPath) return this.footprintsReply(source, Number(footprintPath[1]), Number(footprintPath[2]));
-      const endOffset = pathname.match(/^\/chunk\/(\d+)$/)?.[1];
+      // GET /chunk/{offset} answers JSON; GET /chunk2/{offset}, as nodes serve it, the binary ChunkAnswer encoding.
+      const [, binary, endOffset] = pathname.match(/^\/chunk(2?)\/(\d+)$/) ?? [];
       if (!endOffset || !source.servesData || this.isHole(endOffset) || !source.holds(BigInt(endOffset))) {
         source.lacked++;
         return SimulatedArweave.response(404, 'Not Found');
       }
       this.served++;
+      if (binary) return SimulatedArweave.response(200, new ChunkAnswer({ chunk: new Uint8Array(this.chunkBytes), txPath: null, dataPath: null }).toBinary());
       return SimulatedArweave.response(200, JSON.stringify({ chunk: Bytes.toBase64Url(new Uint8Array(this.chunkBytes)) }));
     } finally {
       source.inFlight--;
