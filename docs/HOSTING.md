@@ -201,6 +201,7 @@ limited to this one bucket. 4000 chunks is about 1 GB, inside B2's free 10 GB.
 | Dec 15, 22:50 | same, prebuilt native packer | 78 | 20 s | packer ready 4 s after the machine ran; 1,348 MiB fetched for 1,000 MiB (racing) |
 | Dec 16, 14:01 | 10 cores, 8 GB (Korea), packs in parts | 75 | 38 s | 159 bucket requests in all (32 batches as one pack object); the 8 GB container no longer ran out of memory |
 | Dec 17, 05:10 | 20 cores (Korea), partition 86 kept | 123 | 27 s | survey of every reachable node (128, 45 s): partitions held 40–43 times a chunk, so 86 (40.4) stayed |
+| Dec 17, 20:26 | same type, binary /chunk2 from nodes | 84 | 28 s | 1,005 MiB fetched for 1,000 MiB of chunks (was 1,348 as base64 JSON); 3,995 of 4,000 from nodes |
 
 The Dec 9 Korea machine measured its own uploads to B2 first (`--upload-bench 4,16,64`: 8 MiB
 objects): 10.0 MiB/s with 4 at once (2.8 MiB/s each), 19.4 with 16, 19.0 with 64. So from
