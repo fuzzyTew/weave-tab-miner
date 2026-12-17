@@ -200,6 +200,7 @@ limited to this one bucket. 4000 chunks is about 1 GB, inside B2's free 10 GB.
 | Dec 15, 22:44 | 12 cores (France), fresh bucket, partition 61 | 87 | 19 s | start fixed: 657 chunks served in the first 15 s; fetching done by ~60 s, then uploads |
 | Dec 15, 22:50 | same, prebuilt native packer | 78 | 20 s | packer ready 4 s after the machine ran; 1,348 MiB fetched for 1,000 MiB (racing) |
 | Dec 16, 14:01 | 10 cores, 8 GB (Korea), packs in parts | 75 | 38 s | 159 bucket requests in all (32 batches as one pack object); the 8 GB container no longer ran out of memory |
+| Dec 17, 05:10 | 20 cores (Korea), partition 86 kept | 123 | 27 s | survey of every reachable node (128, 45 s): partitions held 40–43 times a chunk, so 86 (40.4) stayed |
 
 The Dec 9 Korea machine measured its own uploads to B2 first (`--upload-bench 4,16,64`: 8 MiB
 objects): 10.0 MiB/s with 4 at once (2.8 MiB/s each), 19.4 with 16, 19.0 with 64. So from
@@ -223,6 +224,11 @@ it shares the thread with.
 The 12,000-chunk fill cost about $0.0044 of machine time (6m20s at $0.042/h) for 3 GB:
 about $1.50 a TB of filling, beside B2's storage. Its RandomX took 0.32 thread-s an entropy
 (832 in 263 s), against 0.13 on the France machines.
+
+Asking each footprint of 12 random nodes read a partition as 5.5 holders a chunk one day and
+2.5 the next; asking every node the launcher reaches (128 on Dec 17) reads 40–43 for the best
+partitions, close together, so a bucket now keeps its partition unless another is held twice
+as well.
 
 The "waste" in fetching is mostly encoding, not racing: a chunk comes as base64 in JSON,
 4/3 of its bytes (1,348 MiB fetched for 1,000 MiB of chunks is 1.35×); duplicate races
