@@ -95,6 +95,7 @@ export * from './network/partition-survey.js';
 export * from './network/chunk-latency.js';
 export * from './network/source-holdings.js';
 export * from './network/packing-affinity.js';
+export * from './blocks/chunk-answer.js';
 export * from './blocks/chunk-proof.js';
 export * from './network/local-key-party.js';
 export * from './network/threshold-block-party.js';
