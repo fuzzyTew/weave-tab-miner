@@ -53,6 +53,13 @@ export class SourceHoldings {
     return byFootprint.get(key);
   }
 
+  /** Drops a kept unknown answer (a timeout, a busy node), so the next answerFor asks again; known answers stay. */
+  async forgetUnknown(nodeUrl, location) {
+    const byFootprint = this.answers.get(nodeUrl);
+    const key = SourceHoldings.footprintKey(location);
+    if (byFootprint?.has(key) && (await byFootprint.get(key)) === null && !this.unsupported.has(nodeUrl)) byFootprint.delete(key);
+  }
+
   async ask(nodeUrl, { partition, footprint }) {
     if (this.unsupported.has(nodeUrl)) return null;
     if (this.partitionsNotStored.get(nodeUrl)?.has(partition)) return SourceHoldings.NONE;

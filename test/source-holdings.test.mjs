@@ -47,6 +47,21 @@ class SourceHoldingsTest extends TestCase {
     const started = performance.now();
     const wide = Replica29Layout.footprintPositions([['0', String(2n ** 60n)]], 104, 6426);
     this.report('a vast interval is clamped to the footprint, not walked', wide.size === 1024 && performance.now() - started < 100, `${(performance.now() - started).toFixed(1)} ms`);
+    // A node that timed out once is asked again only after forgetUnknown; known answers are never forgotten.
+    let flakyAsks = 0;
+    const flaky = new SourceHoldings({ fetchJson: async () => {
+      flakyAsks++;
+      if (flakyAsks === 1) throw Object.assign(new Error('timeout'), { status: undefined });
+      throw Object.assign(new Error('not stored'), { status: 404 });
+    } });
+    const where = { partition: 5, footprint: 9 };
+    const first = await flaky.answerFor('http://9.9.9.9:1984', where);
+    const kept = await flaky.answerFor('http://9.9.9.9:1984', where);
+    await flaky.forgetUnknown('http://9.9.9.9:1984', where);
+    const again = await flaky.answerFor('http://9.9.9.9:1984', where);
+    await flaky.forgetUnknown('http://9.9.9.9:1984', where);
+    const stays = await flaky.answerFor('http://9.9.9.9:1984', where);
+    this.report('an unknown answer is kept until forgotten, then asked again; a known one stays', first === null && kept === null && again === SourceHoldings.NONE && stays === SourceHoldings.NONE && flakyAsks === 2, `${flakyAsks} asks`);
     this.finish();
   }
 }
