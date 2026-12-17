@@ -331,9 +331,9 @@ export class GroupPanel {
   /** The chunk holding `weaveByte`, from a gateway, packed for the pool's address. */
   async packedPoolChunk(weaveByte) {
     if (!this.entropySource || !this.poolAddress) throw new Error('this tab cannot pack chunks yet');
-    const reply = await this.gateway.chunkJson(weaveByte + 1n);
+    const answer = await this.gateway.chunk(weaveByte + 1n);
     const packer = new ChunkPacker(MiningIdentity.fromAddress(this.poolAddress), this.entropySource);
-    return packer.packChunk(Bytes.fromBase64Url(reply.chunk), Replica29Layout.storedEndOffset(reply, weaveByte));
+    return packer.packChunk(answer.chunk, Replica29Layout.storedEndOffset(answer.absoluteEndOffset, weaveByte));
   }
 
   /** Audits one share entry; a made-up one refutes its author here, and, when this tab found it, is announced. */

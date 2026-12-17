@@ -3,6 +3,7 @@
 // each batch and lets saved chunks leave memory, and stops early when told; machines on different
 // slices fill disjoint chunks, and with a RunCollector each chunk is saved once.
 // Run: node test/chunk-filler.test.mjs
+import { ChunkAnswer } from '../src/blocks/chunk-answer.js';
 import { Bytes } from '../src/core/bytes.js';
 import { ConsensusConstants } from '../src/core/constants.js';
 import { MiningIdentity } from '../src/mining/identity.js';
@@ -33,10 +34,10 @@ class ChunkFillerTest extends TestCase {
   /** Answers every chunk at once except those whose bucket number is a multiple of 5. */
   static gateway() {
     return {
-      chunkJson: async (endOffset) => {
+      chunk: async (endOffset) => {
         const bucket = (endOffset - 1n) / BigInt(ConsensusConstants.DATA_CHUNK_SIZE);
         if (bucket % 5n === 0n) throw new Error('HTTP 404');
-        return { chunk: Bytes.toBase64Url(new Uint8Array(ConsensusConstants.DATA_CHUNK_SIZE).fill(Number(bucket % 251n))) };
+        return ChunkAnswer.fromJson({ chunk: Bytes.toBase64Url(new Uint8Array(ConsensusConstants.DATA_CHUNK_SIZE).fill(Number(bucket % 251n))) });
       },
     };
   }
@@ -82,7 +83,7 @@ class ChunkFillerTest extends TestCase {
       const sliceStorage = new HeldStorage({ loadChunk: async () => null });
       const sliceSaved = [];
       const filler = new ChunkFiller({ checkProofs: false,
-        gateway: { chunkJson: async (endOffset) => ({ chunk: Bytes.toBase64Url(new Uint8Array(ConsensusConstants.DATA_CHUNK_SIZE).fill(Number(endOffset % 251n))) }) },
+        gateway: { chunk: async (endOffset) => ChunkAnswer.fromJson({ chunk: Bytes.toBase64Url(new Uint8Array(ConsensusConstants.DATA_CHUNK_SIZE).fill(Number(endOffset % 251n))) }) },
         identity: MiningIdentity.fromAddress('wYnRY0GUYWkoisS45Djguy5DZ5Xt3z1bE0KDPnq66c4'), entropySource: ChunkFillerTest.ZERO_ENTROPY, storage: sliceStorage, batchSize: 8,
         runCollector: new RunCollector({ runBuckets: 4, maxHeldChunks: 64 }),
         save: async (entries) => { sliceSaved.push(...entries.map(([end]) => String(end))); return true; },
@@ -99,7 +100,7 @@ class ChunkFillerTest extends TestCase {
     const bigNotes = [];
     const alwaysRuns = Object.assign(new RunCollector({ runBuckets: 4, maxHeldChunks: 64 }), { completesRuns: () => true });
     await new ChunkFiller({ checkProofs: false,
-      gateway: { chunkJson: async () => ({ chunk: Bytes.toBase64Url(new Uint8Array(ConsensusConstants.DATA_CHUNK_SIZE)) }) },
+      gateway: { chunk: async () => ChunkAnswer.fromJson({ chunk: Bytes.toBase64Url(new Uint8Array(ConsensusConstants.DATA_CHUNK_SIZE)) }) },
       identity: MiningIdentity.fromAddress('wYnRY0GUYWkoisS45Djguy5DZ5Xt3z1bE0KDPnq66c4'), entropySource: ChunkFillerTest.ZERO_ENTROPY, storage: new HeldStorage({ loadChunk: async () => null }), batchSize: 8,
       runCollector: alwaysRuns, save: async () => true, onSaving: (note) => bigNotes.push(note),
     }).fill({ partitionNumber, partitionUpperBound, wanted: 30, randomFraction: 0 });
@@ -114,14 +115,14 @@ class ChunkFillerTest extends TestCase {
       return ChunkFillerTest.zeros;
     } };
     await new ChunkFiller({ checkProofs: false,
-      gateway: { chunkJson: async () => ({ chunk: Bytes.toBase64Url(new Uint8Array(ConsensusConstants.DATA_CHUNK_SIZE)) }) },
+      gateway: { chunk: async () => ChunkAnswer.fromJson({ chunk: Bytes.toBase64Url(new Uint8Array(ConsensusConstants.DATA_CHUNK_SIZE)) }) },
       identity: MiningIdentity.fromAddress('wYnRY0GUYWkoisS45Djguy5DZ5Xt3z1bE0KDPnq66c4'), entropySource: parallelSource, storage: new HeldStorage({ loadChunk: async () => null }), batchSize: 8,
     }).fill({ partitionNumber, partitionUpperBound, wanted: 8, randomFraction: 0 });
     this.report('packing keeps a parallel entropy source busy through the filler\'s cache', mostInFlight === 4, `at most ${mostInFlight} at once`);
     // Saving runs beside packing: with slow saves, the next batch packs before the last is saved.
     const order = [];
     const slowSave = new ChunkFiller({ checkProofs: false,
-      gateway: { chunkJson: async () => ({ chunk: Bytes.toBase64Url(new Uint8Array(ConsensusConstants.DATA_CHUNK_SIZE)) }) },
+      gateway: { chunk: async () => ChunkAnswer.fromJson({ chunk: Bytes.toBase64Url(new Uint8Array(ConsensusConstants.DATA_CHUNK_SIZE)) }) },
       identity: MiningIdentity.fromAddress('wYnRY0GUYWkoisS45Djguy5DZ5Xt3z1bE0KDPnq66c4'), entropySource: ChunkFillerTest.ZERO_ENTROPY, storage: new HeldStorage({ loadChunk: async () => null }), batchSize: 8,
       save: async () => { order.push('save started'); await new Promise((resolve) => setTimeout(resolve, 30)); order.push('save done'); return true; },
       onBatchHeld: () => order.push('packed'),
@@ -130,7 +131,7 @@ class ChunkFillerTest extends TestCase {
     this.report('the next batch packs while the last uploads, and every save finishes before the fill does', order.indexOf('packed', 1) < order.indexOf('save done') && order.filter((step) => step === 'save done').length === 3 && order.at(-1) === 'save done', order.join(', '));
     let failed = null;
     await new ChunkFiller({ checkProofs: false,
-      gateway: { chunkJson: async () => ({ chunk: Bytes.toBase64Url(new Uint8Array(ConsensusConstants.DATA_CHUNK_SIZE)) }) },
+      gateway: { chunk: async () => ChunkAnswer.fromJson({ chunk: Bytes.toBase64Url(new Uint8Array(ConsensusConstants.DATA_CHUNK_SIZE)) }) },
       identity: MiningIdentity.fromAddress('wYnRY0GUYWkoisS45Djguy5DZ5Xt3z1bE0KDPnq66c4'), entropySource: ChunkFillerTest.ZERO_ENTROPY, storage: new HeldStorage({ loadChunk: async () => null }), batchSize: 8,
       save: async () => { throw new Error('bucket refused'); },
     }).fill({ partitionNumber, partitionUpperBound, wanted: 8, randomFraction: 0 }).catch((error) => { failed = error.message; });
@@ -144,7 +145,7 @@ class ChunkFillerTest extends TestCase {
     const checkedSaves = [];
     await new ChunkFiller({
       // Every other chunk is changed after its proofs were made.
-      gateway: { chunkJson: async () => ({ chunk: Bytes.toBase64Url(served++ % 2 ? new Uint8Array(1000).fill(8) : good), tx_path: Bytes.toBase64Url(txLeaf), data_path: Bytes.toBase64Url(dataLeaf) }) },
+      gateway: { chunk: async () => ChunkAnswer.fromJson({ chunk: Bytes.toBase64Url(served++ % 2 ? new Uint8Array(1000).fill(8) : good), tx_path: Bytes.toBase64Url(txLeaf), data_path: Bytes.toBase64Url(dataLeaf) }) },
       identity: MiningIdentity.fromAddress('wYnRY0GUYWkoisS45Djguy5DZ5Xt3z1bE0KDPnq66c4'), entropySource: ChunkFillerTest.ZERO_ENTROPY, storage: new HeldStorage({ loadChunk: async () => null }), batchSize: 8,
       save: async (entries) => { checkedSaves.push(...entries); return true; }, onSkip: (weaveByte, error) => proofSkips.push(error.message),
     }).fill({ partitionNumber, partitionUpperBound, wanted: 8, randomFraction: 0 });
@@ -158,7 +159,7 @@ class ChunkFillerTest extends TestCase {
     const vouched = new Set();
     await new ChunkFiller({
       gateway: {
-        chunkJson: async (endOffset) => { if (placedServed++ % 2 === 0) vouched.add(endOffset - 1n); return { chunk: Bytes.toBase64Url(good), tx_path: Bytes.toBase64Url(txLeaf), data_path: Bytes.toBase64Url(dataLeaf) }; },
+        chunk: async (endOffset) => { if (placedServed++ % 2 === 0) vouched.add(endOffset - 1n); return ChunkAnswer.fromJson({ chunk: Bytes.toBase64Url(good), tx_path: Bytes.toBase64Url(txLeaf), data_path: Bytes.toBase64Url(dataLeaf) }); },
         // Each chunk's block holds just it: 1000 bytes from the chunk's last byte.
         weaveBlockIndex: async () => ({ boundsForByte: async (byte) => ({ start: byte, end: byte + 1000n, txRoot: vouched.has(byte) ? txRoot : forgedRoot }) }),
       },
@@ -171,7 +172,7 @@ class ChunkFillerTest extends TestCase {
     let indexAsked = 0;
     await new ChunkFiller({
       gateway: {
-        chunkJson: async () => ({ chunk: Bytes.toBase64Url(good), tx_path: Bytes.toBase64Url(txLeaf), data_path: Bytes.toBase64Url(dataLeaf) }),
+        chunk: async () => ChunkAnswer.fromJson({ chunk: Bytes.toBase64Url(good), tx_path: Bytes.toBase64Url(txLeaf), data_path: Bytes.toBase64Url(dataLeaf) }),
         weaveBlockIndex: async () => { indexAsked++; throw new Error('GET /block_index2: HTTP 404'); },
       },
       identity: MiningIdentity.fromAddress('wYnRY0GUYWkoisS45Djguy5DZ5Xt3z1bE0KDPnq66c4'), entropySource: ChunkFillerTest.ZERO_ENTROPY, storage: new HeldStorage({ loadChunk: async () => null }), batchSize: 4,
@@ -185,7 +186,7 @@ class ChunkFillerTest extends TestCase {
     const again = new HeldStorage({ loadChunk: async () => null });
     const fetchedEnds = [];
     const refiller = () => new ChunkFiller({ checkProofs: false,
-      gateway: { chunkJson: async (endOffset) => { fetchedEnds.push(endOffset); return { chunk: Bytes.toBase64Url(new Uint8Array(ConsensusConstants.DATA_CHUNK_SIZE)) }; } },
+      gateway: { chunk: async (endOffset) => { fetchedEnds.push(endOffset); return ChunkAnswer.fromJson({ chunk: Bytes.toBase64Url(new Uint8Array(ConsensusConstants.DATA_CHUNK_SIZE)) }); } },
       identity: MiningIdentity.fromAddress('wYnRY0GUYWkoisS45Djguy5DZ5Xt3z1bE0KDPnq66c4'), entropySource: ChunkFillerTest.ZERO_ENTROPY, storage: again, batchSize: 8,
     });
     await refiller().fill({ partitionNumber, partitionUpperBound, wanted: 10, randomFraction: 0 });
@@ -199,8 +200,8 @@ class ChunkFillerTest extends TestCase {
     const timeline = [];
     const slowEntropy = { isStub: true, entropy: async () => { await new Promise((resolve) => setTimeout(resolve, 20)); return ChunkFillerTest.zeros; } };
     const ahead = ChunkFillerTest.filler({ storage: new HeldStorage({ loadChunk: async () => null }), saved: [], entropySource: slowEntropy, entropyCacheEntries: 0 });
-    const asks = ahead.gateway.chunkJson.bind(ahead.gateway);
-    ahead.gateway.chunkJson = (offset) => { timeline.push('ask'); return asks(offset); };
+    const asks = ahead.gateway.chunk.bind(ahead.gateway);
+    ahead.gateway.chunk = (offset) => { timeline.push('ask'); return asks(offset); };
     ahead.onBatchHeld = () => timeline.push('held');
     await ahead.fill({ partitionNumber: 20, partitionUpperBound: 100n * ConsensusConstants.PARTITION_SIZE, wanted: 64, randomFraction: 0 });
     const asksBeforeFirstHeld = timeline.indexOf('held');

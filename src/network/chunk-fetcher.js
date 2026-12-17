@@ -1,7 +1,6 @@
 // src/network/chunk-fetcher.js — fetches many chunks from gateways or nodes a few at a time, with
 // progress, a stop, and batches handed back as they fill so they can be packed and saved
 // without holding everything in memory.
-import { Bytes } from '../core/bytes.js';
 import { FetchPacer } from './fetch-pacer.js';
 import { Replica29Layout } from '../mining/packing.js';
 
@@ -98,12 +97,12 @@ export class ChunkFetcher {
       inFlight++;
       this.pacer.started();
       const startedAt = performance.now();
-      // GET /chunk/{offset} answers the chunk holding byte offset - 1.
-      this.gateway.chunkJson(weaveByte + 1n).then((reply) => {
-        const bytes = Bytes.fromBase64Url(reply.chunk);
+      // The chunk holding byte offset - 1 (ArweaveGateway.chunk: binary from nodes, JSON from gateways).
+      this.gateway.chunk(weaveByte + 1n).then((answer) => {
+        const bytes = answer.chunk;
         // `packing`: how the source sent it (a node may send its own replica 2.9 packing; ChunkPacker.unpacked undoes it).
         // The proofs travel with the chunk, for ChunkProof once it is unpacked.
-        ready.push({ bytes, endOffset: Replica29Layout.storedEndOffset(reply, weaveByte), weaveByte, packing: reply.packing ?? 'unpacked', txPath: reply.tx_path, dataPath: reply.data_path });
+        ready.push({ bytes, endOffset: Replica29Layout.storedEndOffset(answer.absoluteEndOffset, weaveByte), weaveByte, packing: answer.packing, txPath: answer.txPath, dataPath: answer.dataPath });
         progress.fetched++;
         progress.bytes += bytes.length;
         this.pacer.finished(bytes.length, true, performance.now() - startedAt);

@@ -2,24 +2,25 @@
 // delays (scaled down to milliseconds) and missing chunks: it delivers exactly the chunks
 // wanted, never runs more requests at once than allowed, skips missing ones, batches as
 // asked, and stops starting requests when told. Run: node test/chunk-fetcher.test.mjs
+import { ChunkAnswer } from '../src/blocks/chunk-answer.js';
 import { ChunkFetcher } from '../src/network/chunk-fetcher.js';
 import { Bytes } from '../src/core/bytes.js';
 import { TestCase } from './test-case.mjs';
 
 class FakeGateway {
-  /** Answers chunkJson after 1–5 ms; positions divisible by `missingEvery` have no chunk. */
+  /** Answers chunk() after 1–5 ms; positions divisible by `missingEvery` have no chunk. */
   constructor({ missingEvery = 7 } = {}) {
     Object.assign(this, { missingEvery, inFlight: 0, mostInFlight: 0, requests: 0 });
   }
 
-  async chunkJson(weaveByte) {
+  async chunk(weaveByte) {
     this.requests++;
     this.inFlight++;
     this.mostInFlight = Math.max(this.mostInFlight, this.inFlight);
     await new Promise((resolve) => setTimeout(resolve, 1 + Math.random() * 4));
     this.inFlight--;
     if (weaveByte % BigInt(this.missingEvery) === 0n) throw new Error('HTTP 404');
-    return { chunk: Bytes.toBase64Url(new Uint8Array(16).fill(Number(weaveByte % 256n))) };
+    return ChunkAnswer.fromJson({ chunk: Bytes.toBase64Url(new Uint8Array(16).fill(Number(weaveByte % 256n))) });
   }
 }
 

@@ -136,8 +136,8 @@ export class Replica29Layout {
    * chunks fill whole buckets; below it chunks have their own sizes and borders, so only the
    * chunk's real end is right there.
    */
-  static chunkEndOffset(chunkJson, weaveByte) {
-    if (chunkJson?.absolute_end_offset !== undefined) return BigInt(chunkJson.absolute_end_offset);
+  static chunkEndOffset(absoluteEndOffset, weaveByte) {
+    if (absoluteEndOffset !== null && absoluteEndOffset !== undefined) return BigInt(absoluteEndOffset);
     return Replica29Layout.bucketEndOffsetForByte(weaveByte);
   }
 
@@ -148,9 +148,9 @@ export class Replica29Layout {
    * `absolute_end_offset`, since chunks there have their own borders. Both give the
    * entropy ar_poa expects.
    */
-  static storedEndOffset(chunkJson, weaveByte) {
+  static storedEndOffset(absoluteEndOffset, weaveByte) {
     if (weaveByte >= ConsensusConstants.STRICT_DATA_SPLIT_THRESHOLD) return Replica29Layout.bucketEndOffsetForByte(weaveByte);
-    return Replica29Layout.chunkEndOffset(chunkJson, weaveByte);
+    return Replica29Layout.chunkEndOffset(absoluteEndOffset, weaveByte);
   }
 
   /**

@@ -124,7 +124,7 @@ export class BlockSolutionCheck {
   async provenChunk(chunk) {
     const bounds = await this.boundsForByte(chunk.recallByte);
     if (!bounds) return { problem: `no block found holding byte ${chunk.recallByte}` };
-    const checked = ChunkProof.check({ unpacked: chunk.unpacked, txPath: chunk.proof.tx_path, dataPath: chunk.proof.data_path, bounds, byte: chunk.recallByte });
+    const checked = ChunkProof.check({ unpacked: chunk.unpacked, txPath: Bytes.fromBase64Url(chunk.proof.tx_path), dataPath: Bytes.fromBase64Url(chunk.proof.data_path), bounds, byte: chunk.recallByte });
     // A rebased path passes ChunkProof unchecked (a fill keeps such real data); a solution must be proven.
     if (!checked.problem && checked.absoluteEndOffset === undefined) return { problem: 'its proofs use a rebased path, which is not followed here' };
     return checked;

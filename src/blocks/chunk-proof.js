@@ -5,8 +5,9 @@ import { MerklePath } from './merkle-path.js';
 
 export class ChunkProof {
   /**
-   * A chunk from GET /chunk comes with `tx_path` (from its block's tx_root to its
-   * transaction's data root) and `data_path` (from that data root to the chunk). check()
+   * A chunk from GET /chunk or /chunk2 comes with `tx_path` (from its block's tx_root to its
+   * transaction's data root) and `data_path` (from that data root to the chunk), given to
+   * check() as bytes (`txPath`, `dataPath`; ChunkAnswer decodes them once). check()
    * follows both: the data root `data_path` starts from must be the leaf `tx_path` proves,
    * and `data_path`'s leaf must be SHA-256 of the chunk's bytes (as long as the leaf's
    * bounds say), any bytes after them zeros (the padding replica 2.9 packing adds, which
@@ -36,8 +37,8 @@ export class ChunkProof {
 
   static check({ unpacked, txPath, dataPath, bounds = null, byte = null }) {
     if (!txPath || !dataPath) return { problem: 'it came without its proofs (tx_path and data_path)' };
-    const txPathBytes = Bytes.fromBase64Url(txPath);
-    const dataPathBytes = Bytes.fromBase64Url(dataPath);
+    const txPathBytes = txPath; // bytes (ChunkAnswer's): the proofs as served, decoded once
+    const dataPathBytes = dataPath;
     const blockOffset = bounds ? byte - bounds.start : null;
 
     const transaction = bounds ? MerklePath.validate(bounds.txRoot, blockOffset, 0n, bounds.end - bounds.start, txPathBytes) : MerklePath.walk(txPathBytes);

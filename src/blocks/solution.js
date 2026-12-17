@@ -2,6 +2,7 @@
 // or two held chunks: their proven sub-chunks packed for the miner, H0, H1 (and H2), and the
 // proofs. Step 6 of docs/TODO.md "Turn a solution into a block".
 import { Bytes } from '../core/bytes.js';
+import { ChunkAnswer } from './chunk-answer.js';
 import { ConsensusConstants } from '../core/constants.js';
 import { MiningMath } from '../mining/mining-math.js';
 import { Replica29Layout } from '../mining/packing.js';
@@ -36,8 +37,9 @@ export class BlockSolution {
     // Nonces run across a recall range's chunks, 32 sub-chunks each: the chunk is picked by
     // the recall byte, the sub-chunk within it by the nonce's remainder.
     const subChunkIndex = nonce % ConsensusConstants.SUB_CHUNK_COUNT;
-    const unpacked = BlockSolution.padded(Bytes.fromBase64Url(chunkJson.chunk));
-    const endOffset = Replica29Layout.chunkEndOffset(chunkJson, recallByte);
+    const answer = ChunkAnswer.fromJson(chunkJson);
+    const unpacked = BlockSolution.padded(answer.chunk);
+    const endOffset = Replica29Layout.chunkEndOffset(answer.absoluteEndOffset, recallByte);
     const entropy = await entropySource.entropy(Replica29Layout.entropyKey(addressBytes, endOffset, subChunkIndex * size));
     const slice = entropy.subarray(Replica29Layout.sliceIndex(endOffset) * size, (Replica29Layout.sliceIndex(endOffset) + 1) * size);
     const packedSubChunk = unpacked.subarray(subChunkIndex * size, (subChunkIndex + 1) * size).map((byte, index) => byte ^ slice[index]);

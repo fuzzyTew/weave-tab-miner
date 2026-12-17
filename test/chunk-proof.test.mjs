@@ -21,7 +21,7 @@ class ChunkProofTest extends TestCase {
     const dataLeaf = Bytes.concat(Sha256.hash(chunk), DataMerkle.offsetBytes(chunk.length));
     const dataRoot = MerklePath.nodeId(dataLeaf.subarray(0, 32), dataLeaf.subarray(32));
     const txLeaf = Bytes.concat(dataRoot, DataMerkle.offsetBytes(chunk.length));
-    return { dataPath: Bytes.toBase64Url(dataLeaf), txPath: Bytes.toBase64Url(txLeaf) };
+    return { dataPath: dataLeaf, txPath: txLeaf };
   }
 
   async run() {
@@ -51,11 +51,11 @@ class ChunkProofTest extends TestCase {
     const file = join(directory, 'blocks.json.gz');
     if (!existsSync(file)) return console.log(`(no mainnet capture at ${file}: real proofs not checked)`);
     const proofs = JSON.parse(gunzipSync(readFileSync(file))).flatMap(({ block }) => [block.poa, block.poa2].filter((poa) => poa?.unpacked_chunk && poa.tx_path));
-    const problems = proofs.map((poa) => ChunkProof.problem({ unpacked: Bytes.fromBase64Url(poa.unpacked_chunk), txPath: poa.tx_path, dataPath: poa.data_path })).filter(Boolean);
+    const problems = proofs.map((poa) => ChunkProof.problem({ unpacked: Bytes.fromBase64Url(poa.unpacked_chunk), txPath: Bytes.fromBase64Url(poa.tx_path), dataPath: Bytes.fromBase64Url(poa.data_path) })).filter(Boolean);
     this.report(`every captured mainnet proof chunk agrees with its proofs (${proofs.length})`, proofs.length > 0 && problems.length === 0, problems[0]);
     const changed = Bytes.fromBase64Url(proofs[0].unpacked_chunk);
     changed[100] ^= 1;
-    this.report('a mainnet chunk with one byte changed is refused', /not the chunk/.test(ChunkProof.problem({ unpacked: changed, txPath: proofs[0].tx_path, dataPath: proofs[0].data_path }) ?? ''));
+    this.report('a mainnet chunk with one byte changed is refused', /not the chunk/.test(ChunkProof.problem({ unpacked: changed, txPath: Bytes.fromBase64Url(proofs[0].tx_path), dataPath: Bytes.fromBase64Url(proofs[0].data_path) }) ?? ''));
   }
 }
 

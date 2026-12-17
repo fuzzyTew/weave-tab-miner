@@ -2,6 +2,7 @@
 // much or more, backs off when they serve less at as many in flight (crowding) or say they are overloaded, does not back
 // off when only the rate falls (holes, waiting on packing), stays within its bounds, and holds a
 // download under a bandwidth cap; ChunkFetcher follows it. Run: node test/fetch-pacer.test.mjs
+import { ChunkAnswer } from '../src/blocks/chunk-answer.js';
 import { FetchPacer } from '../src/network/fetch-pacer.js';
 import { ChunkFetcher } from '../src/network/chunk-fetcher.js';
 import { Bytes } from '../src/core/bytes.js';
@@ -73,11 +74,11 @@ class FetchPacerTest extends TestCase {
     // ChunkFetcher keeps no more in flight than its pacer allows.
     let inFlight = 0;
     let most = 0;
-    const gateway = { chunkJson: async () => {
+    const gateway = { chunk: async () => {
       most = Math.max(most, ++inFlight);
       await new Promise((resolve) => setTimeout(resolve, 1));
       inFlight--;
-      return { chunk: Bytes.toBase64Url(new Uint8Array(16)), offset: '262144', chunk_size: '262144' };
+      return ChunkAnswer.fromJson({ chunk: Bytes.toBase64Url(new Uint8Array(16)), offset: '262144', chunk_size: '262144' });
     } };
     const fetcher = new ChunkFetcher({ gateway, pacer: FetchPacer.fixed(3) });
     const positions = (function* () { for (let byte = 0n; ; byte += 262144n) yield byte; })();
