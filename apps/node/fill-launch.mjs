@@ -868,7 +868,7 @@ export class FillLauncherCommand {
       if (options.partition === null) {
         const sample = JSON.parse(await readFile(new URL('../../data/sample-block.json', import.meta.url), 'utf8'));
         const survey = async (partitions) => {
-          const nodeUrls = await new PeerDirectory({ gateway: sources.gateway, probeCount: 256, keepCount: 128, peerListHops: 8 }).discover();
+          const nodeUrls = await new PeerDirectory({ gateway: sources.gateway, probeCount: 512, keepCount: 256, peerListHops: 8 }).discover();
           console.log(`surveying ${partitions.length} partitions' holdings across ${nodeUrls.length} nodes`);
           const holdings = new SourceHoldings({ fetchJson: (url, { timeoutMs }) => sources.gateway.fetchJson(url, timeoutMs), keepFootprints: 2 * partitions.length });
           return new PartitionSurvey({ holdings, nodeUrls }).survey(partitions);

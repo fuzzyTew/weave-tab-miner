@@ -15,11 +15,16 @@ export class PartitionSurvey {
    *   covered  — the fraction of positions at least one asked node holds.
    *
    * `samplesPerPartition` footprints, each asked of `nodesPerSample` nodes chosen at random
-   * (spread, since a node allows only 3 /footprints a second or two); `concurrency` asks at
-   * once. `random` is injectable for tests. Fewer samples are quicker and noisier.
+   * (every node, by default); asks go round the nodes in turn, since a node allows only 3
+   * /footprints a second or two, `concurrency` at once; answers that said nothing (a
+   * timeout, a busy node) are asked again `retries` times, after `retryPauseMs`. Asking 12
+   * nodes of each footprint read partition 61 as 5.5 holders a chunk one day and 2.5 the
+   * next, and a fill moved partition on that noise (Dec 15–16); every node a survey reaches
+   * costs about one ask per node and partition (a node storing none of a partition says so
+   * once, a 404, and is not asked of its other footprints). `random` is injectable for tests.
    */
-  constructor({ holdings, nodeUrls, samplesPerPartition = 2, nodesPerSample = 12, concurrency = 32, random = Math.random }) {
-    Object.assign(this, { holdings, nodeUrls, samplesPerPartition, nodesPerSample, concurrency, random });
+  constructor({ holdings, nodeUrls, samplesPerPartition = 2, nodesPerSample = Infinity, concurrency = 128, retries = 1, retryPauseMs = 1000, random = Math.random }) {
+    Object.assign(this, { holdings, nodeUrls, samplesPerPartition, nodesPerSample, concurrency, retries, retryPauseMs, random });
   }
 
   // As Replica29Layout.footprintLocation counts them: footprints per partition, and positions (chunks) per footprint.
@@ -45,19 +50,33 @@ export class PartitionSurvey {
         for (const nodeUrl of this.pick(this.nodeUrls, this.nodesPerSample)) asks.push({ partition, footprint, nodeUrl });
       }
     }
+    let unanswered = await this.ask(asks);
+    for (let retry = 0; retry < this.retries && unanswered.length; retry++) {
+      await new Promise((resolve) => setTimeout(resolve, this.retryPauseMs));
+      await Promise.all(unanswered.map(({ nodeUrl, partition, footprint }) => this.holdings.forgetUnknown(nodeUrl, { partition, footprint })));
+      unanswered = await this.ask(unanswered);
+    }
     const answers = new Map(); // "partition/footprint" -> [answer]
+    for (const { partition, footprint, nodeUrl } of asks) {
+      const key = `${partition}/${footprint}`;
+      if (!answers.has(key)) answers.set(key, []);
+      answers.get(key).push(await this.holdings.answerFor(nodeUrl, { partition, footprint }));
+    }
+    return partitions.map((partition) => PartitionSurvey.scored(partition, [...answers].filter(([key]) => Number(key.split('/')[0]) === partition).map(([, each]) => each)))
+      .sort((left, right) => right.holders - left.holders || right.covered - left.covered);
+  }
+
+  /** Asks `asks` ({ partition, footprint, nodeUrl }), `concurrency` at once; answers those that said nothing. */
+  async ask(asks) {
+    const unanswered = [];
     let next = 0;
     await Promise.all(Array.from({ length: Math.min(this.concurrency, asks.length) }, async () => {
       while (next < asks.length) {
-        const { partition, footprint, nodeUrl } = asks[next++];
-        const answer = await this.holdings.answerFor(nodeUrl, { partition, footprint });
-        const key = `${partition}/${footprint}`;
-        if (!answers.has(key)) answers.set(key, []);
-        answers.get(key).push(answer);
+        const ask = asks[next++];
+        if ((await this.holdings.answerFor(ask.nodeUrl, ask)) === null) unanswered.push(ask);
       }
     }));
-    return partitions.map((partition) => PartitionSurvey.scored(partition, [...answers].filter(([key]) => Number(key.split('/')[0]) === partition).map(([, each]) => each)))
-      .sort((left, right) => right.holders - left.holders || right.covered - left.covered);
+    return unanswered;
   }
 
   /** One partition's score from its footprints' answers (each a list of SourceHoldings answers). */
