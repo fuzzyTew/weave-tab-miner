@@ -169,7 +169,7 @@ connections installs its own). Afterwards `Remove-Item -Recurse -Force "$env:TEM
 The bucket key travels in each machine's start script, which its host can read: use a key
 limited to this one bucket. 4000 chunks is about 1 GB, inside B2's free 10 GB.
 
-**Measured, one Vast.ai machine at a time, partition 65, 4000 chunks each:**
+**Measured, one Vast.ai machine at a time, 4000 chunks each unless the row says otherwise (partition 65 until Dec 15, then the best-held one):**
 
 | Run (2026) | Machine | Seconds | Packing | What limited it |
 |---|---|---|---|---|
@@ -188,33 +188,31 @@ limited to this one bucket. 4000 chunks is about 1 GB, inside B2's free 10 GB.
 | Dec 9, 00:29 | 13 cores, native (Korea) | 173 | 55 s | fetching: the pacer held 22 at once on slower answers (3 nodes at 0.39 s) |
 | Dec 9, 00:36 | same, 64 fetches at once | 116 | 77 s | fetching (0.55 s an answer, twice as many served) |
 | Dec 9, 00:40 | same, 128 at once, 64 saves | 108 | 82 s | packing: fetches often idle, waiting for it |
-
 | Dec 10, 01:37 | 19 cores, 38 threads (2×), Korea | 122 | 91 s | packing: 1,220 entropies; 2× threads gained ~2% on 93 s |
 | Dec 12, 11:05 | 12 cores (France), 17 threads | 85 | 49 s | 160 entropies made, 160 distinct |
 | Dec 12, 11:08 | same type, 11 threads | 93 | 59 s | 640 entropies made, 640 distinct: about 1 thread-second each |
-
 | Dec 13, 09:49 | 12 cores (France), 1 packing a footprint | 75 | 41 s | packing split: unpack 7, check proofs 12, pack 22 s; RandomX 20 thread-s for 160 entropies |
 | Dec 13, 09:56 | same, node:crypto SHA-256, word XOR | 75 | 23 s | unpack 1, check 5, pack 18 s; fetching ramps up and tails off |
-
 | Dec 14, 00:59 | 20 cores (Korea), 12,000 chunks | 312 | 91 s | sources: nothing served for the first ~75 s (footprint probes, failures), then ~65 chunks/s; 0.83 s a chunk request |
-
 | Dec 14, 16:11 | 12 cores (France), host base64 decoding | 132 | 12 s | packing: unpack 0.2, check 3, pack 9 s; still nothing served for the first ~70 s |
-
 | Dec 15, 07:20 | 8 cores, 8 GB (Korea) | 411 | 33 s | sources: ~75 s with nothing served again; 1,837 MiB fetched for 1,000 MiB of chunks (racing) |
 | Dec 15, 07:30 | same type | — | — | killed (status 137): sized from the machine's 15.5 GiB, not the container's 8 GB; it skipped 300 positions the run before marked unavailable |
-
 | Dec 15, 22:44 | 12 cores (France), fresh bucket, partition 61 | 87 | 19 s | start fixed: 657 chunks served in the first 15 s; fetching done by ~60 s, then uploads |
 | Dec 15, 22:50 | same, prebuilt native packer | 78 | 20 s | packer ready 4 s after the machine ran; 1,348 MiB fetched for 1,000 MiB (racing) |
-
 | Dec 16, 14:01 | 10 cores, 8 GB (Korea), packs in parts | 75 | 38 s | 159 bucket requests in all (32 batches as one pack object); the 8 GB container no longer ran out of memory |
 
-The "waste" in fetching is mostly encoding, not racing: a chunk comes as base64 in JSON,
-4/3 of its bytes (1,348 MiB fetched for 1,000 MiB of chunks is 1.35×); duplicate races
-add little. A binary chunk endpoint would save that quarter.
+The Dec 9 Korea machine measured its own uploads to B2 first (`--upload-bench 4,16,64`: 8 MiB
+objects): 10.0 MiB/s with 4 at once (2.8 MiB/s each), 19.4 with 16, 19.0 with 64. So from
+Korea one upload is slow but about 16 at once reach the machine's path to us-east (~160 Mbit/s
+of its advertised 624), and a fill's saves (up to 32 at once) were not what held it. On that
+13-core machine the three come close: packing about 12 MiB/s, fetching 15 or more with enough
+in flight, uploads 19. The pacer now backs off only when sources serve less (FetchPacer).
 
-The 12,000-chunk fill cost about $0.0044 of machine time (6m20s at $0.042/h) for 3 GB:
-about $1.50 a TB of filling, beside B2's storage. Its RandomX took 0.32 thread-s an entropy
-(832 in 263 s), against 0.13 on the France machines.
+Entropies made equal the distinct ones asked for, so nothing is computed twice; what varies
+is what the chunks need: 32 a footprint for our packing, plus 32 for each node packing they
+arrive in. At about a thread-second an entropy (the Dec 12 guess; Dec 13 measured 0.13, below),
+our own packing alone is about 8 MiB a thread-second (1,024 chunks per 32), far above fetching or uploading; unpacking from several
+node packings is what makes packing the limit. Threads past the cores add little.
 
 RandomX itself is cheap: about 0.13 thread-seconds an entropy (makingMs over made), so our
 own packing is about 64 MiB a thread-second and unpacking one node packing halves that. The
@@ -222,18 +220,13 @@ rest of "packing" was the fill's one JavaScript thread: hashing every chunk in p
 JavaScript (proofs, and again for the bucket's signature), byte-wise XOR, and the fetching
 it shares the thread with.
 
-Entropies made equal the distinct ones asked for, so nothing is computed twice; what varies
-is what the chunks need: 32 a footprint for our packing, plus 32 for each node packing they
-arrive in. At about a thread-second an entropy, our own packing alone is about 8 MiB a
-thread-second (1,024 chunks per 32), far above fetching or uploading; unpacking from several
-node packings is what makes packing the limit. Threads past the cores add little.
+The 12,000-chunk fill cost about $0.0044 of machine time (6m20s at $0.042/h) for 3 GB:
+about $1.50 a TB of filling, beside B2's storage. Its RandomX took 0.32 thread-s an entropy
+(832 in 263 s), against 0.13 on the France machines.
 
-The same machine measured its own uploads to B2 first (`--upload-bench 4,16,64`: 8 MiB
-objects): 10.0 MiB/s with 4 at once (2.8 MiB/s each), 19.4 with 16, 19.0 with 64. So from
-Korea one upload is slow but about 16 at once reach the machine's path to us-east (~160 Mbit/s
-of its advertised 624), and a fill's saves (up to 32 at once) were not what held it. On that
-13-core machine the three come close: packing about 12 MiB/s, fetching 15 or more with enough
-in flight, uploads 19. The pacer now backs off only when sources serve less (FetchPacer).
+The "waste" in fetching is mostly encoding, not racing: a chunk comes as base64 in JSON,
+4/3 of its bytes (1,348 MiB fetched for 1,000 MiB of chunks is 1.35×); duplicate races
+add little. A binary chunk endpoint would save that quarter.
 
 The network log of each fill (NetworkLog; the launcher prints it as the fill ends) is what
 found each of these: requests in flight over time, time waiting by kind of request, the
