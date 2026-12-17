@@ -40,7 +40,7 @@ class ChunkProofTest extends TestCase {
     this.report('nonzero padding is refused', /not zeros/.test(ChunkProof.problem({ unpacked: dirty, ...proofs })));
     const other = ChunkProofTest.proofsFor(new Uint8Array(500).fill(3));
     this.report('a data_path from another data root is refused', /another data root|other than/.test(ChunkProof.problem({ unpacked: chunk, txPath: proofs.txPath, dataPath: other.dataPath })));
-    this.report('a broken path is refused', /tx_path/.test(ChunkProof.problem({ unpacked: chunk, txPath: Bytes.toBase64Url(new Uint8Array(70)), dataPath: proofs.dataPath })));
+    this.report('a broken path is refused', /tx_path/.test(ChunkProof.problem({ unpacked: chunk, txPath: new Uint8Array(70), dataPath: proofs.dataPath })));
     this.report('a chunk without proofs is refused', /without its proofs/.test(ChunkProof.problem({ unpacked: chunk })));
     this.checkMainnet(process.argv[2] ?? 'mainnet_fixtures');
     this.finish();
