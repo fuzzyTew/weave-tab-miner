@@ -10,9 +10,20 @@ export class BrowserHarness {
   static TYPES = { '.js': 'text/javascript', '.mjs': 'text/javascript', '.json': 'application/json', '.wasm': 'application/wasm', '.html': 'text/html' };
 
   /** Serves this repository's files (and nothing outside it) on a free local port; "/" is `indexPage`. */
+  static ENGINE_PATH = '/engine/';
+  static ENGINE_FILES = '/vendor/threshold-cggmp24/';
+
+  /**
+   * Serves this repository, `indexPage` at /, and the threshold engine at engine/ as the
+   * published site does (build.yml copies vendor/threshold-cggmp24 there): a page making its
+   * pool primes in the background loads it from beside itself, and without it a test's page
+   * failed now and then on "Failed to fetch dynamically imported module" (Dec 8–17), as soon
+   * as its pool member got to its primes.
+   */
   static serve(indexPage) {
     const server = createServer((request, response) => {
-      const relative = decodeURIComponent(new URL(request.url, 'http://local').pathname);
+      let relative = decodeURIComponent(new URL(request.url, 'http://local').pathname);
+      if (relative.startsWith(BrowserHarness.ENGINE_PATH)) relative = BrowserHarness.ENGINE_FILES + relative.slice(BrowserHarness.ENGINE_PATH.length);
       const file = path.join(BrowserHarness.ROOT, relative === '/' ? indexPage : relative);
       if (!file.startsWith(BrowserHarness.ROOT) || !existsSync(file)) {
         response.writeHead(404).end();
