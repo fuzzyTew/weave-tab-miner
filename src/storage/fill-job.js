@@ -43,6 +43,11 @@ export class FillJob {
     return `${this.prefix}${FillJob.FOLDER}${this.jobId}/`;
   }
 
+  /** Where the launcher leaves the nodes it found (KnownPeers), for its machines to start from. */
+  get peersKey() {
+    return `${this.folder}peers.json`;
+  }
+
   /** Where machines save their upload measurements (FillMachineScript.uploadBench), one file each. */
   get uploadBenchFolder() {
     return `${this.folder}upload-bench/`;

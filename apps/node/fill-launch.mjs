@@ -5,6 +5,7 @@ import { ConsensusConstants } from '../../src/core/constants.js';
 import { ArweaveGateway } from '../../src/network/gateway.js';
 import { ArweaveSources } from '../../src/network/arweave-sources.js';
 import { PartitionSurvey } from '../../src/network/partition-survey.js';
+import { KnownPeers } from '../../src/network/known-peers.js';
 import { PeerDirectory } from '../../src/network/peers.js';
 import { SourceHoldings } from '../../src/network/source-holdings.js';
 import { VastClient } from './vast-client.mjs';
@@ -733,6 +734,18 @@ export class FillLauncherCommand {
     }
   }
 
+  /** Leaves `nodeUrls` (just found from here) beside `job` as KnownPeers, for its machines to start from; a failure is said, and they find their own. */
+  static async leavePeers(bucket, job, nodeUrls, { log = console.log, now = Date.now() } = {}) {
+    if (!nodeUrls.length) return;
+    const knownPeers = new KnownPeers({ nodes: nodeUrls.map((url) => ({ url, height: null })), checkedAt: now, checkedBy: 'fill launcher' });
+    try {
+      await bucket.put(job.peersKey, new TextEncoder().encode(JSON.stringify(knownPeers.toJson())));
+      log(`left ${nodeUrls.length} nodes for the machines to start from`);
+    } catch (error) {
+      log(`the nodes could not be left for the machines (${error.message.split('\n')[0]}); they will find their own`);
+    }
+  }
+
   /** Prints each machine's upload measurement (FillMachineScript.uploadBench) saved under `job`. */
   static async printUploadBenches(bucket, job, { log = console.log } = {}) {
     const { keys } = await bucket.list({ prefix: job.uploadBenchFolder }).catch((error) => {
@@ -865,10 +878,13 @@ export class FillLauncherCommand {
         await FillLauncherCommand.clearBucket(bucket, bucketName, { prefix: clearPrefix, confirmed: options.yes || (prompt.interactive && await prompt.confirm(`Delete everything in ${clearPrefix || `bucket ${bucketName}`}, every version, for good?`)) });
         return;
       }
+      // The nodes answering from here, found once: for the partition survey, and left beside the job for its machines (KnownPeers).
+      let foundNodes = null;
+      const nodesFound = () => (foundNodes ??= new PeerDirectory({ gateway: sources.gateway, probeCount: 512, keepCount: 256, peerListHops: 8 }).discover());
       if (options.partition === null) {
         const sample = JSON.parse(await readFile(new URL('../../data/sample-block.json', import.meta.url), 'utf8'));
         const survey = async (partitions) => {
-          const nodeUrls = await new PeerDirectory({ gateway: sources.gateway, probeCount: 512, keepCount: 256, peerListHops: 8 }).discover();
+          const nodeUrls = await nodesFound();
           console.log(`surveying ${partitions.length} partitions' holdings across ${nodeUrls.length} nodes`);
           const holdings = new SourceHoldings({ fetchJson: (url, { timeoutMs }) => sources.gateway.fetchJson(url, timeoutMs), keepFootprints: 2 * partitions.length });
           return new PartitionSurvey({ holdings, nodeUrls }).survey(partitions);
@@ -883,6 +899,10 @@ export class FillLauncherCommand {
       console.log(`estimating speed from ${model.calibratedFrom.packing} report(s) for packing (${model.packChunksPerThreadSecond.toFixed(1)} chunks a thread-second) and ${model.calibratedFrom.sources} for sources (${(model.sourceBytesPerSecond / 2 ** 20).toFixed(1)} MiB/s a machine)`);
       const hosts = FillLauncherCommand.hostsFor(options, env, model);
       const job = new FillJob({ prefix });
+      await FillLauncherCommand.leavePeers(bucket, job, await nodesFound().catch((error) => {
+        console.log(`no nodes found to leave for the machines (${error.message.split('\n')[0]}); they will find their own`);
+        return [];
+      }));
       const script = FillMachineScript.build({ repoUrl: options.repo, ref: options.ref, store: options.store, address: options.address, plan, job, maxHours: Number(options.maxHours), env: bucketEnv, runBufferGib: options.runBuffer, afterwards: hosts.afterwards, fetchConcurrency: options.fetchConcurrency, downloadCap: options.downloadCap, saveConcurrency: options.saveConcurrency, uploadBench: options.uploadBench, packThreads: options.packThreads, packingsPerFootprint: options.packingsPerFootprint });
       const meter = new ProgressLine();
       const launcher = new FillLauncher({ log: (line) => meter.print(line), hosts, bucket, job, plan, script, maxDollars: Number(options.maxDollars), maxHours: Number(options.maxHours) });

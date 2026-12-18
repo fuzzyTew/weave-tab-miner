@@ -66,6 +66,7 @@ import { Sha256 } from '../../src/core/sha256.js';
 import { ConsensusConstants } from '../../src/core/constants.js';
 import { SliceClaims } from '../../src/storage/slice-claims.js';
 import { FillJob } from '../../src/storage/fill-job.js';
+import { KnownPeers } from '../../src/network/known-peers.js';
 import { DiskEntropyStore } from './disk-entropy-store.mjs';
 import { NetworkLog } from './network-log.mjs';
 import { EntropyHostWithFallback, NativeEntropyHost } from './native-entropy.mjs';
@@ -243,6 +244,26 @@ class ServerMiner {
     return true;
   }
 
+  /** The nodes this fill's launcher found (KnownPeers at FillJob.peersKey), if it left some within the hour; else null, said why. */
+  async launcherPeers() {
+    const bucket = this.fillBucket;
+    if (!bucket || !this.fillJob) return null;
+    try {
+      const body = await bucket.store.client.get(this.fillJob.peersKey);
+      if (!body) return null;
+      const knownPeers = KnownPeers.fromJson(JSON.parse(new TextDecoder().decode(body)));
+      if (!knownPeers.isFresh() || !knownPeers.nodes.length) {
+        console.log(`the launcher's ${knownPeers.nodes.length} nodes are from ${new Date(knownPeers.checkedAt).toISOString()}: finding nodes afresh`);
+        return null;
+      }
+      console.log(`starting from the ${knownPeers.nodes.length} nodes the launcher found (${knownPeers.checkedBy})`);
+      return knownPeers;
+    } catch (error) {
+      console.error(`warn: the launcher's nodes could not be read (${error.message}): finding nodes afresh`);
+      return null;
+    }
+  }
+
   /** With --fill-only, the bucket among the stores that fills report to and remember holes in (null without one). */
   get fillBucket() {
     return this.options.fillOnly ? this.store?.places.find((place) => place.kind === 's3') ?? null : null;
@@ -251,8 +272,13 @@ class ServerMiner {
   async holdChunks() {
     if (!(await this.claimSlice())) return;
     await this.restoreChunks();
-    // A fill-only machine does nothing else, so it fetches many chunks at once, spread over every source it can find.
-    if (this.options.fillOnly) await this.sources.widen();
+    // A fill-only machine does nothing else, so it fetches many chunks at once, spread over every source it can find,
+    // starting from the nodes its launcher found minutes ago, when it left them.
+    if (this.options.fillOnly) {
+      const knownPeers = await this.launcherPeers();
+      if (knownPeers) this.sources.useKnownPeers(knownPeers);
+      await this.sources.widen();
+    }
     const fetchConcurrency = this.options.fetchConcurrency ?? (this.options.fillOnly ? 'auto' : String(ChunkFiller.CONCURRENCY));
     const bytesPerSecondCap = this.options.downloadCap ? Number(this.options.downloadCap) * 1e6 : null;
     this.fetchPacer = fetchConcurrency === 'auto'
