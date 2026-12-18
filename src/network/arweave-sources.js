@@ -32,6 +32,14 @@ export class ArweaveSources {
   }
 
   /**
+   * Starts from `knownPeers` (KnownPeers, checked recently by someone else: a fill launcher)
+   * when widen() comes to find nodes, instead of probing for them. Call before widen().
+   */
+  useKnownPeers(knownPeers) {
+    this.knownPeerUrls = knownPeers.urls;
+  }
+
+  /**
    * Widens the sources once; resolves what was found: { gatewayCount, listedGateways,
    * listedNodes, peerUrls (nodes that answered, now tried first), nodeUrls (those, then the
    * gathered ones), blocked (why nodes were not tried, or null) }.
@@ -49,7 +57,11 @@ export class ArweaveSources {
       } catch (error) {
         this.log(`could not get ar.io's gateway list: ${error.message.split('\n')[0]}`);
       }
-      if (!found.blocked) {
+      if (!found.blocked && this.knownPeerUrls?.length) {
+        // Nodes someone checked moments ago (useKnownPeers): start from them, not a probe of hundreds; findMoreIfSparse still widens later.
+        found.peerUrls = this.knownPeerUrls;
+        this.gateway.preferPeers(found.peerUrls);
+      } else if (!found.blocked) {
         found.peerUrls = await this.peers.discover(listed).catch((error) => {
           this.log(`no peers from gateways: ${error.message.split('\n')[0]}`);
           return [];
