@@ -203,6 +203,7 @@ limited to this one bucket. 4000 chunks is about 1 GB, inside B2's free 10 GB.
 | Dec 17, 05:10 | 20 cores (Korea), partition 86 kept | 123 | 27 s | survey of every reachable node (128, 45 s): partitions held 40–43 times a chunk, so 86 (40.4) stayed |
 | Dec 17, 20:26 | same type, binary /chunk2 from nodes | 84 | 28 s | 1,005 MiB fetched for 1,000 MiB of chunks (was 1,348 as base64 JSON); 3,995 of 4,000 from nodes |
 | Dec 18, 11:38 | same type, started from the launcher's 127 nodes | 96 | 37 s | 1 /info request (was 257); the first 15 s still went to 643 footprint probes and 213 failing gateway /chunk asks |
+| Dec 19, 02:50 | 24 cores (Korea), first fill recorded per host | 117 | 36 s | the job now says which offer each machine was; later launches learn per host and country |
 
 The Dec 9 Korea machine measured its own uploads to B2 first (`--upload-bench 4,16,64`: 8 MiB
 objects): 10.0 MiB/s with 4 at once (2.8 MiB/s each), 19.4 with 16, 19.0 with 64. So from
@@ -231,6 +232,12 @@ Asking each footprint of 12 random nodes read a partition as 5.5 holders a chunk
 2.5 the next; asking every node the launcher reaches (128 on Dec 17) reads 40–43 for the best
 partitions, close together, so a bucket now keeps its partition unless another is held twice
 as well.
+
+From Dec 19 the launcher learns fill rates per host and country from the reports (each job
+records which offer each machine was), starting from the advertised machine as a weak guess
+and moving toward what fills measured. It ranks offers by an optimistic bound, half again
+better for a host never measured, so new hosts get tried and a host that delivers less than
+it advertises sinks.
 
 The "waste" in fetching is mostly encoding, not racing: a chunk comes as base64 in JSON,
 4/3 of its bytes (1,348 MiB fetched for 1,000 MiB of chunks is 1.35×); duplicate races
