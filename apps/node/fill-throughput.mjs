@@ -48,12 +48,13 @@ export class FillThroughputModel {
 
   /**
    * Learns from one fill report whose machine is known (`report.offer`, attached by the
-   * launcher from the job's machines record): its fill rate, chunks over fill seconds,
-   * counted for its host and its region. A report without them teaches nothing here.
+   * launcher from the job's machines record): its steady fill rate (from its first batch
+   * held on: what a fill of hours runs at), or chunks over fill seconds from a report too
+   * old to say, counted for its host and its region. A report without them teaches nothing here.
    */
   observe(report) {
     if (!report?.offer || !(report.chunks > 0) || !(report.seconds > 0)) return;
-    const rate = report.chunks / report.seconds;
+    const rate = report.steadyChunksPerSecond > 0 ? report.steadyChunksPerSecond : report.chunks / report.seconds;
     for (const key of FillThroughputModel.groupsOf(report.offer)) {
       if (!this.measured.has(key)) this.measured.set(key, []);
       this.measured.get(key).push(rate);

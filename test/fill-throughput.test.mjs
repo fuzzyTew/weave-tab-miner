@@ -41,6 +41,9 @@ class FillThroughputTest extends TestCase {
     this.report('a host never measured keeps its advertised guess, with room to be better', unmeasured.seen === 0 && unmeasured.expected === advertised && unmeasured.optimistic === advertised * 1.5);
     const learnedOrder = learning.ranked([korea(10, 7), france, korea(11, 8)], 4000).map((offer) => offer.id).join();
     this.report('so the unmeasured host is tried first, and the slow host comes last', learnedOrder === "30,11,10", learnedOrder);
+    const steady = new FillThroughputModel({ startupSeconds: 0 });
+    steady.observe({ chunks: 4000, seconds: 100, steadyChunksPerSecond: 80, offer: korea(12, 5) });
+    this.report('a report\'s steady rate is learned over its whole-fill rate (start-up left out)', steady.measured.get('host:5')[0] === 80);
     const report = { chunks: 4000, seconds: 50 };
     learning.observe(report);
     this.report('a report without its machine teaches nothing per host', learning.measured.size === 2);
