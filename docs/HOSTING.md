@@ -204,6 +204,7 @@ limited to this one bucket. 4000 chunks is about 1 GB, inside B2's free 10 GB.
 | Dec 17, 20:26 | same type, binary /chunk2 from nodes | 84 | 28 s | 1,005 MiB fetched for 1,000 MiB of chunks (was 1,348 as base64 JSON); 3,995 of 4,000 from nodes |
 | Dec 18, 11:38 | same type, started from the launcher's 127 nodes | 96 | 37 s | 1 /info request (was 257); the first 15 s still went to 643 footprint probes and 213 failing gateway /chunk asks |
 | Dec 19, 02:50 | 24 cores (Korea), first fill recorded per host | 117 | 36 s | the job now says which offer each machine was; later launches learn per host and country |
+| Dec 19, 18:01 | 12 cores (France), poor gateways asked last | 77 | 24 s | steady 80 chunks/s (20 MiB/s) from the first batch held; gateway /chunk asks 383 (was 795); chunk2 at ~96/s from 15 s |
 
 The Dec 9 Korea machine measured its own uploads to B2 first (`--upload-bench 4,16,64`: 8 MiB
 objects): 10.0 MiB/s with 4 at once (2.8 MiB/s each), 19.4 with 16, 19.0 with 64. So from
