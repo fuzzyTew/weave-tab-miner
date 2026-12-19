@@ -55,7 +55,7 @@ class StandInVast {
 
 class FillLauncherTest extends TestCase {
   static launcher({ prices, behaviour, machines, maxDollars = 5, maxHours = 1 }) {
-    const bucket = { objects: new Map(), get: async (key) => bucket.objects.get(key) ?? null };
+    const bucket = { objects: new Map(), get: async (key) => bucket.objects.get(key) ?? null, put: async (key, bytes) => bucket.objects.set(key, bytes) };
     const client = new StandInVast({ prices, behaviour, bucket });
     let clock = 0;
     const hosts = new VastHosts({ client, offerFilter: {}, log: () => {} });
@@ -63,7 +63,7 @@ class FillLauncherTest extends TestCase {
       hosts, bucket, job: new FillJob({ prefix: 'weave/', jobId: 'job1' }), plan: new FillPlan({ machines, chunksPerMachine: 4000, partition: 62 }), script: 'fill', maxDollars, maxHours, pollMs: 60_000,
       now: () => clock, sleep: async (ms) => { clock += ms; }, log: () => {},
     });
-    return { launcher, hosts, client };
+    return { launcher, hosts, client, bucket };
   }
 
   async run() {
@@ -76,6 +76,8 @@ class FillLauncherTest extends TestCase {
     const mixedOffer = await mixed.hosts.offer(mixed.launcher.plan, 1);
     const reports = await mixed.launcher.run(mixedOffer);
     this.report('the cheapest offers are rented, one per machine', mixed.hosts.machines.map((machine) => machine.offer.id).join() === '101,102,100');
+    const recorded = JSON.parse(new TextDecoder().decode(mixed.bucket.objects.get('weave/fill-jobs/job1/machines.json')));
+    this.report('the job records which offer each machine is', recorded.machines.length === 3 && recorded.machines.map((machine) => machine.offer.id).join() === '101,102,100' && recorded.machines.every((machine) => machine.instanceId !== undefined), JSON.stringify(recorded.machines[0]));
     this.report('a report in the bucket counts its slice; the time cap ends the wait for the rest', reports.length === 1 && reports[0].slice === 0 && reports[0].chunks === 4000);
     // A machine that fails says why, and with every machine ended the launcher stops waiting.
     const failing = FillLauncherTest.launcher({ prices: [0.6], behaviour: () => 'fail', machines: 1, maxDollars: 2, maxHours: 1 });
@@ -142,6 +144,18 @@ class FillLauncherTest extends TestCase {
     this.report('every machine runs the same script, claiming one of the slices, under a time limit, then the hosts\' last step', /timeout 7200 node apps\/node\/miner\.mjs .*--fill-slices 4 --fill-job job9 /.test(script) && script.endsWith('sleep infinity'));
     this.report('the machine passes the revision it checked out to the miner', script.includes('export WEAVE_CODE_REVISION=$(git rev-parse HEAD)'));
     this.report('it fits Vast.ai\'s 4048-character limit', script.length < 4048, `${script.length} characters`);
+    // Earlier reports carry the offer their machine was, from the job's machines record, for learning per host.
+    const stored = new Map([
+      ['b/fill-jobs/j1/machines.json', { machines: [{ instanceId: 501, offer: { id: 9, host_id: 77, geolocation: 'Seoul, KR' } }] }],
+      ['b/fill-jobs/j1/reports/slice-0.json', { instance: '501', chunks: 4000, seconds: 80 }],
+      ['b/fill-jobs/j1/reports/slice-1.json', { instance: '999', chunks: 4000, seconds: 90 }],
+      ['b/fill-jobs/j0/reports/slice-0.json', { chunks: 4000, seconds: 100 }],
+    ]);
+    const reportsBucket = { list: async () => ({ keys: [...stored.keys()] }), get: async (key) => new TextEncoder().encode(JSON.stringify(stored.get(key))) };
+    const withOffers = await FillLauncherCommand.earlierReports(reportsBucket, 'b/');
+    const matched = withOffers.filter((earlier) => earlier.offer);
+    this.report('earlier reports get the offer their machine was, where the job recorded it', withOffers.length === 3 && matched.length === 1 && matched[0].offer.host_id === 77 && matched[0].seconds === 80, JSON.stringify(withOffers));
+    this.report('an offer\'s learning facts are kept, nothing else', JSON.stringify(Object.keys(FillLauncher.offerFacts({ id: 1, host_id: 2, geolocation: 'x', extra: 'secret', dph_total: 0.1 })).filter((key) => key !== undefined)) === JSON.stringify(['id', 'machine_id', 'host_id', 'geolocation', 'dph_total', 'cpu_cores_effective', 'cpu_ram', 'inet_down', 'inet_up']));
     const native = FillMachineScript.nativeStep('https://github.com/owner/repo.git');
     this.report('the native packer comes from the release for its code\'s tree, checked, else is built', native.includes('U=https://github.com/owner/repo/releases/download/weave-entropy-$T') && native.includes('git rev-parse HEAD:native/weave-entropy') && native.includes('sha256sum -c weave-entropy.sha256') && /else .*cmake --build/.test(native) && script.includes('releases/download/weave-entropy-'));
     const benchJob = new FillJob({ prefix: 'weave/', jobId: 'job9' });

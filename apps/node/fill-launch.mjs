@@ -343,6 +343,27 @@ export class FillLauncher {
     this.print(this.clock.stamp(message));
   }
 
+  /**
+   * Saves which offer each rented machine is (FillJob.machinesKey: instance id -> the offer's
+   * host, country, price, cores, memory and advertised link), so later launches can learn
+   * each host's and country's real fill rate from this job's reports (FillThroughputModel).
+   */
+  async recordMachines() {
+    const machines = (this.hosts.machines ?? []).filter((machine) => machine.instanceId !== undefined).map(({ instanceId, offer }) => ({ instanceId, offer: FillLauncher.offerFacts(offer) }));
+    if (!machines.length) return;
+    try {
+      await this.bucket.put(this.job.machinesKey, new TextEncoder().encode(JSON.stringify({ machines })));
+    } catch (error) {
+      this.log(`which machine is which could not be saved (${error.message.split('\n')[0]}); later launches will not learn from these hosts`);
+    }
+  }
+
+  /** The facts about an offer that fill rates are learned by. */
+  static offerFacts(offer) {
+    const { id, machine_id, host_id, geolocation, dph_total, cpu_cores_effective, cpu_ram, inet_down, inet_up } = offer ?? {};
+    return { id, machine_id, host_id, geolocation, dph_total, cpu_cores_effective, cpu_ram, inet_down, inet_up };
+  }
+
   /** Starts the machines (after `offered`, the hosts' offer the person approved), watches, stops them all; resolves the reports by slice. */
   async run(offered) {
     if (offered.dollarsCap !== null && offered.dollarsCap > this.maxDollars) throw new Error(`the worst case, $${offered.dollarsCap.toFixed(2)}, passes the cap of $${this.maxDollars}`);
@@ -357,6 +378,7 @@ export class FillLauncher {
     this.meter?.update({ done: 0, total: this.plan.machines * this.plan.chunksPerMachine, unit: 'chunks', label: 'waiting for the first progress' });
     try {
       await this.hosts.start(this.plan, this.script);
+      await this.recordMachines();
       while (this.reports.size < this.plan.machines) {
         if (this.clock.elapsedMs > this.maxHours * 3_600_000) {
           this.log(`the ${this.maxHours} h limit is reached with ${this.reports.size} of ${this.plan.machines} slices filled`);
@@ -809,15 +831,26 @@ export class FillLauncherCommand {
   }
 
   /** The newest `count` fill reports in the bucket (fill-jobs/<job>/reports/slice-<n>.json), unreadable ones left out. */
+  /** This bucket's newest `count` fill reports, each with `offer` (the machine it ran on) where its job recorded that. */
   static async earlierReports(bucket, prefix, count = 50) {
     const { keys } = await bucket.list({ prefix: `${prefix}${FillJob.FOLDER}` }).catch(() => ({ keys: [] }));
-    const reportKeys = keys.filter((key) => /\/reports\/slice-\d+\.json$/.test(key)).sort().slice(-count);
-    const reports = await Promise.all(reportKeys.map(async (key) => {
+    const readJson = async (key) => {
       try {
         return JSON.parse(new TextDecoder().decode(await bucket.get(key)));
       } catch {
         return null;
       }
+    };
+    const reportKeys = keys.filter((key) => /\/reports\/slice-\d+\.json$/.test(key)).sort().slice(-count);
+    const machinesByJob = new Map();
+    for (const key of keys.filter((key) => key.endsWith('/machines.json'))) {
+      const record = await readJson(key);
+      machinesByJob.set(key.slice(0, -'machines.json'.length), new Map((record?.machines ?? []).map((machine) => [String(machine.instanceId), machine.offer])));
+    }
+    const reports = await Promise.all(reportKeys.map(async (key) => {
+      const report = await readJson(key);
+      const offer = report?.instance !== undefined && report?.instance !== null ? machinesByJob.get(key.replace(/reports\/slice-\d+\.json$/, ''))?.get(String(report.instance)) : undefined;
+      return report && offer ? { ...report, offer } : report;
     }));
     return reports.filter(Boolean);
   }

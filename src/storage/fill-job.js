@@ -43,6 +43,11 @@ export class FillJob {
     return `${this.prefix}${FillJob.FOLDER}${this.jobId}/`;
   }
 
+  /** Where the launcher saves which offer each rented machine is (instance id -> offer facts), to learn per-host rates by. */
+  get machinesKey() {
+    return `${this.folder}machines.json`;
+  }
+
   /** Where the launcher leaves the nodes it found (KnownPeers), for its machines to start from. */
   get peersKey() {
     return `${this.folder}peers.json`;
