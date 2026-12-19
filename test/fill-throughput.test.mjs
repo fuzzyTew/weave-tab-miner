@@ -1,6 +1,7 @@
 // test/fill-throughput.test.mjs — FillThroughputModel: a machine fills at the slowest of packing
 // (threads by cores and memory), its link and the sources; offers rank by dollars per chunk, so a
-// dearer machine with more cores can come first; reports calibrate it. Run: node test/fill-throughput.test.mjs
+// dearer machine with more cores can come first; reports calibrate it; fills measured per host and
+// country move each estimate, and machines not yet measured rank optimistically (exploration). Run: node test/fill-throughput.test.mjs
 import { FillThroughputModel } from '../apps/node/fill-throughput.mjs';
 import { TestCase } from './test-case.mjs';
 
@@ -24,6 +25,25 @@ class FillThroughputTest extends TestCase {
     ]);
     this.report('reports give the best packing per thread and the highest source rate', Math.abs(calibrated.packChunksPerThreadSecond - 4000 / 100 / 12) < 1e-9 && calibrated.sourceBytesPerSecond === 20 * 2 ** 20 && calibrated.calibratedFrom.packing === 2);
     this.report('with no reports the defaults stand', FillThroughputModel.fromReports([]).packChunksPerThreadSecond === 13.6);
+
+    // Learning per host and country, ranking with room to explore. Two hosts in Korea advertise the same
+    // machine; host 7 was measured four times at half what it advertises (it shares its line, say).
+    const korea = (id, host) => ({ id, host_id: host, geolocation: 'Seoul, KR', dph_total: 0.04, cpu_cores_effective: 20, cpu_ram: 16_000, inet_down: 800 });
+    const france = { id: 30, host_id: 9, geolocation: 'Paris, FR', dph_total: 0.04, cpu_cores_effective: 20, cpu_ram: 16_000, inet_down: 800 };
+    const learning = new FillThroughputModel({ packChunksPerThreadSecond: 10, sourceBytesPerSecond: 40 * 2 ** 20, startupSeconds: 0 });
+    const advertised = learning.ratesFor(korea(10, 7)).chunksPerSecond;
+    for (let fill = 0; fill < 4; fill++) learning.observe({ chunks: 4000, seconds: 4000 / (advertised / 2), offer: korea(10, 7) });
+    const slowHost = learning.estimateFor(korea(10, 7));
+    const sameCountry = learning.estimateFor(korea(11, 8));
+    const unmeasured = learning.estimateFor(france);
+    this.report('a host that delivers less than it advertises is expected to, after a few fills', slowHost.seen === 4 && slowHost.expected < advertised * 0.65, `${slowHost.expected.toFixed(1)} of ${advertised.toFixed(1)} advertised, from ${slowHost.from}`);
+    this.report('another host in its country leans on what the country measured, less certainly', sameCountry.seen === 4 && sameCountry.from.includes('country') && sameCountry.expected < advertised);
+    this.report('a host never measured keeps its advertised guess, with room to be better', unmeasured.seen === 0 && unmeasured.expected === advertised && unmeasured.optimistic === advertised * 1.5);
+    const learnedOrder = learning.ranked([korea(10, 7), france, korea(11, 8)], 4000).map((offer) => offer.id).join();
+    this.report('so the unmeasured host is tried first, and the slow host comes last', learnedOrder === "30,11,10", learnedOrder);
+    const report = { chunks: 4000, seconds: 50 };
+    learning.observe(report);
+    this.report('a report without its machine teaches nothing per host', learning.measured.size === 2);
     this.finish();
   }
 }

@@ -21,8 +21,9 @@ export class FillThroughputModel {
    * sizes: RandomX waits on memory, so threads past the memory channels add less (two
    * threads gave 1.24 times one on a small cloud machine), which this straight line ignores.
    */
-  constructor({ packChunksPerThreadSecond = 13.6, sourceBytesPerSecond = 11.5 * 2 ** 20, linkShare = 0.5, bytesPerThread = 640 * 2 ** 20, reservedBytes = 2 * 2 ** 30, startupSeconds = 90 } = {}) {
-    Object.assign(this, { packChunksPerThreadSecond, sourceBytesPerSecond, linkShare, bytesPerThread, reservedBytes, startupSeconds });
+  constructor({ packChunksPerThreadSecond = 13.6, sourceBytesPerSecond = 11.5 * 2 ** 20, linkShare = 0.5, bytesPerThread = 640 * 2 ** 20, reservedBytes = 2 * 2 ** 30, startupSeconds = 90, exploration = 0.5, priorWeight = 1 } = {}) {
+    Object.assign(this, { packChunksPerThreadSecond, sourceBytesPerSecond, linkShare, bytesPerThread, reservedBytes, startupSeconds, exploration, priorWeight });
+    this.measured = new Map(); // "host:<id>" or "region:<country>" -> fill rates seen there (chunks a second)
   }
 
   static CHUNK_BYTES = ConsensusConstants.DATA_CHUNK_SIZE;
@@ -41,7 +42,56 @@ export class FillThroughputModel {
     const peaks = reports.map((report) => report.peakFetchBytesPerSecond).filter((rate) => rate > 0);
     if (peaks.length) model.sourceBytesPerSecond = Math.max(...peaks);
     model.calibratedFrom = { packing: perThread.length, sources: peaks.length };
+    for (const report of reports) model.observe(report);
     return model;
+  }
+
+  /**
+   * Learns from one fill report whose machine is known (`report.offer`, attached by the
+   * launcher from the job's machines record): its fill rate, chunks over fill seconds,
+   * counted for its host and its region. A report without them teaches nothing here.
+   */
+  observe(report) {
+    if (!report?.offer || !(report.chunks > 0) || !(report.seconds > 0)) return;
+    const rate = report.chunks / report.seconds;
+    for (const key of FillThroughputModel.groupsOf(report.offer)) {
+      if (!this.measured.has(key)) this.measured.set(key, []);
+      this.measured.get(key).push(rate);
+    }
+  }
+
+  /** The groups an offer's measurements count for: its host (a Vast.ai host runs several machines) and its country. */
+  static groupsOf(offer) {
+    const groups = [];
+    if (offer.host_id !== undefined && offer.host_id !== null) groups.push(`host:${offer.host_id}`);
+    const country = String(offer.geolocation ?? '').split(',').at(-1).trim();
+    if (country) groups.push(`region:${country}`);
+    return groups;
+  }
+
+  /**
+   * What fills of `offer` would go at, chunks a second: { expected, optimistic, seen, from }.
+   * Starts from ratesFor (the advertised machine, a weak guess: a host may overstate its
+   * link, or use it while hosting) and moves toward what its country's fills measured, then
+   * toward what its host's measured, each weighed against the guess before it as
+   * `priorWeight` fills (an average with the guess counted that many times). `optimistic`
+   * adds `exploration` over the square root of one more than the fills behind it (an upper
+   * confidence bound): a host never measured ranks as if it might do half again better, so
+   * the launcher tries it rather than renting the same few hosts forever; each fill seen
+   * narrows that, and a host that delivers less than it claims sinks.
+   */
+  estimateFor(offer) {
+    let expected = this.ratesFor(offer).chunksPerSecond;
+    let seen = 0;
+    let from = 'its advertised machine';
+    for (const key of FillThroughputModel.groupsOf(offer).reverse()) { // the country first, then the host
+      const rates = this.measured.get(key);
+      if (!rates?.length) continue;
+      expected = (expected * this.priorWeight + rates.reduce((sum, rate) => sum + rate, 0)) / (this.priorWeight + rates.length);
+      seen = rates.length;
+      from = `${rates.length} fill(s) on its ${key.split(':')[0] === 'host' ? 'host' : 'country'}`;
+    }
+    return { expected, optimistic: expected * (1 + this.exploration / Math.sqrt(seen + 1)), seen, from };
   }
 
   /** RandomX threads an offer can run: cores but one, as memory allows (`cpu_ram` is in MB). */
@@ -62,25 +112,28 @@ export class FillThroughputModel {
     return { ...rates, chunksPerSecond: rates[limitedBy], limitedBy };
   }
 
-  /** Seconds to fill `chunks` on the offer, start-up included. */
-  secondsFor(offer, chunks) {
-    return this.startupSeconds + chunks / this.ratesFor(offer).chunksPerSecond;
+  /** Seconds to fill `chunks` on the offer, start-up included, at its expected rate (or, `optimistic`, its optimistic one). */
+  secondsFor(offer, chunks, { optimistic = false } = {}) {
+    const estimate = this.estimateFor(offer);
+    return this.startupSeconds + chunks / (optimistic ? estimate.optimistic : estimate.expected);
   }
 
-  /** The offer's price (`dph_total`, dollars an hour) for filling `chunks`, per chunk. */
-  dollarsPerChunk(offer, chunks) {
-    return (offer.dph_total * this.secondsFor(offer, chunks)) / 3600 / chunks;
+  /** The offer's price (`dph_total`, dollars an hour) for filling `chunks`, per chunk (at its expected rate, unless `optimistic`). */
+  dollarsPerChunk(offer, chunks, { optimistic = false } = {}) {
+    return (offer.dph_total * this.secondsFor(offer, chunks, { optimistic })) / 3600 / chunks;
   }
 
-  /** `offers` cheapest per chunk first. */
+  /** `offers` cheapest per chunk first, each at its optimistic rate: what is known exploited, what is not tried (estimateFor). */
   ranked(offers, chunks) {
-    return [...offers].sort((left, right) => this.dollarsPerChunk(left, chunks) - this.dollarsPerChunk(right, chunks));
+    return [...offers].sort((left, right) => this.dollarsPerChunk(left, chunks, { optimistic: true }) - this.dollarsPerChunk(right, chunks, { optimistic: true }));
   }
 
   /** One line for the person choosing: the estimate and what limits it. */
   describe(offer, chunks) {
     const rates = this.ratesFor(offer);
     const mebibytes = (rates.chunksPerSecond * FillThroughputModel.CHUNK_BYTES) / 2 ** 20;
-    return `about ${mebibytes.toFixed(1)} MiB/s (${this.threadsFor(offer)} packing threads; limited by ${rates.limitedBy}), $${((this.dollarsPerChunk(offer, chunks) * 1e12) / FillThroughputModel.CHUNK_BYTES).toFixed(2)} per TB`;
+    const estimate = this.estimateFor(offer);
+    const measured = estimate.seen ? `; ${((estimate.expected * FillThroughputModel.CHUNK_BYTES) / 2 ** 20).toFixed(1)} MiB/s from ${estimate.from}` : '; not measured yet';
+    return `about ${mebibytes.toFixed(1)} MiB/s advertised (${this.threadsFor(offer)} packing threads; limited by ${rates.limitedBy})${measured}, $${((this.dollarsPerChunk(offer, chunks) * 1e12) / FillThroughputModel.CHUNK_BYTES).toFixed(2)} per TB expected`;
   }
 }
