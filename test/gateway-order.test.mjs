@@ -86,6 +86,17 @@ class GatewayOrderTest extends TestCase {
     for (let request = 0; request < 5; request++) holderRecord.record('http://node.test:1984', false);
     await holderGateway.request('/chunk/1', { sourceRecord: holderRecord, holders: new Set(['http://node.test:1984']) });
     this.report('a holder that keeps failing is no longer asked first', holderAsked[0] === 'gateway.test', holderAsked.join());
+
+    // A gateway that has served almost none of its chunk asks goes after every node, as Dec 19's gateways did (5 of 795).
+    const poorAsked = [];
+    const poorly = new ArweaveGateway({ gatewayUrls: ['https://poor.example', 'https://fine.example'], learnHoldings: false, fetchImpl: async (url) => {
+      poorAsked.push(new URL(url).origin);
+      return new Response(null, { status: 404 });
+    } });
+    poorly.preferPeers(['http://node-9.example:1984']);
+    for (let ask = 0; ask < 30; ask++) { poorly.chunkSources.started('https://poor.example'); poorly.chunkSources.record('https://poor.example', ask === 0); }
+    await poorly.chunk(262144n).catch(() => {});
+    this.report('a gateway that rarely serves chunks is asked after the nodes, and still asked', poorly.isPoorChunkSource('https://poor.example') && !poorly.isPoorChunkSource('https://fine.example') && poorAsked.at(-1) === 'https://poor.example' && poorAsked.indexOf('http://node-9.example:1984') < poorAsked.indexOf('https://poor.example'), poorAsked.join());
     this.finish();
   }
 }

@@ -297,10 +297,23 @@ export class ArweaveGateway {
     // Nodes whose holdings are unknown (no /footprints answer: older, or it failed) come after the gateways too:
     // asked first, four of them could use every try on 404s for a chunk the gateways have (Dec 7).
     const unknownNodes = this.sourceHoldings ? this.peerUrls.filter((url) => !skip.has(url) && !holders.has(url)) : [];
-    const deferred = [...crowded, ...unknownNodes];
+    // Gateways that rarely serve these chunks go last, after every node that might: asked second (and raced),
+    // they took 795 asks and 2,882 s of waiting to serve 5 chunks of 4,000 (Dec 19: 400s, 404s, 503s, timeouts).
+    const poorGateways = this.gatewayUrls.filter((url) => !peers.has(url) && this.isPoorChunkSource(url));
+    const deferred = [...crowded, ...unknownNodes, ...poorGateways];
     const reply = await this.request(path, { readAs, headers, maxSources: this.chunkMaxSources, timeoutMs: this.chunkTimeoutMs, missingAfter: this.chunkMissingAfter, sourceRecord: this.chunkSources, skip, holders: first, deferred, lacksTrusted: noNodeHoldsIt, raceAfterMs: this.chunkLatency.raceAfterMs(), onAnswered: (sourceUrl, milliseconds) => this.chunkLatency.add(milliseconds) });
     if (reply.servedBy && peers.has(reply.servedBy)) this.packingAffinity.served(reply.servedBy, footprintKey, reply.packing);
     return reply;
+  }
+
+  /**
+   * Whether `sourceUrl` has served fewer than `poorShare` of at least `poorAfter` chunk asks
+   * (SourceRecord's score: served + 1 over asked + 2): such a source is asked only after
+   * every other that might serve. It is still asked then, so one that recovers can show it.
+   */
+  isPoorChunkSource(sourceUrl, { poorShare = 0.2, poorAfter = 20 } = {}) {
+    const { served = 0, failed = 0 } = this.chunkSources.countsBySource.get(sourceUrl) ?? {}; // read only: countsFor would add an entry
+    return served + failed >= poorAfter && this.chunkSources.score(sourceUrl) < poorShare;
   }
 
   static HOLDER_COUNTS_KEPT = 256;
