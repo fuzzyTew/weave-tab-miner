@@ -1,30 +1,31 @@
+// src/mining/block-price.js — What mining one block would cost, line by line.
 import { ConsensusConstants } from '../core/constants.js';
 import { SolutionOdds } from './odds.js';
 import { Difficulty } from './difficulty.js';
 
-/**
- * What mining one block would cost when packed chunks are filled into rented machines'
- * reach, kept in a B2-style bucket, and mined by one light machine reading recall ranges
- * back out of the bucket.
- *
- * Costs, each with its theoretical minimum:
- * - fill: dollars per TB of rented machine time (measured; the minimum is packing-bound,
- *   32 RandomX entropies per 1,024-chunk footprint).
- * - storage: dollars per TB-month, billed by the byte-hour (the minimum is exactly this:
- *   the bytes must be held for the whole window).
- * - reads: a step reads one recall range per held partition (H1), and a second only when
- *   the second range falls in held data (H2). "Free egress" covers reads up to
- *   `freeEgressMultiple` × the bytes stored each month; past that, `egressDollarsPerTb`.
- *   Reading only the held second ranges is the minimum.
- * - transactions: free on pay-as-you-go B2 (classes A–C), so the minimum is zero.
- * - miner: the machine that reads and hashes, dollars per hour.
- * - filling: while machines fill for `fillDays`, the bucket grows from empty, so it holds
- *   about half the bytes for that time (the minimum is filling faster).
- *
- * `confidence` picks the window: mining for -ln(1 − confidence) expected waits finds a
- * block with that probability (a Poisson process: 0.95 → about 3 expected waits).
- */
 export class BlockPriceEstimate {
+  /**
+   * What mining one block would cost when packed chunks are filled into rented machines'
+   * reach, kept in a B2-style bucket, and mined by one light machine reading recall ranges
+   * back out of the bucket.
+   *
+   * Costs, each with its theoretical minimum:
+   * - fill: dollars per TB of rented machine time (measured; the minimum is packing-bound,
+   *   32 RandomX entropies per 1,024-chunk footprint).
+   * - storage: dollars per TB-month, billed by the byte-hour (the minimum is exactly this:
+   *   the bytes must be held for the whole window).
+   * - reads: a step reads one recall range per held partition (H1), and a second only when
+   *   the second range falls in held data (H2). "Free egress" covers reads up to
+   *   `freeEgressMultiple` × the bytes stored each month; past that, `egressDollarsPerTb`.
+   *   Reading only the held second ranges is the minimum.
+   * - transactions: free on pay-as-you-go B2 (classes A–C), so the minimum is zero.
+   * - miner: the machine that reads and hashes, dollars per hour.
+   * - filling: while machines fill for `fillDays`, the bucket grows from empty, so it holds
+   *   about half the bytes for that time (the minimum is filling faster).
+   *
+   * `confidence` picks the window: mining for -ln(1 − confidence) expected waits finds a
+   * block with that probability (a Poisson process: 0.95 → about 3 expected waits).
+   */
   constructor({
     diff, weaveSize,
     fillDollarsPerTb = 0.5,
