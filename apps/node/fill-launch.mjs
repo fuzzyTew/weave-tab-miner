@@ -132,12 +132,18 @@ export class VastHosts {
     'vast DELETE "$CONTAINER_ID/"; echo " (asked Vast.ai to end this instance)"; fi',
   ].join('\n');
 
-  /** What renting `plan` would take, for the person to approve: { lines, dollarsPerHour, dollarsCap } over `maxHours`. */
-  async offer(plan, maxHours) {
-    const found = await this.client.searchOffers(this.offerFilter);
+  /**
+   * What renting `plan` would take, for the person to approve: { lines, dollarsPerHour,
+   * dollarsCap } over `maxHours`. With `maxDollars`, offers whose share of it would not cover
+   * `maxHours` are left out before ranking: exploration ranks an unmeasured dearer host
+   * first, and one at $0.054/h stopped a $0.05 test fill outright (Dec 20).
+   */
+  async offer(plan, maxHours, { maxDollars = null } = {}) {
+    const all = await this.client.searchOffers(this.offerFilter);
+    const found = maxDollars === null ? all : all.filter((offer) => offer.dph_total * maxHours <= maxDollars / plan.machines);
     const offers = this.model ? this.model.ranked(found, plan.chunksPerMachine) : found.sort((left, right) => left.dph_total - right.dph_total);
     this.chosen = offers.slice(0, plan.machines);
-    if (this.chosen.length < plan.machines) throw new Error(`only ${this.chosen.length} offers match, for ${plan.machines} machines: loosen the filters`);
+    if (this.chosen.length < plan.machines) throw new Error(`only ${this.chosen.length} offers match${found.length < all.length ? ` within $${maxDollars} for ${maxHours} h (${all.length - found.length} dearer left out)` : ''}, for ${plan.machines} machines: loosen the filters`);
     const dollarsPerHour = this.chosen.reduce((total, offer) => total + offer.dph_total, 0);
     const lines = this.chosen.map((offer) => `offer ${offer.id}: $${offer.dph_total.toFixed(3)}/h, ${offer.cpu_cores_effective ?? '?'} cores, ${offer.cpu_ram ? `${(offer.cpu_ram / 1000).toFixed(0)} GB, ` : ''}${offer.inet_up ?? '?'}/${offer.inet_down ?? '?'} Mbps up/down, ${offer.geolocation ?? '?'}${this.model ? `; ${this.model.describe(offer, plan.chunksPerMachine)}` : ''}`);
     return { lines, dollarsPerHour, dollarsCap: dollarsPerHour * maxHours };
@@ -942,7 +948,7 @@ export class FillLauncherCommand {
       console.log(`plan: ${plan.machines} machine(s) × ${plan.chunksPerMachine} chunks = ${(plan.totalBytes / 1e9).toFixed(2)} GB of partition ${plan.partition} into ${options.store}, on ${hosts.name}, as fill job ${job.jobId}`);
       // The bucket must take writes before anything is rented: a full storage cap or a read-only key would only show on the machine.
       await FillLauncherCommand.checkWritable(bucket, prefix);
-      const offered = await hosts.offer(plan, Number(options.maxHours));
+      const offered = await hosts.offer(plan, Number(options.maxHours), { maxDollars: Number(options.maxDollars) });
       for (const line of offered.lines) console.log(`  ${line}`);
       if (offered.dollarsCap !== null) console.log(`at most $${offered.dollarsCap.toFixed(2)} ($${offered.dollarsPerHour.toFixed(3)}/h for ${options.maxHours} h); cap $${options.maxDollars}.`);
       if (options.dryRun) {

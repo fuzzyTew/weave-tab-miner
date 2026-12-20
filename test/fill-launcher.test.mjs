@@ -76,6 +76,9 @@ class FillLauncherTest extends TestCase {
     const mixedOffer = await mixed.hosts.offer(mixed.launcher.plan, 1);
     const reports = await mixed.launcher.run(mixedOffer);
     this.report('the cheapest offers are rented, one per machine', mixed.hosts.machines.map((machine) => machine.offer.id).join() === '101,102,100');
+    const capped = FillLauncherTest.launcher({ prices: [0.054, 0.03, 0.2], behaviour: () => 'report', machines: 1, maxDollars: 0.05 });
+    const cappedOffer = await capped.hosts.offer(new FillPlan({ machines: 1, chunksPerMachine: 4000, partition: 62 }), 1, { maxDollars: 0.05 });
+    this.report('offers whose hour passes the cap are left out before ranking', cappedOffer.dollarsCap <= 0.05 && capped.hosts.chosen[0].dph_total === 0.03, `${cappedOffer.dollarsCap}`);
     const recorded = JSON.parse(new TextDecoder().decode(mixed.bucket.objects.get('weave/fill-jobs/job1/machines.json')));
     this.report('the job records which offer each machine is', recorded.machines.length === 3 && recorded.machines.map((machine) => machine.offer.id).join() === '101,102,100' && recorded.machines.every((machine) => machine.instanceId !== undefined), JSON.stringify(recorded.machines[0]));
     this.report('a report in the bucket counts its slice; the time cap ends the wait for the rest', reports.length === 1 && reports[0].slice === 0 && reports[0].chunks === 4000);
