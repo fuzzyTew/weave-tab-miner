@@ -63,6 +63,7 @@ export * from './mining/identity.js';
 export * from './mining/miner.js';
 export * from './mining/mining-math.js';
 export * from './mining/odds.js';
+export * from './mining/block-price.js';
 export * from './mining/earnings-estimate.js';
 export * from './mining/read-budget.js';
 export * from './mining/entropy-cache.js';
