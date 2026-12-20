@@ -205,6 +205,7 @@ limited to this one bucket. 4000 chunks is about 1 GB, inside B2's free 10 GB.
 | Dec 18, 11:38 | same type, started from the launcher's 127 nodes | 96 | 37 s | 1 /info request (was 257); the first 15 s still went to 643 footprint probes and 213 failing gateway /chunk asks |
 | Dec 19, 02:50 | 24 cores (Korea), first fill recorded per host | 117 | 36 s | the job now says which offer each machine was; later launches learn per host and country |
 | Dec 19, 18:01 | 12 cores (France), poor gateways asked last | 77 | 24 s | steady 80 chunks/s (20 MiB/s) from the first batch held; gateway /chunk asks 383 (was 795); chunk2 at ~96/s from 15 s |
+| Dec 20, 09:11 | 20 cores (Korea), 12,000 chunks | 309 | 85 s | steady 51 chunks/s (12.8 MiB/s), $0.87/TB of machine time; limited by sources: chunk2 ~55/s for 4 min, only ~19 asks in flight on average of 57 allowed; packing 85 s of 309; bucket 479 requests |
 
 The Dec 9 Korea machine measured its own uploads to B2 first (`--upload-bench 4,16,64`: 8 MiB
 objects): 10.0 MiB/s with 4 at once (2.8 MiB/s each), 19.4 with 16, 19.0 with 64. So from
@@ -239,6 +240,34 @@ records which offer each machine was), starting from the advertised machine as a
 and moving toward what fills measured. It ranks offers by an optimistic bound, half again
 better for a host never measured, so new hosts get tried and a host that delivers less than
 it advertises sinks.
+
+From Dec 20 offers whose hour would pass the money cap are left out before ranking: the
+optimistic bound had put an unmeasured $0.054/h host first, and a $0.05 test fill refused
+to start.
+
+**What a block costs (first estimate, Dec 20)**, from `BlockPriceEstimate`
+(src/mining/block-price.js) at the Dec 15 network figures (difficulty from blocks
+2062825–2062835, weave 393 TB, a block every ~146 s, reward ~0.126 AR). It holds whole
+partitions in B2 until a block comes with 95% probability (about 3 expected waits), and
+sweeps how many partitions:
+
+| fill $/TB | cheapest holding | expected wait | window | fill | storage | storage while filling (1 day) | reads | transactions | miner | total |
+|---|---|---|---|---|---|---|---|---|---|---|
+| 0.50 (France, Dec 19) | 26 partitions, 94 TB | 0.8 days | 2.5 days | $47 | $53 | $11 | $0 | $0 | $3 | $114 |
+| 0.87 (Korea, Dec 20) | 20 partitions, 72 TB | 1.4 days | 4.1 days | $63 | $68 | $8 | $0 | $0 | $5 | $144 |
+
+Each line against its minimum: fill is the measured machine time (the minimum is packing-
+bound, about 3× faster where sources keep up); storage is exactly bytes × time at
+$6.95/TB-month (the minimum for the window); reads are free because a step reads only the
+first recall range of each held partition and the second only when it lands in held data,
+about 2.2× the stored bytes a month, within B2's free 3× egress (reading every second
+range would pass it once more than ~70 partitions are held); transactions are free on
+pay-as-you-go B2; the miner is one machine at $0.05/h, though reading ~60 MiB/s may need a
+dearer one or a few (still a few dollars). Fewer partitions wait far longer (one partition:
+275 days); more cost more to fill than they save in storage. At 99% (4.6 waits) the
+storage and miner lines grow by half: about $190 at $0.87/TB. Not yet counted: whether the
+network serves 72 TB in a day to ~60 machines, and the light node that turns a solution
+into a block.
 
 The "waste" in fetching is mostly encoding, not racing: a chunk comes as base64 in JSON,
 4/3 of its bytes (1,348 MiB fetched for 1,000 MiB of chunks is 1.35×); duplicate races
