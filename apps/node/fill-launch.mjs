@@ -73,7 +73,7 @@ export class FillMachineScript {
    * version), so a fill's upload rate can be told apart from the machine's link and from how
    * many uploads ran at once (`saveConcurrency`, the miner's --save-concurrency).
    */
-  static build({ repoUrl, ref, store, address, plan, job, maxHours, env, runBufferGib, afterwards, fetchConcurrency = 'auto', downloadCap = null, saveConcurrency = 'auto', uploadBench = null, packThreads = 'auto', packingsPerFootprint = 'auto' }) {
+  static build({ repoUrl, ref, store, address, plan, job, maxHours, env, runBufferGib, afterwards, fetchConcurrency = 'auto', downloadCap = null, saveConcurrency = 'auto', uploadBench = null, packThreads = 'auto', packingsPerFootprint = 'auto', footprintsAtOnce = 'auto' }) {
     const quote = (value) => `'${String(value).replaceAll("'", "'\\''")}'`;
     const exports = Object.entries(env).map(([name, value]) => `export ${name}=${quote(value)}`).join('\n');
     // Nothing is quietened: what each step prints goes to the instance's log (the provider's
@@ -85,7 +85,7 @@ export class FillMachineScript {
       // The native packer (one shared RandomX dataset with JIT for every core); if it cannot be built, the miner packs in WebAssembly and says so.
       FillMachineScript.nativeStep(repoUrl),
       ...(uploadBench ? [FillMachineScript.uploadBench(store, uploadBench, job.uploadBenchFolder)] : []),
-      `timeout ${Math.round(maxHours * 3600)} node apps/node/miner.mjs --address ${quote(address)} --partition ${plan.partition} --chunks ${plan.chunksPerMachine} --fill-only --fill-slices ${plan.machines} --fill-job ${job.jobId} --log-times --fetch-concurrency ${quote(fetchConcurrency)} --save-concurrency ${quote(saveConcurrency)} --pack-threads ${quote(packThreads)} --packings-per-footprint ${quote(packingsPerFootprint)}${downloadCap ? ` --download-cap ${downloadCap}` : ''} --run-buffer ${runBufferGib} --store ${quote(store)} 2>&1 | tee /root/fill.log`,
+      `timeout ${Math.round(maxHours * 3600)} node apps/node/miner.mjs --address ${quote(address)} --partition ${plan.partition} --chunks ${plan.chunksPerMachine} --fill-only --fill-slices ${plan.machines} --fill-job ${job.jobId} --log-times --fetch-concurrency ${quote(fetchConcurrency)} --save-concurrency ${quote(saveConcurrency)} --pack-threads ${quote(packThreads)} --packings-per-footprint ${quote(packingsPerFootprint)} --footprints-at-once ${quote(footprintsAtOnce)}${downloadCap ? ` --download-cap ${downloadCap}` : ''} --run-buffer ${runBufferGib} --store ${quote(store)} 2>&1 | tee /root/fill.log`,
       // The status stays in FILL_STATUS for the hosts' last step (a failed Vast.ai machine waits for its log to be read).
       'FILL_STATUS=${PIPESTATUS[0]}; echo "$(date -u +%T) fill ended with status $FILL_STATUS"',
       afterwards,
@@ -637,7 +637,7 @@ export class LauncherAccount {
 
 export class FillLauncherCommand {
   /** The command line: options as in the file's header, keys from the environment. */
-  static DEFAULTS = { store: null, address: null, partition: null, machines: '1', chunks: '4000', maxDollars: '2', maxHours: '2', maxDollarsPerHour: '0.3', minCores: '8', minMbps: '500', ref: 'main', repo: 'https://github.com/fuzzyTew/weave-tab-miner', runBuffer: '2', dryRun: false, yes: false, hosts: null, akashMaxUaktPerBlock: '1000', showPassphrase: false, fetchConcurrency: 'auto', saveConcurrency: 'auto', uploadBench: null, packThreads: 'auto', packingsPerFootprint: 'auto', downloadCap: null, makeLauncherAccount: false, clearBucket: false, folder: null };
+  static DEFAULTS = { store: null, address: null, partition: null, machines: '1', chunks: '4000', maxDollars: '2', maxHours: '2', maxDollarsPerHour: '0.3', minCores: '8', minMbps: '500', ref: 'main', repo: 'https://github.com/fuzzyTew/weave-tab-miner', runBuffer: '2', dryRun: false, yes: false, hosts: null, akashMaxUaktPerBlock: '1000', showPassphrase: false, fetchConcurrency: 'auto', saveConcurrency: 'auto', uploadBench: null, packThreads: 'auto', packingsPerFootprint: 'auto', footprintsAtOnce: 'auto', downloadCap: null, makeLauncherAccount: false, clearBucket: false, folder: null };
 
   /** What the command asks for when it is not given: [option or environment name, question, default, secret]. */
   static QUESTIONS = [
@@ -942,7 +942,7 @@ export class FillLauncherCommand {
         console.log(`no nodes found to leave for the machines (${error.message.split('\n')[0]}); they will find their own`);
         return [];
       }));
-      const script = FillMachineScript.build({ repoUrl: options.repo, ref: options.ref, store: options.store, address: options.address, plan, job, maxHours: Number(options.maxHours), env: bucketEnv, runBufferGib: options.runBuffer, afterwards: hosts.afterwards, fetchConcurrency: options.fetchConcurrency, downloadCap: options.downloadCap, saveConcurrency: options.saveConcurrency, uploadBench: options.uploadBench, packThreads: options.packThreads, packingsPerFootprint: options.packingsPerFootprint });
+      const script = FillMachineScript.build({ repoUrl: options.repo, ref: options.ref, store: options.store, address: options.address, plan, job, maxHours: Number(options.maxHours), env: bucketEnv, runBufferGib: options.runBuffer, afterwards: hosts.afterwards, fetchConcurrency: options.fetchConcurrency, downloadCap: options.downloadCap, saveConcurrency: options.saveConcurrency, uploadBench: options.uploadBench, packThreads: options.packThreads, packingsPerFootprint: options.packingsPerFootprint, footprintsAtOnce: options.footprintsAtOnce });
       const meter = new ProgressLine();
       const launcher = new FillLauncher({ log: (line) => meter.print(line), hosts, bucket, job, plan, script, maxDollars: Number(options.maxDollars), maxHours: Number(options.maxHours) });
       console.log(`plan: ${plan.machines} machine(s) × ${plan.chunksPerMachine} chunks = ${(plan.totalBytes / 1e9).toFixed(2)} GB of partition ${plan.partition} into ${options.store}, on ${hosts.name}, as fill job ${job.jobId}`);

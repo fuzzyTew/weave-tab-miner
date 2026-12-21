@@ -44,6 +44,9 @@ on:
       packings_per_footprint:
         description: Node packings to unpack from per footprint (auto, up to 3; 1 unpacks least, may fetch slower)
         default: auto
+      footprints_at_once:
+        description: Footprints fetched side by side, each from its own node (auto; 1 is one at a time)
+        default: auto
       upload_bench:
         description: Before filling, measure uploads at these numbers at once (e.g. 8,32,96; empty skips)
         default: ''
@@ -97,6 +100,7 @@ jobs:
           FETCH_CONCURRENCY: ${{ inputs.fetch_concurrency }}
           PACK_THREADS: ${{ inputs.pack_threads }}
           PACKINGS_PER_FOOTPRINT: ${{ inputs.packings_per_footprint }}
+          FOOTPRINTS_AT_ONCE: ${{ inputs.footprints_at_once }}
         run: |
           # With a launcher-only account the store and address come from it; given as secrets otherwise.
           node apps/node/fill-launcher.mjs ${WEAVE_STORE:+--store "$WEAVE_STORE"} ${WEAVE_ADDRESS:+--address "$WEAVE_ADDRESS"} \
@@ -104,7 +108,7 @@ jobs:
             ${PARTITION:+--partition "$PARTITION"} ${FOLDER:+--folder "$FOLDER"} \
             ${SAVE_CONCURRENCY:+--save-concurrency "$SAVE_CONCURRENCY"} ${UPLOAD_BENCH:+--upload-bench "$UPLOAD_BENCH"} \
             ${FETCH_CONCURRENCY:+--fetch-concurrency "$FETCH_CONCURRENCY"} ${PACK_THREADS:+--pack-threads "$PACK_THREADS"} \
-            ${PACKINGS_PER_FOOTPRINT:+--packings-per-footprint "$PACKINGS_PER_FOOTPRINT"} 2>&1 | tee fill-launch.log
+            ${PACKINGS_PER_FOOTPRINT:+--packings-per-footprint "$PACKINGS_PER_FOOTPRINT"} ${FOOTPRINTS_AT_ONCE:+--footprints-at-once "$FOOTPRINTS_AT_ONCE"} 2>&1 | tee fill-launch.log
           exit "${PIPESTATUS[0]}"
 
       - name: Keep the launcher's output
