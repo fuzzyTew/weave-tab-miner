@@ -116,16 +116,28 @@ export class Replica29Layout {
    * Every position in `firstByte`'s partition, ordered so that each run of up to 1,024
    * shares one set of entropies: the same bucket in each sector, then the next bucket.
    * Packing in this order needs 32 entropies per run instead of 32 per chunk.
+   *
+   * `footprintsAtOnce` walks that many consecutive buckets (each its own footprint) side by
+   * side, sector by sector: a fill then works on that many footprints at once, and each can
+   * be served by a different node while unpacking still costs one node packing per
+   * footprint. One at a time sent a whole 12,000-chunk fill to one node, which capped it
+   * (Dec 21: 11,720 of 12,000 from one source). Runs stay whole when it divides their length.
    */
-  static *entropySharingPositions(firstByte, weaveUpperBound) {
+  static *entropySharingPositions(firstByte, weaveUpperBound, { footprintsAtOnce = 1 } = {}) {
     const sectorSize = ConsensusConstants.entropySectorSize;
     const chunkSize = BigInt(ConsensusConstants.DATA_CHUNK_SIZE);
     const partitionStart = (firstByte / ConsensusConstants.PARTITION_SIZE) * ConsensusConstants.PARTITION_SIZE;
     const partitionEnd = partitionStart + ConsensusConstants.PARTITION_SIZE;
     const limit = partitionEnd < weaveUpperBound ? partitionEnd : weaveUpperBound;
     const firstOffsetInSector = (firstByte - partitionStart) % sectorSize;
-    for (let bucketOffset = firstOffsetInSector; bucketOffset < sectorSize; bucketOffset += chunkSize) {
-      for (let byte = partitionStart + bucketOffset; byte < limit; byte += sectorSize) yield byte;
+    const groupStride = chunkSize * BigInt(footprintsAtOnce);
+    for (let groupOffset = firstOffsetInSector; groupOffset < sectorSize; groupOffset += groupStride) {
+      // The group's bucket offsets: up to footprintsAtOnce consecutive buckets, none past the sector's end.
+      const bucketOffsets = [];
+      for (let offset = groupOffset; offset < groupOffset + groupStride && offset < sectorSize; offset += chunkSize) bucketOffsets.push(offset);
+      for (let sectorStart = partitionStart; sectorStart + bucketOffsets[0] < limit; sectorStart += sectorSize) {
+        for (const bucketOffset of bucketOffsets) if (sectorStart + bucketOffset < limit) yield sectorStart + bucketOffset;
+      }
     }
   }
 

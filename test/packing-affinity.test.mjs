@@ -61,6 +61,34 @@ class PackingAffinityTest extends TestCase {
     mixed.preferPeers(['http://old.test:1984']);
     await mixed.chunkJson(ends[0]);
     this.report('a node whose holdings are unknown is asked after the gateways', chunkAsks[0] === 'gateway.test', chunkAsks.join());
+
+    // Footprints worked side by side each pick a node not already busy with another: with one packing a footprint,
+    // the first footprint warms the best node, and the second goes to the next rather than piling onto it.
+    const spread = new PackingAffinity({ addressesPerFootprint: 1 });
+    const urls = ['http://a.test', 'http://b.test', 'http://c.test'];
+    urls.forEach((url, index) => spread.served(url, 'warmup', `replica_2_9_${'abc'[index]}`));
+    spread.warm.delete('warmup');
+    const firstPick = spread.order(urls, 'f1').first[0];
+    spread.served(firstPick, 'f1', `replica_2_9_${spread.addressOf.get(firstPick)}`);
+    const secondPick = spread.order(urls, 'f2').first[0];
+    this.report('a second footprint is served by another node than the first', firstPick !== secondPick, `${firstPick}, ${secondPick}`);
+
+    // Positions walking four footprints at once: each four in a row are four consecutive buckets of one sector,
+    // every position is still walked once, and the first 1,024 × 4 cover exactly four footprints.
+    const walkStart = 65n * ConsensusConstants.PARTITION_SIZE;
+    const chunk = BigInt(ConsensusConstants.DATA_CHUNK_SIZE);
+    const side = [];
+    for (const byte of Replica29Layout.entropySharingPositions(walkStart, walkStart + ConsensusConstants.PARTITION_SIZE, { footprintsAtOnce: 4 })) {
+      side.push(byte);
+      if (side.length >= 4 * 1100) break;
+    }
+    const plain = [...(function* () { let n = 0; for (const byte of Replica29Layout.entropySharingPositions(walkStart, walkStart + ConsensusConstants.PARTITION_SIZE)) { if (n++ >= 8 * 1100) break; yield byte; } })()];
+    this.report('four at once walks four consecutive buckets per sector', side[1] - side[0] === chunk && side[3] - side[0] === 3n * chunk && side[4] - side[0] === ConsensusConstants.entropySectorSize);
+    const sectors = Number(ConsensusConstants.PARTITION_SIZE / ConsensusConstants.entropySectorSize) + 1;
+    const groupLength = side.findIndex((byte) => byte === walkStart + 4n * chunk);
+    const firstGroup = new Set(side.slice(0, groupLength).map(String));
+    const plainFour = new Set(plain.filter((byte) => (byte - walkStart) % ConsensusConstants.entropySectorSize < 4n * chunk).map(String));
+    this.report('its first group is exactly the four footprints one at a time would walk first', groupLength > 0 && groupLength <= 4 * sectors && [...plainFour].every((byte) => firstGroup.has(byte)) && firstGroup.size === groupLength, `${groupLength} positions`);
     this.finish();
   }
 }

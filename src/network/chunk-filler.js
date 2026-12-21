@@ -44,10 +44,10 @@ export class ChunkFiller {
    */
   constructor({
     gateway, network = NetworkTarget.MAINNET, identity, entropySource, storage, save = async () => false,
-    concurrency = ChunkFiller.CONCURRENCY, pacer = null, knownHoles = null, saveConcurrency = 4, checkProofs = true, placeProofs = true, batchSize = ChunkFiller.BATCH_SIZE, batchesAhead = 4, entropyCacheEntries = 32, entropySpill = null, runCollector = null,
+    concurrency = ChunkFiller.CONCURRENCY, pacer = null, knownHoles = null, saveConcurrency = 4, checkProofs = true, placeProofs = true, batchSize = ChunkFiller.BATCH_SIZE, batchesAhead = 4, footprintsAtOnce = 1, entropyCacheEntries = 32, entropySpill = null, runCollector = null,
     onProgress = () => {}, onSkip = () => {}, onPackProgress = () => {}, onBatchHeld = () => {}, onSaving = () => {}, onProofsUnplaced = () => {},
   }) {
-    Object.assign(this, { gateway, network, identity, storage, save, concurrency, pacer, knownHoles, saveConcurrency, checkProofs, placeProofs, batchSize, batchesAhead, runCollector, onProgress, onSkip, onPackProgress, onBatchHeld, onSaving, onProofsUnplaced });
+    Object.assign(this, { gateway, network, identity, storage, save, concurrency, pacer, knownHoles, saveConcurrency, checkProofs, placeProofs, batchSize, batchesAhead, footprintsAtOnce, runCollector, onProgress, onSkip, onPackProgress, onBatchHeld, onSaving, onProofsUnplaced });
     this.unplacedReasons = new Set();
     this.collecting = null; // the runCollector while a fill large enough to complete runs uses it
     this.savesInFlight = new Set();
@@ -81,7 +81,7 @@ export class ChunkFiller {
     const partitionStart = BigInt(partitionNumber) * ConsensusConstants.PARTITION_SIZE;
     const step = (this.runCollector?.runBuckets ?? 1) * ConsensusConstants.DATA_CHUNK_SIZE;
     const firstByte = partitionStart + BigInt(Math.floor(randomFraction * Number(ConsensusConstants.entropySectorSize) / step) * step);
-    const positions = this.network.chunkPositions(partitionStart, Replica29Layout.entropySharingPositions(firstByte, partitionUpperBound), ConsensusConstants.DATA_CHUNK_SIZE);
+    const positions = this.network.chunkPositions(partitionStart, Replica29Layout.entropySharingPositions(firstByte, partitionUpperBound, { footprintsAtOnce: this.footprintsAtOnce }), ConsensusConstants.DATA_CHUNK_SIZE);
     return ChunkFiller.notHeld(positions, this.storage, this.knownHoles);
   }
 
