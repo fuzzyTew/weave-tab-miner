@@ -208,6 +208,7 @@ limited to this one bucket. 4000 chunks is about 1 GB, inside B2's free 10 GB.
 | Dec 20, 09:11 | 20 cores (Korea), 12,000 chunks | 309 | 85 s | steady 51 chunks/s (12.8 MiB/s), $0.87/TB of machine time; limited by sources: chunk2 ~55/s for 4 min, only ~19 asks in flight on average of 57 allowed; packing 85 s of 309; bucket 479 requests |
 | Dec 21, 00:41 | 12 cores (France), 12,000 chunks, 128 at once fixed, one packing a footprint | 205 | 59 s | steady 84 chunks/s; one node served 11,720 of 12,000 chunks: the pace was that node's, and answers slowed as more was asked of it |
 | Dec 21, 00:53 | 12 cores (France), 12,000 chunks, auto (three packings a footprint) | 158 | 79 s | steady 108 chunks/s (27 MiB/s), $0.37/TB of machine time; three nodes served 4,757, 3,727 and 3,517; 1,664 entropies made |
+| Dec 21, 01:22 | 12 cores (France), 12,000 chunks, four footprints side by side, one packing each | 127 | 64 s | steady 119 chunks/s (30 MiB/s), $0.35/TB of machine time; five nodes served 1,522–3,264 each; 1,120 entropies made (was 1,664); B2 answered 144 of 504 bucket requests 503 (SlowDown), up to 74 s |
 
 The Dec 9 Korea machine measured its own uploads to B2 first (`--upload-bench 4,16,64`: 8 MiB
 objects): 10.0 MiB/s with 4 at once (2.8 MiB/s each), 19.4 with 16, 19.0 with 64. So from
@@ -283,6 +284,11 @@ them: the third that day met B2's storage cap (12.7 GB were deleted afterwards),
 packs' completions were refused while parts went on uploading, so it hung ten minutes
 until the launcher stopped it. Now a pack refused by the cap makes the next save throw,
 and the fill stops.
+
+Side by side (Dec 21, 01:22): 119 chunks/s from five nodes with a third fewer entropies
+than three packings a footprint, so $0.35/TB of machine time. At that fill price the
+block estimate's cheapest holding is 30 partitions (108 TB) for about $99 at 95%. The
+next limit showing is B2 itself: 144 of 504 bucket requests answered 503 SlowDown.
 
 The "waste" in fetching is mostly encoding, not racing: a chunk comes as base64 in JSON,
 4/3 of its bytes (1,348 MiB fetched for 1,000 MiB of chunks is 1.35×); duplicate races
