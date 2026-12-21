@@ -206,6 +206,8 @@ limited to this one bucket. 4000 chunks is about 1 GB, inside B2's free 10 GB.
 | Dec 19, 02:50 | 24 cores (Korea), first fill recorded per host | 117 | 36 s | the job now says which offer each machine was; later launches learn per host and country |
 | Dec 19, 18:01 | 12 cores (France), poor gateways asked last | 77 | 24 s | steady 80 chunks/s (20 MiB/s) from the first batch held; gateway /chunk asks 383 (was 795); chunk2 at ~96/s from 15 s |
 | Dec 20, 09:11 | 20 cores (Korea), 12,000 chunks | 309 | 85 s | steady 51 chunks/s (12.8 MiB/s), $0.87/TB of machine time; limited by sources: chunk2 ~55/s for 4 min, only ~19 asks in flight on average of 57 allowed; packing 85 s of 309; bucket 479 requests |
+| Dec 21, 00:41 | 12 cores (France), 12,000 chunks, 128 at once fixed, one packing a footprint | 205 | 59 s | steady 84 chunks/s; one node served 11,720 of 12,000 chunks: the pace was that node's, and answers slowed as more was asked of it |
+| Dec 21, 00:53 | 12 cores (France), 12,000 chunks, auto (three packings a footprint) | 158 | 79 s | steady 108 chunks/s (27 MiB/s), $0.37/TB of machine time; three nodes served 4,757, 3,727 and 3,517; 1,664 entropies made |
 
 The Dec 9 Korea machine measured its own uploads to B2 first (`--upload-bench 4,16,64`: 8 MiB
 objects): 10.0 MiB/s with 4 at once (2.8 MiB/s each), 19.4 with 16, 19.0 with 64. So from
@@ -268,6 +270,19 @@ dearer one or a few (still a few dollars). Fewer partitions wait far longer (one
 storage and miner lines grow by half: about $190 at $0.87/TB. Not yet counted: whether the
 network serves 72 TB in a day to ~60 machines, and the light node that turns a solution
 into a block.
+
+**One node set the pace (Dec 21).** The filler walked one footprint (1,024 chunks sharing
+entropies) at a time, and with one node packing allowed per footprint every chunk went to
+the same node: 11,720 of 12,000, at about 84 chunks/s however many were asked at once (128
+at once only doubled each answer's time). Three packings a footprint spread it over three
+nodes (108 chunks/s) but unpack three times. From Dec 21 the filler walks up to four
+footprints side by side (`--footprints-at-once`, auto for fills), and each new footprint
+prefers a node no other footprint is using: several nodes at one packing a footprint.
+A 12,000-chunk fill is about 3 GB in the bucket, so test-fills must be cleared between
+them: the third that day met B2's storage cap (12.7 GB were deleted afterwards), and its
+packs' completions were refused while parts went on uploading, so it hung ten minutes
+until the launcher stopped it. Now a pack refused by the cap makes the next save throw,
+and the fill stops.
 
 The "waste" in fetching is mostly encoding, not racing: a chunk comes as base64 in JSON,
 4/3 of its bytes (1,348 MiB fetched for 1,000 MiB of chunks is 1.35×); duplicate races
