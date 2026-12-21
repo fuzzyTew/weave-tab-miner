@@ -57,6 +57,15 @@ class S3PackPartsTest extends TestCase {
     client.uploadPart = realUploadPart;
     const flushed = await failing.flush().then(() => 'flushed', (error) => error.message);
     this.report('a failed part fails its save, and its pack is dropped, not completed', results.filter((result) => result.status === 'rejected').length === 1 && fake.uploads.size === 0 && ![...fake.objects.keys()].some((key) => key.includes('/packs/slice-1/') && !key.endsWith('.json')), `${flushed}`);
+    // A pack whose completion meets the provider's cap (B2: "storage cap exceeded") makes the next save throw it, so the fill stops.
+    const capped = new S3ChunkStore({ ...writerOptions, writerId: 'slice-2', log: () => {} });
+    const realComplete = client.completeMultipartUpload.bind(client);
+    client.completeMultipartUpload = () => Promise.reject(Object.assign(new Error('403 storage cap exceeded'), { capExceeded: true }));
+    await Promise.all(batches.slice(0, 3).map((batch) => capped.save(address, batch.map((end) => [end + 14n * chunkSize, chunkFor(end)]))));
+    await new Promise((resolve) => setTimeout(resolve, 50)); // the full pack tries to complete
+    const afterCap = await capped.save(address, batches[3].map((end) => [end + 14n * chunkSize, chunkFor(end)])).then(() => 'saved', (error) => error);
+    client.completeMultipartUpload = realComplete;
+    this.report('a pack refused by the storage cap makes the next save throw the cap', afterCap?.capExceeded === true, `${afterCap?.message ?? afterCap}`);
     fake.close();
     this.finish();
   }

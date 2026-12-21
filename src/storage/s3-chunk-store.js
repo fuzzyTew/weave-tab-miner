@@ -157,6 +157,7 @@ export class S3ChunkStore extends BucketedChunkStore {
    * parts after `packParts`, and completes once its last part is in.
    */
   async writePackPart(address, entries) {
+    if (this.capError) throw this.capError; // an earlier pack's completion met the provider's cap: no write will succeed
     const sorted = [...entries].sort(([left], [right]) => (left < right ? -1 : 1));
     const { pack, part } = await this.takePart(address, sorted.map(([end]) => HeldStorage.bucketNumber(end)));
     try {
@@ -208,7 +209,12 @@ export class S3ChunkStore extends BucketedChunkStore {
     if (pack.partsDone === pack.parts.length) pack.allPartsIn();
     const finishing = pack.partsIn.then(() => this.completePack(address, pack));
     this.finishingPacks.add(finishing);
-    finishing.catch((error) => this.log(`pack ${pack.id} of ${address} could not be completed: ${error.message}`)).finally(() => this.finishingPacks.delete(finishing));
+    finishing.catch((error) => {
+      this.log(`pack ${pack.id} of ${address} could not be completed: ${error.message}`);
+      // A provider's cap refuses every later write too: kept, so the next save throws it and the fill stops
+      // (Dec 21: parts went on uploading while each pack's completion was refused, and the fill hung for ten minutes).
+      if (error.capExceeded) this.capError ??= error;
+    }).finally(() => this.finishingPacks.delete(finishing));
   }
 
   /** Joins a closed pack's parts into its object, names its buckets in the writer's directory, and sets their index bits. */
@@ -216,7 +222,7 @@ export class S3ChunkStore extends BucketedChunkStore {
     const uploadId = await pack.uploadId;
     if (pack.failed || !pack.parts.length) {
       await this.client.abortMultipartUpload(pack.key, uploadId);
-      if (pack.failed) throw new Error(`a part failed (${pack.failed.message}), so the pack was dropped; its chunks are filled again later`);
+      if (pack.failed) throw Object.assign(new Error(`a part failed (${pack.failed.message}), so the pack was dropped; its chunks are filled again later`), { capExceeded: Boolean(pack.failed.capExceeded) });
       return;
     }
     await this.client.completeMultipartUpload(pack.key, uploadId, pack.parts.map(({ partNumber, etag }) => ({ partNumber, etag })));
