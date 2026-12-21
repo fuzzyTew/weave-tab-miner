@@ -62,13 +62,32 @@ class S3ClientVersionsTest extends TestCase {
     const busy = S3ClientVersionsTest.bucket(versions, 10);
     const fetchImpl = busy.client.fetchImpl;
     busy.client.fetchImpl = async (url, init) => (init.method === 'DELETE' && ++deletes <= 20 ? new Response('<Error><Code>SlowDown</Code></Error>', { status: 503 }) : fetchImpl(url, init));
-    await busy.client.deleteEverything({ concurrency: 4, sleep: async (ms) => { waits.push(ms); } });
+    busy.client.pace.sleep = async (ms) => { waits.push(ms); };
+    await busy.client.deleteEverything({ concurrency: 4 });
     this.report('asked to slow down, it waits and goes on until every version is deleted', busy.deleted.length === 5 && waits.length > 0, `waits ${waits.join(' ')} ms`);
 
     const refusing = S3ClientVersionsTest.bucket(versions, 10);
     refusing.client.fetchImpl = async (url, init) => (init.method === 'DELETE' ? new Response('<Error><Code>SlowDown</Code></Error>', { status: 503 }) : fetchImpl(url, init));
-    const gaveUp = await refusing.client.deleteEverything({ concurrency: 2, slowDownsInARow: 3, sleep: async () => {} }).then(() => 'finished', (error) => error.message);
+    Object.assign(refusing.client.pace, { slowDownsInARow: 3, sleep: async () => {} });
+    const gaveUp = await refusing.client.deleteEverything({ concurrency: 2 }).then(() => 'finished', (error) => error.message);
     this.report('and gives up, with the reason, when it is asked again and again with nothing going', /SlowDown/.test(gaveUp), gaveUp.split('\n')[0].slice(0, 80));
+
+    // The pace is every request's, not only deletes': an upload asked to slow down waits and goes, and fewer go at once.
+    let puts = 0;
+    let mostAtOnce = 0;
+    let atOnce = 0;
+    const uploads = S3ClientVersionsTest.bucket([], 10);
+    uploads.client.pace.sleep = async () => {};
+    uploads.client.fetchImpl = async (url, init) => {
+      atOnce++;
+      mostAtOnce = Math.max(mostAtOnce, atOnce);
+      await new Promise((resolve) => setTimeout(resolve, 2));
+      atOnce--;
+      return ++puts <= 8 ? new Response('<Error><Code>SlowDown</Code></Error>', { status: 503, headers: { 'retry-after': '0' } }) : new Response(null, { status: 200 });
+    };
+    const putsDone = await Promise.allSettled(Array.from({ length: 16 }, (_, index) => uploads.client.put(`k${index}`, new Uint8Array(4))));
+    this.report('uploads asked to slow down all go through after waiting, beyond the three plain tries', putsDone.every((result) => result.status === 'fulfilled'), putsDone.filter((result) => result.status === 'rejected').map((result) => result.reason.message.slice(0, 60)).join(' | '));
+    this.report('and the pace let fewer go at once afterwards', uploads.client.pace.allowed < 16 && uploads.client.pace.slowDowns === 8, `allowed ${uploads.client.pace.allowed}, at most ${mostAtOnce} at once`);
     this.finish();
   }
 }

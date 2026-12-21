@@ -814,10 +814,10 @@ export class FillLauncherCommand {
     }
     const where = prefix ? `${prefix} in bucket ${bucketName}` : `bucket ${bucketName}`;
     log(`listing every version in ${where}`);
+    if (bucket.pace) bucket.pace.onSlowDown = (waitMs, allowed) => log(`the bucket asked to slow down: waiting ${waitMs / 1000} s, then ${allowed} at once`);
     const removed = await bucket.deleteEverything({
       prefix,
       onProgress: (done, total) => { if (done % every === 0 || done === total) log(`deleted ${done} of ${total}`); },
-      onSlowDown: (waitMs, allowed) => log(`the bucket asked to slow down: waiting ${waitMs / 1000} s, then ${allowed} at once`),
     });
     log(`deleted ${removed.objects} object version(s), ${(removed.bytes / 1e9).toFixed(2)} GB, from ${where}`);
     return removed;

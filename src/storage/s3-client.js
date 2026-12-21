@@ -3,6 +3,7 @@
 // B2, MinIO, Cloudflare R2), using only fetch.
 import { Bytes } from '../core/bytes.js';
 import { Sha256 } from '../core/sha256.js';
+import { S3Pace } from './s3-pace.js';
 import { TransferStats } from './transfer-stats.js';
 
 export class S3Client {
@@ -18,7 +19,9 @@ export class S3Client {
    * more, so a large upload over a slow or shared link is not cut off and sent again (a Dec
    * 8 fill timed out 57 uploads of 32 MiB at 60 s each, its link shared by 32 at once). One the service says to try again (5xx, 429: B2 answers
    * 503 when busy) or that timed out or lost its connection is tried up to `attempts`
-   * times, `retryDelayMs` doubling between tries, as AWS's own clients do.
+   * times, `retryDelayMs` doubling between tries, as AWS's own clients do. An ask to slow
+   * down (503, 429) is instead left to `pace` (S3Pace): fewer requests at once, and longer
+   * waits, shared by every request this client makes.
    *
    * `transfers` (TransferStats) hears every object read ("down") and written ("up"), with
    * its bytes and time, so a page can show the rates this bucket gives.
@@ -29,8 +32,8 @@ export class S3Client {
    * the region and the service. test/s3-chunk-store.test.mjs checks it against AWS's
    * published "GET Object" example.
    */
-  constructor({ endpoint, bucket, region, accessKeyId, secretAccessKey, fetchImpl = globalThis.fetch.bind(globalThis), now = () => new Date(), timeoutMs = 60_000, slowestBytesPerSecond = 64 * 1024, attempts = 3, retryDelayMs = 1000, transfers = new TransferStats() }) {
-    Object.assign(this, { endpoint: endpoint.replace(/\/+$/, ''), bucket, region, accessKeyId, secretAccessKey, fetchImpl, now, timeoutMs, slowestBytesPerSecond, attempts, retryDelayMs, transfers });
+  constructor({ endpoint, bucket, region, accessKeyId, secretAccessKey, fetchImpl = globalThis.fetch.bind(globalThis), now = () => new Date(), timeoutMs = 60_000, slowestBytesPerSecond = 64 * 1024, attempts = 3, retryDelayMs = 1000, transfers = new TransferStats(), pace = new S3Pace() }) {
+    Object.assign(this, { endpoint: endpoint.replace(/\/+$/, ''), bucket, region, accessKeyId, secretAccessKey, fetchImpl, now, timeoutMs, slowestBytesPerSecond, attempts, retryDelayMs, transfers, pace });
   }
 
   /** HMAC-SHA256 (RFC 2104): SHA-256 keyed by inner and outer pads, for SigV4's key derivation. */
@@ -80,18 +83,27 @@ export class S3Client {
   async request(method, key, options = {}) {
     const reasons = [];
     let last = null;
-    for (let attempt = 1; attempt <= this.attempts; attempt++) {
+    for (let attempt = 1, slowDowns = 0; ; ) {
+      let waitMs = null;
+      await this.pace.take();
       try {
-        return await this.requestOnce(method, key, options);
+        const response = await this.requestOnce(method, key, options);
+        this.pace.succeeded();
+        return response;
       } catch (error) {
         reasons.push(error.message);
         last = error;
-        if (!error.retryable || attempt === this.attempts) break;
-        await new Promise((resolve) => setTimeout(resolve, this.retryDelayMs * 2 ** (attempt - 1)));
+        if (error.slowDown && slowDowns < this.pace.slowDownsInARow) waitMs = this.pace.slowedDown(slowDowns++, error.retryAfterMs);
+        else if (error.retryable && !error.slowDown && attempt < this.attempts) waitMs = this.retryDelayMs * 2 ** (attempt++ - 1);
+      } finally {
+        this.pace.give();
       }
+      if (waitMs === null) break;
+      await this.pace.sleep(waitMs);
     }
     if (reasons.length === 1) throw last;
-    throw new last.constructor(`${reasons.at(-1)} (after ${reasons.length} tries: ${reasons.slice(0, -1).join('; ')})`, { cause: last });
+    const earlier = reasons.slice(0, -1).map((reason) => reason.split('\n')[0].slice(0, 160)); // a long run of slow-downs keeps its first lines
+    throw new last.constructor(`${reasons.at(-1)} (after ${reasons.length} tries: ${earlier.join('; ')})`, { cause: last });
   }
 
   /**
@@ -129,7 +141,10 @@ export class S3Client {
     if (response.status === 404) return null;
     if (!response.ok) {
       const body = (await response.text()).slice(0, 300);
-      throw Object.assign(new Error(`S3 ${method} ${key}: ${response.status} ${body}${S3Client.capHint(response.status, body)}`), { retryable: response.status >= 500 || response.status === 429, capExceeded: S3Client.capHint(response.status, body) !== '' });
+      // 503 (B2's SlowDown) and 429 ask for fewer requests: S3Pace answers them. Retry-After is in seconds.
+      const slowDown = response.status === 503 || response.status === 429 || /SlowDown/.test(body);
+      const retryAfterMs = (Number(response.headers.get?.('retry-after')) || 0) * 1000;
+      throw Object.assign(new Error(`S3 ${method} ${key}: ${response.status} ${body}${S3Client.capHint(response.status, body)}`), { retryable: response.status >= 500 || response.status === 429, slowDown, retryAfterMs, capExceeded: S3Client.capHint(response.status, body) !== '' });
     }
     return response;
   }
@@ -262,47 +277,19 @@ export class S3Client {
 
   /**
    * Removes every version of every key under `prefix` (the whole bucket by default), so its
-   * storage is freed, up to `concurrency` deletes at a time. When the service asks to slow
-   * down (503 SlowDown, after the usual tries), that delete waits `slowDownMs`, doubling up
-   * to `longestWaitMs`, and the deletes at once are halved; they creep back up by one every
-   * `concurrency` deletes that go through. One delete asked to slow down more than
-   * `slowDownsInARow` times (about five minutes of waiting by default) gives up. `onProgress(done, total)` after each delete, `onSlowDown(waitMs, allowed)` on each ask; `sleep`
-   * is injectable so tests run quickly. Answers { objects, bytes } removed.
+   * storage is freed, up to `concurrency` deletes at a time; asked to slow down, the client's
+   * `pace` (S3Pace) lets fewer go at once and waits, as it does for every request.
+   * `onProgress(done, total)` after each delete. Answers { objects, bytes } removed.
    */
-  async deleteEverything({ prefix = '', concurrency = 16, slowDownMs = 2000, longestWaitMs = 60_000, slowDownsInARow = 8, onProgress = () => {}, onSlowDown = () => {}, sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)) } = {}) {
+  async deleteEverything({ prefix = '', concurrency = 16, onProgress = () => {} } = {}) {
     const versions = await this.listVersions({ prefix });
     const queue = [...versions];
-    const pace = { allowed: concurrency, wait: slowDownMs, sinceSlowDown: 0, done: 0 };
-    const deleteOne = async (version) => {
-      for (let slowDowns = 0; ; slowDowns++) {
-        try {
-          await this.delete(version.key, { versionId: version.versionId });
-          pace.wait = slowDownMs;
-          if (++pace.sinceSlowDown >= concurrency && pace.allowed < concurrency) {
-            pace.allowed++;
-            pace.sinceSlowDown = 0;
-          }
-          onProgress(++pace.done, versions.length);
-          return;
-        } catch (error) {
-          if (!/\b503\b|SlowDown/.test(error.message) || slowDowns >= slowDownsInARow) throw error;
-          pace.allowed = Math.max(1, Math.floor(pace.allowed / 2));
-          pace.sinceSlowDown = 0;
-          const wait = Math.max(pace.wait, Math.min(longestWaitMs, slowDownMs * 2 ** slowDowns));
-          pace.wait = Math.min(longestWaitMs, wait * 2);
-          onSlowDown(wait, pace.allowed);
-          await sleep(wait);
-        }
-      }
-    };
-    // Workers past the allowed number wait their turn, so slowing down takes effect at once.
-    await Promise.all(Array.from({ length: Math.min(concurrency, queue.length) }, async (_, worker) => {
+    let done = 0;
+    await Promise.all(Array.from({ length: Math.min(concurrency, queue.length) }, async () => {
       while (queue.length) {
-        if (worker >= pace.allowed) {
-          await sleep(pace.wait);
-          continue;
-        }
-        await deleteOne(queue.shift());
+        const version = queue.shift();
+        await this.delete(version.key, { versionId: version.versionId });
+        onProgress(++done, versions.length);
       }
     }));
     return { objects: versions.length, bytes: versions.reduce((sum, version) => sum + version.size, 0) };
