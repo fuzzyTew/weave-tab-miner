@@ -294,6 +294,9 @@ export class ArweaveGateway {
     // Holders in an order that keeps each footprint's chunks to few node packings (PackingAffinity).
     const footprintKey = SourceHoldings.footprintKey(Replica29Layout.footprintLocation(endOffset));
     const { first, deferred: crowded } = this.packingAffinity.order([...holders], footprintKey);
+    // Deferred holders whose packing is unknown are asked once for this chunk on the side, to learn it (PackingAffinity.toProbe):
+    // one sharing a warm address then serves with it, at no extra unpacking. A quarter MiB a node, once.
+    for (const nodeUrl of this.packingAffinity.toProbe(crowded)) this.probePacking(nodeUrl, path, readAs);
     // Nodes whose holdings are unknown (no /footprints answer: older, or it failed) come after the gateways too:
     // asked first, four of them could use every try on 404s for a chunk the gateways have (Dec 7).
     const unknownNodes = this.sourceHoldings ? this.peerUrls.filter((url) => !skip.has(url) && !holders.has(url)) : [];
@@ -304,6 +307,15 @@ export class ArweaveGateway {
     const reply = await this.request(path, { readAs, headers, maxSources: this.chunkMaxSources, timeoutMs: this.chunkTimeoutMs, missingAfter: this.chunkMissingAfter, sourceRecord: this.chunkSources, skip, holders: first, deferred, lacksTrusted: noNodeHoldsIt, raceAfterMs: this.chunkLatency.raceAfterMs(), onAnswered: (sourceUrl, milliseconds) => this.chunkLatency.add(milliseconds) });
     if (reply.servedBy && peers.has(reply.servedBy)) this.packingAffinity.served(reply.servedBy, footprintKey, reply.packing);
     return reply;
+  }
+
+  /** Asks `nodeUrl` alone for `path` and notes the packing it answers in; failures only leave it unknown. */
+  probePacking(nodeUrl, path, readAs) {
+    const skip = new Set(this.gatewayUrls.filter((url) => url !== nodeUrl));
+    this.packingProbes = (this.packingProbes ?? 0) + 1;
+    this.request(path, { readAs, headers: { 'x-packing': 'any' }, maxSources: 1, timeoutMs: this.chunkTimeoutMs, skip, holders: [nodeUrl] })
+      .then((reply) => { if (reply.servedBy === nodeUrl) this.packingAffinity.learned(nodeUrl, reply.packing); })
+      .catch(() => {});
   }
 
   /**

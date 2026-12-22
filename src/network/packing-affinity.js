@@ -47,6 +47,25 @@ export class PackingAffinity {
     this.warmFor(footprintKey).add(address);
   }
 
+  /** Notes the packing `nodeUrl` serves in, learned without warming any footprint (a probe). */
+  learned(nodeUrl, packing) {
+    const address = PackingAffinity.addressIn(packing);
+    if (address) this.addressOf.set(nodeUrl, address);
+  }
+
+  /**
+   * Of `urls`, those whose packing address is still unknown and not yet probed; marks them
+   * probed. A holder with an unknown address is deferred once a footprint's room is full,
+   * so it is never asked and its address never learned: nodes sharing a warm address (one
+   * operator's several nodes) went unused (Dec 22: three or four of ~37 holders served a fill).
+   */
+  toProbe(urls) {
+    this.probed ??= new Set();
+    const fresh = urls.filter((url) => !this.addressOf.has(url) && !this.probed.has(url));
+    for (const url of fresh) this.probed.add(url);
+    return fresh;
+  }
+
   /** `holders` (node URLs said to hold a chunk of the footprint) as { first, deferred }: ask `first` in order before anyone, `deferred` after the gateways. */
   order(holders, footprintKey) {
     const warm = this.warmFor(footprintKey);

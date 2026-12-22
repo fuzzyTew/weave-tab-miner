@@ -40,7 +40,6 @@ class PackingAffinityTest extends TestCase {
       await new Promise((resolve) => setTimeout(resolve, 1));
       if (index < 0) return new Response(JSON.stringify({ chunk: '', packing: 'unpacked' }));
       const packing = `replica_2_9_${PackingAffinityTest.address(index)}`;
-      packingsUsed.add(packing);
       return new Response(JSON.stringify({ chunk: '', packing, headersSeen: headers }));
     } });
     gateway.preferPeers(nodes);
@@ -48,7 +47,8 @@ class PackingAffinityTest extends TestCase {
     const partitionStart = 65n * ConsensusConstants.PARTITION_SIZE;
     // Chunks of one footprint: the same bucket in successive sectors.
     const ends = Array.from({ length: 40 }, (_, sector) => Replica29Layout.paddedEndOffset(partitionStart + (BigInt(sector + 2) * sectorChunks + 5n) * BigInt(ConsensusConstants.DATA_CHUNK_SIZE)));
-    for (let start = 0; start < ends.length; start += 4) await Promise.all(ends.slice(start, start + 4).map((end) => gateway.chunkJson(end)));
+    // Counted from the chunks returned: side probes that only learn a node's packing are not used for packing.
+    for (let start = 0; start < ends.length; start += 4) for (const reply of await Promise.all(ends.slice(start, start + 4).map((end) => gateway.chunkJson(end)))) packingsUsed.add(reply.packing);
     this.report('a footprint\'s chunks from eight nodes of eight addresses come in at most three packings', packingsUsed.size <= 3, [...packingsUsed].map((packing) => packing.slice(12, 13)).join());
     // A node whose holdings are unknown (it answers /footprints 400, as one older than release 89 does) waits behind the gateways.
     const chunkAsks = [];
@@ -72,6 +72,15 @@ class PackingAffinityTest extends TestCase {
     spread.served(firstPick, 'f1', `replica_2_9_${spread.addressOf.get(firstPick)}`);
     const secondPick = spread.order(urls, 'f2').first[0];
     this.report('a second footprint is served by another node than the first', firstPick !== secondPick, `${firstPick}, ${secondPick}`);
+
+    // A holder whose packing is unknown is deferred once a footprint is full; probed once, one sharing the warm address joins the first.
+    const cluster = new PackingAffinity({ addressesPerFootprint: 1 });
+    cluster.served('http://n1.test', 'f', 'replica_2_9_op');
+    const before = cluster.order(['http://n1.test', 'http://n2.test'], 'f');
+    const probes = cluster.toProbe(before.deferred);
+    cluster.learned('http://n2.test', 'replica_2_9_op');
+    const after = cluster.order(['http://n1.test', 'http://n2.test'], 'f');
+    this.report('an unknown holder is probed once, and sharing the warm address it is asked first', before.deferred.includes('http://n2.test') && probes.join() === 'http://n2.test' && cluster.toProbe(['http://n2.test']).length === 0 && after.first.includes('http://n2.test') && cluster.warm.get('f').size === 1);
 
     // Positions walking four footprints at once: each four in a row are four consecutive buckets of one sector,
     // every position is still walked once, and the first 1,024 × 4 cover exactly four footprints.
