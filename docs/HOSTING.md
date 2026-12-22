@@ -212,6 +212,7 @@ limited to this one bucket. 4000 chunks is about 1 GB, inside B2's free 10 GB.
 | Dec 21, 16:36 | 12 cores (France), 12,000 chunks, every bucket request paced (S3Pace) | 163 | 59 s | steady 129 chunks/s (32 MiB/s), $0.30/TB of machine time; bucket 503s 2 of 435 (was 144 of 504), no pack dropped; four nodes served 94–5,008 each |
 | Dec 22, 07:45 | 14 cores (Korea), 12,000 chunks, six footprints side by side | 200 | 91 s | steady 72 chunks/s; still four nodes; the pacer held 60–93 at once all run, nearly every window marked crowded after a first window estimated at 197 a second |
 | Dec 22, 07:52 | 10 cores (Korea), 12,000 chunks, pacer's best from the last 12 windows | 352 | 86 s | steady 87 chunks/s; the pacer ranged 64–168 at once; three nodes served 1,080–7,348 each |
+| Dec 22, 23:10 | 10 cores (Korea), 12,000 chunks, unknown holders' packing probed once | 253 | 107 s | steady 69 chunks/s; eleven nodes served ~330–2,090 each (was three or four); chunk2 asks averaged ~28 in flight though the pacer allowed 60–145; gateway /chunk asks 599 of 674 failed |
 
 The Dec 9 Korea machine measured its own uploads to B2 first (`--upload-bench 4,16,64`: 8 MiB
 objects): 10.0 MiB/s with 4 at once (2.8 MiB/s each), 19.4 with 16, 19.0 with 64. So from
@@ -311,6 +312,17 @@ between 60 and 93 requests at once for the whole run. Now the most served is the
 the last 12 windows (a minute), so a fast window is forgotten and the pacer climbs again.
 Six footprints side by side instead of four reached no more nodes (four), so the number of
 nodes holding a partition's chunks, not footprints at once, is what spreads a fill now.
+
+**Holders went unasked (Dec 22, later).** A footprint's chunks come from as many node
+packings as allowed (one each, side by side); once that room was full, holders whose
+packing address was not yet known were deferred behind the gateways, so never asked, so
+never known. An operator's other nodes sharing the warm address (165.254.143.*,
+38.29.227.*) sat unused. Now each such holder is asked once on the side for the chunk in
+hand, to learn its packing; one sharing a warm address then serves at no extra unpacking.
+The next fill drew on eleven nodes instead of three or four, but ran no faster on its
+Korean host (69 chunks/s): the fetcher kept only ~28 asks in flight of the 60–145 the pacer
+allowed, so the next limit is inside the fill (what holds positions back from being asked),
+not the nodes.
 
 The "waste" in fetching is mostly encoding, not racing: a chunk comes as base64 in JSON,
 4/3 of its bytes (1,348 MiB fetched for 1,000 MiB of chunks is 1.35×); duplicate races
