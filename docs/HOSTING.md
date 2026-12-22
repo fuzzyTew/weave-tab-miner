@@ -210,6 +210,8 @@ limited to this one bucket. 4000 chunks is about 1 GB, inside B2's free 10 GB.
 | Dec 21, 00:53 | 12 cores (France), 12,000 chunks, auto (three packings a footprint) | 158 | 79 s | steady 108 chunks/s (27 MiB/s), $0.37/TB of machine time; three nodes served 4,757, 3,727 and 3,517; 1,664 entropies made |
 | Dec 21, 01:22 | 12 cores (France), 12,000 chunks, four footprints side by side, one packing each | 127 | 64 s | steady 119 chunks/s (30 MiB/s), $0.35/TB of machine time; five nodes served 1,522–3,264 each; 1,120 entropies made (was 1,664); B2 answered 144 of 504 bucket requests 503 (SlowDown), up to 74 s |
 | Dec 21, 16:36 | 12 cores (France), 12,000 chunks, every bucket request paced (S3Pace) | 163 | 59 s | steady 129 chunks/s (32 MiB/s), $0.30/TB of machine time; bucket 503s 2 of 435 (was 144 of 504), no pack dropped; four nodes served 94–5,008 each |
+| Dec 22, 07:45 | 14 cores (Korea), 12,000 chunks, six footprints side by side | 200 | 91 s | steady 72 chunks/s; still four nodes; the pacer held 60–93 at once all run, nearly every window marked crowded after a first window estimated at 197 a second |
+| Dec 22, 07:52 | 10 cores (Korea), 12,000 chunks, pacer's best from the last 12 windows | 352 | 86 s | steady 87 chunks/s; the pacer ranged 64–168 at once; three nodes served 1,080–7,348 each |
 
 The Dec 9 Korea machine measured its own uploads to B2 first (`--upload-bench 4,16,64`: 8 MiB
 objects): 10.0 MiB/s with 4 at once (2.8 MiB/s each), 19.4 with 16, 19.0 with 64. So from
@@ -301,6 +303,14 @@ up to eight times; the number at once creeps back up as requests go through. Cle
 the same pace instead of its own copy. The next 12,000-chunk fill met two 503s in 435
 requests and dropped nothing; at $0.30/TB the cheapest block holding is 31 partitions
 (112 TB), about $93 at 95%.
+
+**The pacer's memory (Dec 22).** The fetch pacer judged crowding against the most it had
+seen served, fading half a percent a window; a fill's first window (fresh sources, an
+estimate of 197 a second) then outweighed every later one (40–150), and the pacer stayed
+between 60 and 93 requests at once for the whole run. Now the most served is the best of
+the last 12 windows (a minute), so a fast window is forgotten and the pacer climbs again.
+Six footprints side by side instead of four reached no more nodes (four), so the number of
+nodes holding a partition's chunks, not footprints at once, is what spreads a fill now.
 
 The "waste" in fetching is mostly encoding, not racing: a chunk comes as base64 in JSON,
 4/3 of its bytes (1,348 MiB fetched for 1,000 MiB of chunks is 1.35×); duplicate races
