@@ -61,6 +61,18 @@ class FetchPacerTest extends TestCase {
     this.report('slower answers that serve more do not hold it down', Math.max(...path) > 64, path.join());
     this.report('it settles near what the sources can serve, not at its ceiling', Math.max(...settled) < 256 && Math.min(...settled) * 1000 / servedMsAt(Math.min(...settled)) > 100, settled.join());
 
+    // As Dec 22: one fast first window (fresh sources) must not mark every window after it crowded.
+    const spikeClock = { ms: 0 };
+    const spiked = new FetchPacer({ startConcurrency: 64, maxConcurrency: 256, now: () => spikeClock.ms });
+    FetchPacerTest.window(spiked, spikeClock, 1e6, 0, 200); // 320 a second, once
+    const afterSpike = [];
+    for (let window = 0; window < 40; window++) {
+      FetchPacerTest.window(spiked, spikeClock, 1e6, 0, servedMsAt(spiked.concurrency));
+      afterSpike.push(spiked.concurrency);
+    }
+    const lateServed = afterSpike.slice(-10).map((inFlight) => inFlight * 1000 / servedMsAt(inFlight));
+    this.report('one fast window is forgotten: it climbs back to what the sources serve', Math.min(...lateServed) > 100, afterSpike.join());
+
     const capped = new FetchPacer({ bytesPerSecondCap: 1_000_000, requestBytes: 250_000, burstSeconds: 1, now: () => clock.ms });
     let started = 0;
     const startedAt = clock.ms;
