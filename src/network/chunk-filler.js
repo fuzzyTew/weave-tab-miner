@@ -102,7 +102,7 @@ export class ChunkFiller {
   async fill({ partitionNumber, partitionUpperBound, wanted, signal = new AbortController().signal, randomFraction = Math.random() }) {
     // Too small a fill completes no run: its batches are saved as they come instead of all at the end.
     this.collecting = this.runCollector?.completesRuns(wanted) ? this.runCollector : null;
-    const fetcher = new ChunkFetcher({ gateway: this.gateway, concurrency: this.concurrency, ...(this.pacer ? { pacer: this.pacer } : {}) });
+    const fetcher = this.fetcher = new ChunkFetcher({ gateway: this.gateway, concurrency: this.concurrency, ...(this.pacer ? { pacer: this.pacer } : {}) }); // kept for reports (fetcher.waits)
     let held = 0;
     let lastProgress = null;
     const batches = fetcher.batches(this.positions(partitionNumber, partitionUpperBound, randomFraction), {

@@ -84,6 +84,10 @@ export class ChunkFetcher {
    */
   async *batches(positions, { wanted, batchSize = 256, signal = null, onProgress = () => {}, onSkip = () => {} }) {
     const progress = new ChunkFetchProgress(wanted);
+    // Where the time goes, for reports (`waits`): the sum of every position's time in flight (over the fill's
+    // length, the mean number in flight), how long starts were held by the cap, and how long the consumer kept
+    // the loop paused at a yield while fewer than the pacer's number were in flight (packing or saving behind).
+    const waits = this.waits = { since: performance.now(), positionMs: 0, capHeldMs: 0, consumerMs: 0, belowPacerMs: 0 };
     const ready = [];
     let positionsLeft = true;
     let inFlight = 0;
@@ -114,6 +118,7 @@ export class ChunkFetcher {
         this.pacer.finished(0, !ChunkFetcher.isOverload(error));
         onSkip(weaveByte, error);
       }).finally(() => {
+        waits.positionMs += performance.now() - startedAt;
         inFlight--;
         onProgress(progress);
         notify();
@@ -138,13 +143,25 @@ export class ChunkFetcher {
       }
       // Requests started on the odds can bring more than wanted: those beyond it are dropped.
       if (yielded >= wanted) ready.length = 0;
-      if (ready.length >= batchSize) { const batch = ready.splice(0, Math.min(batchSize, wanted - yielded)); yielded += batch.length; yield batch; continue; }
+      if (ready.length >= batchSize) {
+        const batch = ready.splice(0, Math.min(batchSize, wanted - yielded));
+        yielded += batch.length;
+        const pausedAt = performance.now();
+        yield batch;
+        const pausedMs = performance.now() - pausedAt;
+        waits.consumerMs += pausedMs;
+        continue;
+      }
       if (yielded >= wanted) break;
       if (inFlight === 0 && heldMs === 0 && (signal?.aborted || !positionsLeft || progress.fetched >= wanted)) break;
+      const waitedAt = performance.now();
+      const belowPacer = positionsLeft && !stopped && inFlight < this.pacer.concurrency;
       await new Promise((resolve) => {
         wake = resolve;
         if (heldMs > 0) setTimeout(notify, heldMs); // the cap's bucket refills: try again then
       });
+      if (heldMs > 0) waits.capHeldMs += performance.now() - waitedAt;
+      else if (belowPacer) waits.belowPacerMs += performance.now() - waitedAt;
     }
     if (ready.length && yielded < wanted) yield ready.splice(0, wanted - yielded);
   }

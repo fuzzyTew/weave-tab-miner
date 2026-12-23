@@ -273,6 +273,9 @@ export class ArweaveGateway {
     // Nodes are asked once per footprint (1024 chunks) what they hold; those that said they lack this one are passed over.
     const skip = new Set();
     const holders = new Set();
+    // Time each chunk spends learning holdings and then being asked, summed, for reports (chunkPhaseMs).
+    this.chunkPhaseMs ??= { learning: 0, asking: 0 };
+    const learningFrom = performance.now();
     if (this.sourceHoldings && this.peerUrls.length) {
       await this.sourceHoldings.learn(this.peerUrls, endOffset);
       for (const nodeUrl of this.peerUrls) {
@@ -304,7 +307,10 @@ export class ArweaveGateway {
     // they took 795 asks and 2,882 s of waiting to serve 5 chunks of 4,000 (Dec 19: 400s, 404s, 503s, timeouts).
     const poorGateways = this.gatewayUrls.filter((url) => !peers.has(url) && this.isPoorChunkSource(url));
     const deferred = [...crowded, ...unknownNodes, ...poorGateways];
+    const askingFrom = performance.now();
+    this.chunkPhaseMs.learning += askingFrom - learningFrom;
     const reply = await this.request(path, { readAs, headers, maxSources: this.chunkMaxSources, timeoutMs: this.chunkTimeoutMs, missingAfter: this.chunkMissingAfter, sourceRecord: this.chunkSources, skip, holders: first, deferred, lacksTrusted: noNodeHoldsIt, raceAfterMs: this.chunkLatency.raceAfterMs(), onAnswered: (sourceUrl, milliseconds) => this.chunkLatency.add(milliseconds) });
+    this.chunkPhaseMs.asking += performance.now() - askingFrom; // failed asks throw past this, so `asking` counts served chunks only
     if (reply.servedBy && peers.has(reply.servedBy)) this.packingAffinity.served(reply.servedBy, footprintKey, reply.packing);
     return reply;
   }
