@@ -213,6 +213,7 @@ limited to this one bucket. 4000 chunks is about 1 GB, inside B2's free 10 GB.
 | Dec 22, 07:45 | 14 cores (Korea), 12,000 chunks, six footprints side by side | 200 | 91 s | steady 72 chunks/s; still four nodes; the pacer held 60–93 at once all run, nearly every window marked crowded after a first window estimated at 197 a second |
 | Dec 22, 07:52 | 10 cores (Korea), 12,000 chunks, pacer's best from the last 12 windows | 352 | 86 s | steady 87 chunks/s; the pacer ranged 64–168 at once; three nodes served 1,080–7,348 each |
 | Dec 22, 23:10 | 10 cores (Korea), 12,000 chunks, unknown holders' packing probed once | 253 | 107 s | steady 69 chunks/s; eleven nodes served ~330–2,090 each (was three or four); chunk2 asks averaged ~28 in flight though the pacer allowed 60–145; gateway /chunk asks 599 of 674 failed |
+| Dec 23, 14:51 | 12 cores (Korea), 12,000 chunks, fetch waits reported | 368 | 100 s | steady 45 chunks/s (11 MiB/s); 96 positions in flight on average, never idle below the pacer, never held by packing or saving; each served chunk spent 2.7 s being asked though a /chunk2 ask's headers came in 0.54 s: the bodies shared about 11 MiB/s, the host's real download |
 
 The Dec 9 Korea machine measured its own uploads to B2 first (`--upload-bench 4,16,64`: 8 MiB
 objects): 10.0 MiB/s with 4 at once (2.8 MiB/s each), 19.4 with 16, 19.0 with 64. So from
@@ -323,6 +324,35 @@ The next fill drew on eleven nodes instead of three or four, but ran no faster o
 Korean host (69 chunks/s): the fetcher kept only ~28 asks in flight of the 60–145 the pacer
 allowed, so the next limit is inside the fill (what holds positions back from being asked),
 not the nodes.
+
+**Where the time goes (Dec 23).** Fill reports now say where a fetch's time went
+(`fetchWaits`). On a Korean host advertising 700 Mbps the fill kept 96 positions in flight
+on average, never idled below the pacer, and was never paused by packing or saving; each
+served chunk spent 2.7 s being asked while the headers of a /chunk2 ask came in 0.54 s, so
+the chunk bodies were sharing the host's real download, about 11 MiB/s. (The ~28 "in
+flight" read on Dec 22 counted headers only.) The fill is bound by the host's link, which
+is what the offer ranking learns per host and per country (Dec 18): France served 32 MiB/s
+at $0.037/h ($0.30/TB), Korean hosts 11–20 MiB/s at $0.04/h ($0.6–1.0/TB). Packing was busy
+about a quarter of the time on these hosts, so fewer cores with a fast link is the better
+buy, which the ranking already favours as it learns.
+
+**Block price, final estimate (Dec 23).** At the Dec 15 network figures, holding whole
+partitions until a block comes with 95% probability, the cheapest holding and total cost:
+
+| fill $/TB | fill takes | holding | window | fill | storage | storage while filling | reads | transactions | miner | total |
+|---|---|---|---|---|---|---|---|---|---|---|
+| 0.30 (best host) | 1 day | 31 partitions, 112 TB | 1.7 days | $33 | $45 | $13 | $0 | $0 | $2 | $93 |
+| 0.50 | 3 days | 22, 79 TB | 3.4 days | $40 | $62 | $28 | $0 | $0 | $4 | $134 |
+| 0.50 | 7 days | 18, 65 TB | 5.0 days | $32 | $75 | $53 | $0 | $0 | $6 | $166 |
+| 1.00 (Korean hosts) | 7 days | 15, 54 TB | 7.2 days | $54 | $89 | $44 | $0 | $0 | $9 | $196 |
+
+A budget of about $200 covers 95% under the pessimistic row and about $250 covers 99%.
+Reads stay within B2's free egress (about 2.2–2.4× stored a month) and B2 transactions are
+free, so those lines are at their minimum of zero; storage is at its minimum for the window;
+fill is the measured machine time. Not measured: whether the partition's ~37 holders serve
+60–100 TB to many machines within days (each Korean or French host drew 11–32 MiB/s from
+4–11 of them), a later difficulty change, and the light node that turns a solution into a
+block.
 
 The "waste" in fetching is mostly encoding, not racing: a chunk comes as base64 in JSON,
 4/3 of its bytes (1,348 MiB fetched for 1,000 MiB of chunks is 1.35×); duplicate races
