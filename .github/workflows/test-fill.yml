@@ -26,6 +26,9 @@ on:
       max_dollars:
         description: Most this run may cost, in dollars (at most 0.05)
         default: '0.05'
+      max_hours:
+        description: Longest a machine may run, in hours (at most 1; shorter lets dearer machines fit the cap)
+        default: '1'
       partition:
         description: Partition (empty continues the folder's)
         default: ''
@@ -81,6 +84,7 @@ jobs:
       - name: Check the secrets are set and the cap is within bounds
         env:
           MAX_DOLLARS: ${{ inputs.max_dollars }}
+          MAX_HOURS: ${{ inputs.max_hours }}
           CHUNKS: ${{ inputs.chunks }}
         run: |
           if [ -z "$WEAVE_LAUNCHER_PASSPHRASE" ]; then
@@ -90,11 +94,12 @@ jobs:
             done
             if [ -n "$missing" ]; then echo "::error::no WEAVE_LAUNCHER_PASSPHRASE, and missing secrets:$missing (see the top of .github/workflows/test-fill.yml)"; exit 1; fi
           fi
-          node -e 'const [max, cap, chunks] = process.argv.slice(1).map(Number); if (!(max > 0 && max <= cap)) { console.error(`max_dollars ${max} is not within (0, ${cap}]`); process.exit(1); } if (!(chunks > 0 && chunks <= 100000)) { console.error(`chunks ${chunks} is not within (0, 100000]`); process.exit(1); }' "$MAX_DOLLARS" "$WORST_CASE_CAP" "$CHUNKS"
+          node -e 'const [max, cap, chunks, hours] = process.argv.slice(1).map(Number); if (!(max > 0 && max <= cap)) { console.error(`max_dollars ${max} is not within (0, ${cap}]`); process.exit(1); } if (!(chunks > 0 && chunks <= 100000)) { console.error(`chunks ${chunks} is not within (0, 100000]`); process.exit(1); } if (!(hours > 0 && hours <= 1)) { console.error(`max_hours ${hours} is not within (0, 1]`); process.exit(1); }' "$MAX_DOLLARS" "$WORST_CASE_CAP" "$CHUNKS" "$MAX_HOURS"
 
       - name: Fill
         env:
           MAX_DOLLARS: ${{ inputs.max_dollars }}
+          MAX_HOURS: ${{ inputs.max_hours }}
           CHUNKS: ${{ inputs.chunks }}
           PARTITION: ${{ inputs.partition }}
           FOLDER: ${{ inputs.folder }}
@@ -108,7 +113,7 @@ jobs:
         run: |
           # With a launcher-only account the store and address come from it; given as secrets otherwise.
           node apps/node/fill-launcher.mjs ${WEAVE_STORE:+--store "$WEAVE_STORE"} ${WEAVE_ADDRESS:+--address "$WEAVE_ADDRESS"} \
-            --machines 1 --chunks "$CHUNKS" --max-dollars "$MAX_DOLLARS" --max-hours 1 --yes \
+            --machines 1 --chunks "$CHUNKS" --max-dollars "$MAX_DOLLARS" --max-hours "$MAX_HOURS" --yes \
             ${PARTITION:+--partition "$PARTITION"} ${FOLDER:+--folder "$FOLDER"} \
             ${SAVE_CONCURRENCY:+--save-concurrency "$SAVE_CONCURRENCY"} ${UPLOAD_BENCH:+--upload-bench "$UPLOAD_BENCH"} \
             ${FETCH_CONCURRENCY:+--fetch-concurrency "$FETCH_CONCURRENCY"} ${PACK_THREADS:+--pack-threads "$PACK_THREADS"} \

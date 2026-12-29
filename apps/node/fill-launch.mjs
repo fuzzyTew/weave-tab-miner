@@ -147,7 +147,7 @@ export class VastHosts {
     const found = this.exploreOnly && this.model ? affordable.filter((offer) => !this.model.measured.has(`host:${offer.host_id}`)) : affordable;
     const offers = this.model ? this.model.ranked(found, plan.chunksPerMachine) : found.sort((left, right) => left.dph_total - right.dph_total);
     this.chosen = offers.slice(0, plan.machines);
-    if (this.chosen.length < plan.machines) throw new Error(`only ${this.chosen.length} offers match${found.length < all.length ? ` within $${maxDollars} for ${maxHours} h (${all.length - affordable.length} dearer left out)` : ''}, for ${plan.machines} machines: loosen the filters`);
+    if (this.chosen.length < plan.machines) throw new Error(`only ${this.chosen.length} offers match${affordable.length < all.length ? ` within $${maxDollars} for ${maxHours} h (${all.length - affordable.length} dearer left out)` : ''}${found.length < affordable.length ? ` on hosts not yet measured (${affordable.length - found.length} measured left out)` : ''}, for ${plan.machines} machines: loosen the filters`);
     const dollarsPerHour = this.chosen.reduce((total, offer) => total + offer.dph_total, 0);
     const lines = this.chosen.map((offer) => `offer ${offer.id}: $${offer.dph_total.toFixed(3)}/h, ${offer.cpu_cores_effective ?? '?'} cores, ${offer.cpu_ram ? `${(offer.cpu_ram / 1000).toFixed(0)} GB, ` : ''}${offer.inet_up ?? '?'}/${offer.inet_down ?? '?'} Mbps up/down, ${offer.geolocation ?? '?'}${this.model ? `; ${this.model.describe(offer, plan.chunksPerMachine)}` : ''}`);
     return { lines, dollarsPerHour, dollarsCap: dollarsPerHour * maxHours };
