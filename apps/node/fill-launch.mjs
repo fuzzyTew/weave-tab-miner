@@ -145,10 +145,10 @@ export class VastHosts {
     const affordable = maxDollars === null ? all : all.filter((offer) => offer.dph_total * maxHours <= maxDollars / plan.machines);
     // --explore: only hosts no fill has measured, to learn more of the market (the ranking alone kept renting one known cheap machine).
     const unmeasured = this.exploreOnly && this.model ? affordable.filter((offer) => !this.model.measured.has(`host:${offer.host_id}`)) : affordable;
-    // --shared-cores: "only" machines sold as a share of a bigger one, "none" whole ones. A fractional share (10.67 cores)
-    // or at most half the machine's cores is the sign of a CPU quota; a share of a few whole cores is often pinned
-    // cores instead (Dec 29: a "10 of 12 cores" Korean machine saw 9 cores and had no quota).
-    const shared = (offer) => offer.cpu_cores > 0 && (!Number.isInteger(offer.cpu_cores_effective) || offer.cpu_cores_effective <= offer.cpu_cores / 2);
+    // --shared-cores: "only" machines sold as a fractional share of a bigger one (10.67 cores: a CPU quota), "none" the
+    // rest. A share of whole cores is pinned cores instead, seen as cores (Dec 29: "10 of 20" and "8 of 16" machines saw
+    // 9 and 7 cores and had no quota).
+    const shared = (offer) => offer.cpu_cores > 0 && !Number.isInteger(offer.cpu_cores_effective);
     const found = this.sharedCores === 'only' ? unmeasured.filter(shared) : this.sharedCores === 'none' ? unmeasured.filter((offer) => !shared(offer)) : unmeasured;
     const offers = this.model ? this.model.ranked(found, plan.chunksPerMachine) : found.sort((left, right) => left.dph_total - right.dph_total);
     this.chosen = offers.slice(0, plan.machines);
