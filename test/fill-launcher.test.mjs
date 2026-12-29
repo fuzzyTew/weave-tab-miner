@@ -2,6 +2,7 @@
 // scaled clock: it refuses a plan over the money cap, rents the cheapest offers, counts slices by
 // their reports, destroys a machine Vast.ai says will never run and the rest at the time cap; the
 // script keeps keys out of the command line; AkashHosts writes one deployment for every machine. Run: node test/fill-launcher.test.mjs
+import { FillThroughputModel } from '../apps/node/fill-throughput.mjs';
 import { AkashHosts, FillLauncher, FillLauncherCommand, FillMachineScript, FillPlan, LauncherAccount, VastHosts } from '../apps/node/fill-launch.mjs';
 import { AccountBackup } from '../src/group/account-backup.js';
 import { FillJob } from '../src/storage/fill-job.js';
@@ -76,6 +77,15 @@ class FillLauncherTest extends TestCase {
     const mixedOffer = await mixed.hosts.offer(mixed.launcher.plan, 1);
     const reports = await mixed.launcher.run(mixedOffer);
     this.report('the cheapest offers are rented, one per machine', mixed.hosts.machines.map((machine) => machine.offer.id).join() === '101,102,100');
+    // --explore: a host already measured is left out, so a test fill learns a new one.
+    const exploring = FillLauncherTest.launcher({ prices: [0.03, 0.04], behaviour: () => 'report', machines: 1 });
+    exploring.hosts.client.offers.forEach((offer, index) => { offer.host_id = 500 + index; });
+    exploring.hosts.model = new FillThroughputModel();
+    exploring.hosts.model.observe({ offer: exploring.hosts.client.offers[0], chunks: 4000, seconds: 100 });
+    exploring.hosts.exploreOnly = true;
+    await exploring.hosts.offer(new FillPlan({ machines: 1, chunksPerMachine: 4000, partition: 62 }), 1);
+    this.report('exploring leaves out hosts already measured, even the cheapest', exploring.hosts.chosen[0].host_id === 501, `${exploring.hosts.chosen[0].host_id}`);
+
     const capped = FillLauncherTest.launcher({ prices: [0.054, 0.03, 0.2], behaviour: () => 'report', machines: 1, maxDollars: 0.05 });
     const cappedOffer = await capped.hosts.offer(new FillPlan({ machines: 1, chunksPerMachine: 4000, partition: 62 }), 1, { maxDollars: 0.05 });
     this.report('offers whose hour passes the cap are left out before ranking', cappedOffer.dollarsCap <= 0.05 && capped.hosts.chosen[0].dph_total === 0.03, `${cappedOffer.dollarsCap}`);
