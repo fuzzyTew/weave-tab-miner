@@ -72,6 +72,11 @@ class S3ClientVersionsTest extends TestCase {
     const gaveUp = await refusing.client.deleteEverything({ concurrency: 2 }).then(() => 'finished', (error) => error.message);
     this.report('and gives up, with the reason, when it is asked again and again with nothing going', /SlowDown/.test(gaveUp), gaveUp.split('\n')[0].slice(0, 80));
 
+    // keep(key) leaves those keys: clearing test fills keeps their fill-job reports, which teach the offer ranking.
+    const kept = S3ClientVersionsTest.bucket([{ key: 't/packs/a', versionId: '1', size: 9 }, { key: 't/fill-jobs/j/reports/slice-0.json', versionId: '2', size: 1 }], 10);
+    const keptResult = await kept.client.deleteEverything({ prefix: 't/', keep: (key) => key.startsWith('t/fill-jobs/') });
+    this.report('keep leaves the keys it names and deletes the rest', kept.deleted.join() === 't/packs/a@1' && keptResult.objects === 1, kept.deleted.join());
+
     // The pace is every request's, not only deletes': an upload asked to slow down waits and goes, and fewer go at once.
     let puts = 0;
     let mostAtOnce = 0;

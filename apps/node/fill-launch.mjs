@@ -637,7 +637,7 @@ export class LauncherAccount {
 
 export class FillLauncherCommand {
   /** The command line: options as in the file's header, keys from the environment. */
-  static DEFAULTS = { store: null, address: null, partition: null, machines: '1', chunks: '4000', maxDollars: '2', maxHours: '2', maxDollarsPerHour: '0.3', minCores: '8', minMbps: '500', ref: 'main', repo: 'https://github.com/fuzzyTew/weave-tab-miner', runBuffer: '2', dryRun: false, yes: false, hosts: null, akashMaxUaktPerBlock: '1000', showPassphrase: false, fetchConcurrency: 'auto', saveConcurrency: 'auto', uploadBench: null, packThreads: 'auto', packingsPerFootprint: 'auto', footprintsAtOnce: 'auto', downloadCap: null, makeLauncherAccount: false, clearBucket: false, folder: null };
+  static DEFAULTS = { store: null, address: null, partition: null, machines: '1', chunks: '4000', maxDollars: '2', maxHours: '2', maxDollarsPerHour: '0.3', minCores: '8', minMbps: '500', ref: 'main', repo: 'https://github.com/fuzzyTew/weave-tab-miner', runBuffer: '2', dryRun: false, yes: false, hosts: null, akashMaxUaktPerBlock: '1000', showPassphrase: false, fetchConcurrency: 'auto', saveConcurrency: 'auto', uploadBench: null, packThreads: 'auto', packingsPerFootprint: 'auto', footprintsAtOnce: 'auto', downloadCap: null, makeLauncherAccount: false, clearBucket: false, keepReports: false, folder: null };
 
   /** What the command asks for when it is not given: [option or environment name, question, default, secret]. */
   static QUESTIONS = [
@@ -805,9 +805,11 @@ export class FillLauncherCommand {
   /**
    * --clear-bucket: deletes every version of everything in the bucket (all prefixes, the
    * store's and any others such as a speed test's), or with --folder only under `prefix`,
-   * freeing its storage; only when `confirmed`. Says how much went.
+   * freeing its storage; only when `confirmed`. With `keepReports`, fill jobs' records
+   * (fill-jobs/: reports and machines, a few KB each) stay: they are what the offer ranking
+   * learns hosts' real speeds from, and clearing test fills had been erasing them. Says how much went.
    */
-  static async clearBucket(bucket, bucketName, { confirmed, prefix = '', log = console.log, every = 500 }) {
+  static async clearBucket(bucket, bucketName, { confirmed, prefix = '', log = console.log, every = 500, keepReports = false }) {
     if (!confirmed) {
       log('Nothing deleted.');
       return null;
@@ -817,6 +819,7 @@ export class FillLauncherCommand {
     if (bucket.pace) bucket.pace.onSlowDown = (waitMs, allowed) => log(`the bucket asked to slow down: waiting ${waitMs / 1000} s, then ${allowed} at once`);
     const removed = await bucket.deleteEverything({
       prefix,
+      keep: keepReports ? (key) => key.startsWith(`${prefix}${FillJob.FOLDER}`) : () => false,
       onProgress: (done, total) => { if (done % every === 0 || done === total) log(`deleted ${done} of ${total}`); },
     });
     log(`deleted ${removed.objects} object version(s), ${(removed.bytes / 1e9).toFixed(2)} GB, from ${where}`);
@@ -914,7 +917,7 @@ export class FillLauncherCommand {
       if (options.clearBucket) {
         // With --folder, only that folder; else the whole bucket.
         const clearPrefix = options.folder ? prefix : '';
-        await FillLauncherCommand.clearBucket(bucket, bucketName, { prefix: clearPrefix, confirmed: options.yes || (prompt.interactive && await prompt.confirm(`Delete everything in ${clearPrefix || `bucket ${bucketName}`}, every version, for good?`)) });
+        await FillLauncherCommand.clearBucket(bucket, bucketName, { prefix: clearPrefix, keepReports: options.keepReports, confirmed: options.yes || (prompt.interactive && await prompt.confirm(`Delete everything in ${clearPrefix || `bucket ${bucketName}`}, every version, for good?`)) });
         return;
       }
       // The nodes answering from here, found once: for the partition survey, and left beside the job for its machines (KnownPeers).

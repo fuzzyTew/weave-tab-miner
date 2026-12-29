@@ -13,6 +13,9 @@ on:
       folder:
         description: Only this folder (e.g. test-fills); empty for the whole bucket
         default: test-fills
+      keep_reports:
+        description: Keep fill jobs' reports (fill-jobs/), which teach the offer ranking hosts' real speeds (yes or no)
+        default: 'yes'
 
 concurrency:
   group: test-fill
@@ -40,4 +43,5 @@ jobs:
       - name: Clear
         env:
           FOLDER: ${{ inputs.folder }}
-        run: node apps/node/fill-launcher.mjs ${WEAVE_STORE:+--store "$WEAVE_STORE"} ${WEAVE_ADDRESS:+--address "$WEAVE_ADDRESS"} ${FOLDER:+--folder "$FOLDER"} --clear-bucket --yes
+          KEEP_REPORTS: ${{ inputs.keep_reports }}
+        run: node apps/node/fill-launcher.mjs ${WEAVE_STORE:+--store "$WEAVE_STORE"} ${WEAVE_ADDRESS:+--address "$WEAVE_ADDRESS"} ${FOLDER:+--folder "$FOLDER"} --clear-bucket $([ "$KEEP_REPORTS" = yes ] && echo --keep-reports) --yes

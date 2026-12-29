@@ -281,8 +281,8 @@ export class S3Client {
    * `pace` (S3Pace) lets fewer go at once and waits, as it does for every request.
    * `onProgress(done, total)` after each delete. Answers { objects, bytes } removed.
    */
-  async deleteEverything({ prefix = '', concurrency = 16, onProgress = () => {} } = {}) {
-    const versions = await this.listVersions({ prefix });
+  async deleteEverything({ prefix = '', concurrency = 16, onProgress = () => {}, keep = () => false } = {}) {
+    const versions = (await this.listVersions({ prefix })).filter((version) => !keep(version.key)); // `keep(key)`: true leaves that key
     const queue = [...versions];
     let done = 0;
     await Promise.all(Array.from({ length: Math.min(concurrency, queue.length) }, async () => {
