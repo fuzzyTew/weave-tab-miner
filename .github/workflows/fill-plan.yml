@@ -1,0 +1,55 @@
+name: Fill cost plan
+
+# What filling an amount by a deadline would cost on the Vast.ai offers listed now, from what
+# earlier fills in the folder measured (FillCostPlan). Rents nothing and spends nothing.
+on:
+  workflow_dispatch:
+    inputs:
+      terabytes:
+        description: Terabytes to fill
+        default: '100'
+      days:
+        description: Deadlines in days, comma-separated
+        default: '1,3,7,14'
+      folder:
+        description: Folder whose fill reports teach the hosts' speeds
+        default: test-fills
+      min_cores:
+        description: Fewest cores an offer may have
+        default: '8'
+      min_mbps:
+        description: Least advertised Mbps up and down
+        default: '500'
+      max_dollars_per_hour:
+        description: Dearest offer an hour
+        default: '0.3'
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      WEAVE_LAUNCHER_PASSPHRASE: ${{ secrets.WEAVE_LAUNCHER_PASSPHRASE }}
+      VAST_API_KEY: ${{ secrets.VAST_API_KEY }}
+      AWS_ACCESS_KEY_ID: ${{ secrets.WEAVE_BUCKET_KEY_ID }}
+      AWS_SECRET_ACCESS_KEY: ${{ secrets.WEAVE_BUCKET_KEY }}
+      WEAVE_S3_ENDPOINT: ${{ secrets.WEAVE_S3_ENDPOINT }}
+      WEAVE_STORE: ${{ secrets.WEAVE_STORE }}
+      WEAVE_ADDRESS: ${{ secrets.WEAVE_ADDRESS }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Plan
+        env:
+          TERABYTES: ${{ inputs.terabytes }}
+          DAYS: ${{ inputs.days }}
+          FOLDER: ${{ inputs.folder }}
+          MIN_CORES: ${{ inputs.min_cores }}
+          MIN_MBPS: ${{ inputs.min_mbps }}
+          MAX_DPH: ${{ inputs.max_dollars_per_hour }}
+        run: |
+          node apps/node/fill-launcher.mjs ${WEAVE_STORE:+--store "$WEAVE_STORE"} ${WEAVE_ADDRESS:+--address "$WEAVE_ADDRESS"} \
+            ${FOLDER:+--folder "$FOLDER"} --hosts vast --plan-tb "$TERABYTES" --plan-days "$DAYS" \
+            --min-cores "$MIN_CORES" --min-mbps "$MIN_MBPS" --max-dollars-per-hour "$MAX_DPH"
