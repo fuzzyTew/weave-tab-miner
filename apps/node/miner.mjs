@@ -57,8 +57,9 @@
 // order as the store keeps them); without it, read times are measured as mining goes.
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
-import { availableParallelism, homedir, hostname } from 'node:os';
+import { homedir, hostname } from 'node:os';
 import { HostMemory } from './host-memory.mjs';
+import { HostCpu } from './host-cpu.mjs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Bytes } from '../../src/core/bytes.js';
@@ -196,9 +197,22 @@ class ServerMiner {
       const nativeBinary = options.nativeEntropy === 'auto' ? NativeEntropyHost.DEFAULT_BINARY : options.nativeEntropy;
       const useNative = options.fillOnly && options.nativeEntropy !== 'off' && NativeEntropyHost.available(nativeBinary);
       const host = NodeRandomxPool.create({ threads: useNative ? 1 : options.packThreads });
-      const nativeThreads = useNative ? NativeEntropyHost.threadsFor(options.packThreads, availableParallelism()) : null;
+      // Native threads: under a CPU quota (HostCpu), auto starts a thread per visible core and measures whether asking the
+      // quota's number at once or the visible number packs faster (NativeEntropyHost.tuneParallelism), keeping the faster;
+      // without one, a thread a core (twice as many gained ~2%, Dec 10). A number or multiple is taken as given.
+      const cpu = HostCpu.shared;
+      const underQuota = options.packThreads === 'auto' && cpu.usable() < cpu.visible();
+      const nativeThreads = useNative ? NativeEntropyHost.threadsFor(options.packThreads, cpu.visible()) : null;
+      const startNative = async () => {
+        const native = await NativeEntropyHost.start({ binary: nativeBinary, threads: nativeThreads, cacheEntries: NodeRandomxPool.autoEntropyCache(1, 2 * 2 ** 30 + NativeEntropyHost.FULL_MEMORY_BYTES), log: (line) => console.log(line) });
+        if (underQuota) {
+          this.packThreadTuning = { cores: cpu.summary(), ...await native.tuneParallelism([cpu.usable(), cpu.visible()]) };
+          console.log(`packing ${this.packThreadTuning.chosen} at once on ${cpu.summary()}: entropies a second by number at once ${JSON.stringify(this.packThreadTuning.perSecond)}`);
+        }
+        return native;
+      };
       this.randomxHost = useNative
-        ? new EntropyHostWithFallback({ threads: nativeThreads, start: () => NativeEntropyHost.start({ binary: nativeBinary, threads: nativeThreads, cacheEntries: NodeRandomxPool.autoEntropyCache(1, 2 * 2 ** 30 + NativeEntropyHost.FULL_MEMORY_BYTES), log: (line) => console.log(line) }), fallback: () => NodeRandomxPool.create({ threads: options.packThreads }), log: (line) => console.log(line) })
+        ? new EntropyHostWithFallback({ threads: underQuota ? cpu.usable() : nativeThreads, start: startNative, fallback: () => NodeRandomxPool.create({ threads: options.packThreads }), log: (line) => console.log(line) })
         : host;
       console.log(useNative ? `packing with native RandomX from ${nativeBinary} (${NodeRandomxPool.machineSummary()})` : `packing in ${host.parallelism} RandomX thread(s) (${NodeRandomxPool.machineSummary()})`);
       this.packingNatively = useNative;
@@ -427,7 +441,7 @@ class ServerMiner {
     // Packs still taking parts complete now, so their chunks are readable before the fill reports them.
     await this.store?.flush();
     await this.weaveHoles?.save().catch((error) => console.error(`warn: holes not saved: ${error.message}`));
-    this.fillSummary = { instance: process.env.CONTAINER_ID ?? null, chunks: held, steadyChunksPerSecond: this.lastHeld && this.lastHeld.at > this.firstHeld.at ? (this.lastHeld.chunks - this.firstHeld.chunks) / ((this.lastHeld.at - this.firstHeld.at) / 1000) : null, seconds: (performance.now() - started) / 1000, packSeconds: this.packSeconds ?? 0, packPhases: this.packPhases ?? null, footprintsAtOnce: this.footprintsAtOnce ?? null, packingsPerFootprint: this.gateway.packingAffinity.addressesPerFootprint, randomFraction, partition: this.partitionNumber, code: process.env.WEAVE_CODE_REVISION ?? null, packThreads: this.randomxHost?.parallelism ?? null, packer: this.randomxHost?.host?.mode ? `native, ${this.randomxHost.host.mode}` : 'WebAssembly', peakFetchBytesPerSecond: this.peakFetchBytesPerSecond ?? null, machine: NodeRandomxPool.machineSummary(), fetchConcurrency: `${fetchConcurrency}, ended at ${this.fetchPacer.concurrency}`, saveConcurrency: this.saveConcurrency ?? null, fetchPacing: this.fetchPacer.fixed ? null : this.fetchPacer.history.map(({ concurrency, servedPerSecond, crowded }) => `${concurrency}${crowded ? '!' : ''}:${servedPerSecond ?? '-'}`).join(' '), fetchWaits: this.fetchWaits?.() ?? null, sources: this.gateway.chunkSources.summary(), entropies: this.entropySummary?.() ?? null };
+    this.fillSummary = { instance: process.env.CONTAINER_ID ?? null, chunks: held, steadyChunksPerSecond: this.lastHeld && this.lastHeld.at > this.firstHeld.at ? (this.lastHeld.chunks - this.firstHeld.chunks) / ((this.lastHeld.at - this.firstHeld.at) / 1000) : null, seconds: (performance.now() - started) / 1000, packSeconds: this.packSeconds ?? 0, packPhases: this.packPhases ?? null, footprintsAtOnce: this.footprintsAtOnce ?? null, packingsPerFootprint: this.gateway.packingAffinity.addressesPerFootprint, randomFraction, partition: this.partitionNumber, code: process.env.WEAVE_CODE_REVISION ?? null, packThreads: this.randomxHost?.parallelism ?? null, packThreadTuning: this.packThreadTuning ?? null, packer: this.randomxHost?.host?.mode ? `native, ${this.randomxHost.host.mode}` : 'WebAssembly', peakFetchBytesPerSecond: this.peakFetchBytesPerSecond ?? null, machine: NodeRandomxPool.machineSummary(), fetchConcurrency: `${fetchConcurrency}, ended at ${this.fetchPacer.concurrency}`, saveConcurrency: this.saveConcurrency ?? null, fetchPacing: this.fetchPacer.fixed ? null : this.fetchPacer.history.map(({ concurrency, servedPerSecond, crowded }) => `${concurrency}${crowded ? '!' : ''}:${servedPerSecond ?? '-'}`).join(' '), fetchWaits: this.fetchWaits?.() ?? null, sources: this.gateway.chunkSources.summary(), entropies: this.entropySummary?.() ?? null };
   }
 
   /**

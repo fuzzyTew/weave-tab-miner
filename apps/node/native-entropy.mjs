@@ -42,6 +42,7 @@ export class NativeEntropyHost {
    * thread past the cores can still help); a bare number is that many.
    */
   static threadsFor(option, cores) {
+    // `cores` may be HostCpu.usable() (a quota's share) or the visible cores, as the caller decides.
     const multiple = /^(\d+(?:\.\d+)?)x$/.exec(String(option));
     const threads = option === 'auto' ? cores : multiple ? Math.round(Number(multiple[1]) * cores) : Number(option);
     if (!(Number.isInteger(threads) && threads >= 1)) throw new Error(`--pack-threads is auto, a multiple of the cores such as 1.5x, or a number, not ${option}`);
@@ -69,6 +70,38 @@ export class NativeEntropyHost {
         }
       });
     });
+  }
+
+  /**
+   * Measures which number of entropies in flight makes them fastest, among `candidates`,
+   * and keeps the best as `parallelism` (how many the packer asks for at once; threads with
+   * nothing asked stay idle). Each candidate is timed twice, in the order A B B A so a
+   * steady drift (a dataset settling into memory, a neighbour's load) falls on both alike,
+   * on `perRound` entropies of fresh random keys, after a warm-up. Only the slice of each
+   * entropy a chunk would need crosses the pipe, as in packing. Answers
+   * { chosen, perSecond: { candidate: entropies a second } } for reports. A quota-limited
+   * container (10.7 of 64 cores, Dec 29) is where this matters: whether threads past the
+   * quota help is measured on the machine, not assumed.
+   */
+  async tuneParallelism(candidates, { perRound = 2 * Math.max(...candidates), random = (bytes) => crypto.getRandomValues(new Uint8Array(bytes)) } = {}) {
+    const timeRound = async (inFlight) => {
+      let next = 0;
+      const startedAt = performance.now();
+      await Promise.all(Array.from({ length: inFlight }, async () => {
+        while (next++ < perRound) await this.entropySlices(random(32), [0], 8);
+      }));
+      return perRound / ((performance.now() - startedAt) / 1000);
+    };
+    const distinct = [...new Set(candidates)];
+    if (distinct.length < 2) return { chosen: distinct[0], perSecond: {} };
+    await timeRound(Math.max(...distinct)); // warm-up: JIT, first pages of the dataset
+    const order = [...distinct, ...[...distinct].reverse()];
+    const rates = new Map(distinct.map((candidate) => [candidate, []]));
+    for (const candidate of order) rates.get(candidate).push(await timeRound(candidate));
+    const perSecond = Object.fromEntries([...rates].map(([candidate, measured]) => [candidate, Math.round(measured.reduce((sum, rate) => sum + rate, 0) / measured.length)]));
+    const chosen = distinct.reduce((best, candidate) => (perSecond[candidate] > perSecond[best] ? candidate : best));
+    this.parallelism = chosen;
+    return { chosen, perSecond };
   }
 
   /** The whole lines in a piece of the process's error output (a line can end in a later piece). */

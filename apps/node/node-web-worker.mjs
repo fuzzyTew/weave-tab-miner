@@ -1,8 +1,8 @@
 // apps/node/node-web-worker.mjs — runs the library's Web Worker modules (src/mining/workers/)
 // in Node worker threads, so the Node miner computes off its main thread as the page does.
 import { Worker } from 'node:worker_threads';
-import { availableParallelism } from 'node:os';
 import { HostMemory } from './host-memory.mjs';
+import { HostCpu } from './host-cpu.mjs';
 import { RandomxWorkerHost } from '../../src/mining/randomx.js';
 import { RandomxHostPool } from '../../src/mining/randomx-host-pool.js';
 
@@ -65,11 +65,11 @@ export class NodeRandomxPool {
 
   /** What 'auto' sees, for logs and reports: cores, and free of total memory. */
   static machineSummary() {
-    return `${availableParallelism()} cores, ${(HostMemory.shared.free() / 2 ** 30).toFixed(1)} of ${(HostMemory.shared.total() / 2 ** 30).toFixed(1)} GiB free`;
+    return `${HostCpu.shared.summary()}, ${(HostMemory.shared.free() / 2 ** 30).toFixed(1)} of ${(HostMemory.shared.total() / 2 ** 30).toFixed(1)} GiB free`;
   }
 
   static autoThreads(reserveBytes) {
-    return RandomxHostPool.threadsFor({ cores: availableParallelism(), memoryBytes: HostMemory.shared.free(), bytesPerThread: NodeRandomxPool.BYTES_PER_THREAD, reserveBytes });
+    return RandomxHostPool.threadsFor({ cores: HostCpu.shared.usable(), memoryBytes: HostMemory.shared.free(), bytesPerThread: NodeRandomxPool.BYTES_PER_THREAD, reserveBytes });
   }
 
 }
