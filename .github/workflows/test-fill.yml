@@ -53,6 +53,9 @@ on:
       explore:
         description: Rent only a host no fill has measured yet, to learn the market (yes or no)
         default: 'no'
+      shared_cores:
+        description: Machines sold as a share of a bigger one (a CPU quota) — any, only or none
+        default: any
       upload_bench:
         description: Before filling, measure uploads at these numbers at once (e.g. 8,32,96; empty skips)
         default: ''
@@ -110,6 +113,7 @@ jobs:
           PACKINGS_PER_FOOTPRINT: ${{ inputs.packings_per_footprint }}
           FOOTPRINTS_AT_ONCE: ${{ inputs.footprints_at_once }}
           EXPLORE: ${{ inputs.explore }}
+          SHARED_CORES: ${{ inputs.shared_cores }}
         run: |
           # With a launcher-only account the store and address come from it; given as secrets otherwise.
           node apps/node/fill-launcher.mjs ${WEAVE_STORE:+--store "$WEAVE_STORE"} ${WEAVE_ADDRESS:+--address "$WEAVE_ADDRESS"} \
@@ -117,7 +121,7 @@ jobs:
             ${PARTITION:+--partition "$PARTITION"} ${FOLDER:+--folder "$FOLDER"} \
             ${SAVE_CONCURRENCY:+--save-concurrency "$SAVE_CONCURRENCY"} ${UPLOAD_BENCH:+--upload-bench "$UPLOAD_BENCH"} \
             ${FETCH_CONCURRENCY:+--fetch-concurrency "$FETCH_CONCURRENCY"} ${PACK_THREADS:+--pack-threads "$PACK_THREADS"} \
-            ${PACKINGS_PER_FOOTPRINT:+--packings-per-footprint "$PACKINGS_PER_FOOTPRINT"} ${FOOTPRINTS_AT_ONCE:+--footprints-at-once "$FOOTPRINTS_AT_ONCE"} $([ "$EXPLORE" = yes ] && echo --explore) 2>&1 | tee fill-launch.log
+            ${PACKINGS_PER_FOOTPRINT:+--packings-per-footprint "$PACKINGS_PER_FOOTPRINT"} ${FOOTPRINTS_AT_ONCE:+--footprints-at-once "$FOOTPRINTS_AT_ONCE"} $([ "$EXPLORE" = yes ] && echo --explore) ${SHARED_CORES:+--shared-cores "$SHARED_CORES"} 2>&1 | tee fill-launch.log
           exit "${PIPESTATUS[0]}"
 
       - name: Keep the launcher's output

@@ -113,8 +113,8 @@ export class VastHosts {
    * destroying itself after. check() destroys a machine Vast.ai says will never run;
    * stopAll() destroys whatever is left.
    */
-  constructor({ client, offerFilter, model = null, image = 'node:22', diskGb = 16, log = console.log, exploreOnly = false }) {
-    Object.assign(this, { client, offerFilter, model, image, diskGb, log, exploreOnly });
+  constructor({ client, offerFilter, model = null, image = 'node:22', diskGb = 16, log = console.log, exploreOnly = false, sharedCores = 'any' }) {
+    Object.assign(this, { client, offerFilter, model, image, diskGb, log, exploreOnly, sharedCores });
     this.machines = []; // { offer, instanceId, gone }
     this.chosen = null;
   }
@@ -144,10 +144,13 @@ export class VastHosts {
     const all = await this.client.searchOffers(this.offerFilter);
     const affordable = maxDollars === null ? all : all.filter((offer) => offer.dph_total * maxHours <= maxDollars / plan.machines);
     // --explore: only hosts no fill has measured, to learn more of the market (the ranking alone kept renting one known cheap machine).
-    const found = this.exploreOnly && this.model ? affordable.filter((offer) => !this.model.measured.has(`host:${offer.host_id}`)) : affordable;
+    const unmeasured = this.exploreOnly && this.model ? affordable.filter((offer) => !this.model.measured.has(`host:${offer.host_id}`)) : affordable;
+    // --shared-cores: "only" machines sold as a share of a bigger one (effective cores under the machine's: a CPU quota), "none" whole ones.
+    const shared = (offer) => offer.cpu_cores > 0 && offer.cpu_cores_effective < offer.cpu_cores - 0.5;
+    const found = this.sharedCores === 'only' ? unmeasured.filter(shared) : this.sharedCores === 'none' ? unmeasured.filter((offer) => !shared(offer)) : unmeasured;
     const offers = this.model ? this.model.ranked(found, plan.chunksPerMachine) : found.sort((left, right) => left.dph_total - right.dph_total);
     this.chosen = offers.slice(0, plan.machines);
-    if (this.chosen.length < plan.machines) throw new Error(`only ${this.chosen.length} offers match${affordable.length < all.length ? ` within $${maxDollars} for ${maxHours} h (${all.length - affordable.length} dearer left out)` : ''}${found.length < affordable.length ? ` on hosts not yet measured (${affordable.length - found.length} measured left out)` : ''}, for ${plan.machines} machines: loosen the filters`);
+    if (this.chosen.length < plan.machines) throw new Error(`only ${this.chosen.length} offers match${affordable.length < all.length ? ` within $${maxDollars} for ${maxHours} h (${all.length - affordable.length} dearer left out)` : ''}${unmeasured.length < affordable.length ? ` on hosts not yet measured (${affordable.length - unmeasured.length} measured left out)` : ''}${found.length < unmeasured.length ? ` with shared cores ${this.sharedCores}` : ''}, for ${plan.machines} machines: loosen the filters`);
     const dollarsPerHour = this.chosen.reduce((total, offer) => total + offer.dph_total, 0);
     const lines = this.chosen.map((offer) => `offer ${offer.id}: $${offer.dph_total.toFixed(3)}/h, ${offer.cpu_cores_effective ?? '?'} cores, ${offer.cpu_ram ? `${(offer.cpu_ram / 1000).toFixed(0)} GB, ` : ''}${offer.inet_up ?? '?'}/${offer.inet_down ?? '?'} Mbps up/down, ${offer.geolocation ?? '?'}${this.model ? `; ${this.model.describe(offer, plan.chunksPerMachine)}` : ''}`);
     return { lines, dollarsPerHour, dollarsCap: dollarsPerHour * maxHours };
@@ -641,7 +644,7 @@ export class LauncherAccount {
 
 export class FillLauncherCommand {
   /** The command line: options as in the file's header, keys from the environment. */
-  static DEFAULTS = { store: null, address: null, partition: null, machines: '1', chunks: '4000', maxDollars: '2', maxHours: '2', maxDollarsPerHour: '0.3', minCores: '8', minMbps: '500', ref: 'main', repo: 'https://github.com/fuzzyTew/weave-tab-miner', runBuffer: '2', dryRun: false, yes: false, hosts: null, akashMaxUaktPerBlock: '1000', showPassphrase: false, fetchConcurrency: 'auto', saveConcurrency: 'auto', uploadBench: null, packThreads: 'auto', packingsPerFootprint: 'auto', footprintsAtOnce: 'auto', downloadCap: null, makeLauncherAccount: false, clearBucket: false, keepReports: false, planTb: null, planDays: '1,3,7', explore: false, folder: null };
+  static DEFAULTS = { store: null, address: null, partition: null, machines: '1', chunks: '4000', maxDollars: '2', maxHours: '2', maxDollarsPerHour: '0.3', minCores: '8', minMbps: '500', ref: 'main', repo: 'https://github.com/fuzzyTew/weave-tab-miner', runBuffer: '2', dryRun: false, yes: false, hosts: null, akashMaxUaktPerBlock: '1000', showPassphrase: false, fetchConcurrency: 'auto', saveConcurrency: 'auto', uploadBench: null, packThreads: 'auto', packingsPerFootprint: 'auto', footprintsAtOnce: 'auto', downloadCap: null, makeLauncherAccount: false, clearBucket: false, keepReports: false, planTb: null, planDays: '1,3,7', explore: false, sharedCores: 'any', folder: null };
 
   /** What the command asks for when it is not given: [option or environment name, question, default, secret]. */
   static QUESTIONS = [
@@ -874,7 +877,7 @@ export class FillLauncherCommand {
 
   /** The hosts `options.hosts` names, set up from the options. */
   static hostsFor(options, env, model = null) {
-    if (options.hosts === 'vast') return new VastHosts({ client: new VastClient({ apiKey: env.VAST_API_KEY }), offerFilter: FillLauncherCommand.offerFilter(options), model, exploreOnly: options.explore });
+    if (options.hosts === 'vast') return new VastHosts({ client: new VastClient({ apiKey: env.VAST_API_KEY }), offerFilter: FillLauncherCommand.offerFilter(options), model, exploreOnly: options.explore, sharedCores: options.sharedCores });
     if (options.hosts === 'akash') return new AkashHosts({ path: join(tmpdir(), 'weave-fill-akash.yaml'), cpu: Number(options.minCores), maxUaktPerBlock: Number(options.akashMaxUaktPerBlock), writeFile });
     throw new Error(`unknown hosts ${options.hosts}: vast or akash`);
   }
