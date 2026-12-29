@@ -222,6 +222,7 @@ limited to this one bucket. 4000 chunks is about 1 GB, inside B2's free 10 GB.
 | Dec 29, 18:01 | 8 cores (Oregon, 4.5 Gbps), --explore | 115 | 98 s | steady 95 chunks/s (24 MiB/s), $0.052/h; packing-bound on 7 threads |
 | Dec 29, 18:05 | 16 cores (Türkiye), --explore | 100 | 42 s | steady 156 chunks/s (39 MiB/s), $0.056/h, $0.40/TB |
 | Dec 29, 18:10 | 10.7 cores (Quebec), --explore | 116 | 78 s | steady 87 chunks/s (22 MiB/s), $0.056/h; packed on 64 threads though 10.7 cores were its share |
+| Dec 29, 20:21 | 10.2 of 64 cores by quota (Quebec), packer tuned on the machine | 138 | 95 s | 11 at once made 53 entropies a second, 64 at once 19: kept 11; steady 77 chunks/s |
 
 The Dec 9 Korea machine measured its own uploads to B2 first (`--upload-bench 4,16,64`: 8 MiB
 objects): 10.0 MiB/s with 4 at once (2.8 MiB/s each), 19.4 with 16, 19.0 with 64. So from
@@ -384,6 +385,16 @@ that. At $0.41–0.57/TB and a three-day fill, the block estimate is $126–139 
 nodes answer many machines at once is still unmeasured, and would change as use changes.
 A Quebec machine packed on 64 threads though its share was 10.7 cores: packing threads
 should follow the container's CPU quota as HostMemory follows its memory limit.
+
+**Threads under a CPU quota (Dec 29, later).** HostCpu reads the container's quota (cgroup
+v2 cpu.max, v1 cfs_quota_us over cfs_period_us). Under one, the packer starts a thread per
+visible core and times asking the quota's number at once against every visible core, in
+the order A B B A on fresh keys, keeping the faster. On the Quebec share (10.2 of 64 cores)
+11 at once made 53 entropies a second and 64 at once 19, nearly three times slower, as
+CFS throttling (the kernel pausing a group that used its quota) and threads competing for
+cache would lead one to expect. Without a quota a thread a core stays (two a core gained
+~2%, Dec 10). Machines sold as whole-core shares ("10 of 20") were pinned cores, seen as
+cores, with no quota.
 
 The "waste" in fetching is mostly encoding, not racing: a chunk comes as base64 in JSON,
 4/3 of its bytes (1,348 MiB fetched for 1,000 MiB of chunks is 1.35×); duplicate races
