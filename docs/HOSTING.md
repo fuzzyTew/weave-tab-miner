@@ -214,6 +214,14 @@ limited to this one bucket. 4000 chunks is about 1 GB, inside B2's free 10 GB.
 | Dec 22, 07:52 | 10 cores (Korea), 12,000 chunks, pacer's best from the last 12 windows | 352 | 86 s | steady 87 chunks/s; the pacer ranged 64–168 at once; three nodes served 1,080–7,348 each |
 | Dec 22, 23:10 | 10 cores (Korea), 12,000 chunks, unknown holders' packing probed once | 253 | 107 s | steady 69 chunks/s; eleven nodes served ~330–2,090 each (was three or four); chunk2 asks averaged ~28 in flight though the pacer allowed 60–145; gateway /chunk asks 599 of 674 failed |
 | Dec 23, 14:51 | 12 cores (Korea), 12,000 chunks, fetch waits reported | 368 | 100 s | steady 45 chunks/s (11 MiB/s); 96 positions in flight on average, never idle below the pacer, never held by packing or saving; each served chunk spent 2.7 s being asked though a /chunk2 ask's headers came in 0.54 s: the bodies shared about 11 MiB/s, the host's real download |
+| Dec 29, 17:08 | 10 cores (Korea), 8,000 chunks | 214 | 86 s | steady 46 chunks/s (11 MiB/s), $0.041/h |
+| Dec 29, 17:15 | 20 cores (Korea) | 124 | 75 s | steady 100 chunks/s (25 MiB/s), $0.042/h |
+| Dec 29, 17:20–17:32 | 10 cores (Korea), one machine three times | 145–148 | 73–79 s | steady 69–75 chunks/s (17–19 MiB/s), $0.040/h: the ranking kept renting this known cheap machine |
+| Dec 29, 17:51 | 12 cores (Vietnam), --explore | 138 | 106 s | steady 73 chunks/s (18 MiB/s), $0.054/h |
+| Dec 29, 17:56 | 8 cores (Germany), --explore | 91 | 63 s | steady 134 chunks/s (34 MiB/s), $0.051/h, $0.42/TB |
+| Dec 29, 18:01 | 8 cores (Oregon, 4.5 Gbps), --explore | 115 | 98 s | steady 95 chunks/s (24 MiB/s), $0.052/h; packing-bound on 7 threads |
+| Dec 29, 18:05 | 16 cores (Türkiye), --explore | 100 | 42 s | steady 156 chunks/s (39 MiB/s), $0.056/h, $0.40/TB |
+| Dec 29, 18:10 | 10.7 cores (Quebec), --explore | 116 | 78 s | steady 87 chunks/s (22 MiB/s), $0.056/h; packed on 64 threads though 10.7 cores were its share |
 
 The Dec 9 Korea machine measured its own uploads to B2 first (`--upload-bench 4,16,64`: 8 MiB
 objects): 10.0 MiB/s with 4 at once (2.8 MiB/s each), 19.4 with 16, 19.0 with 64. So from
@@ -353,6 +361,29 @@ fill is the measured machine time. Not measured: whether the partition's ~37 hol
 60–100 TB to many machines within days (each Korean or French host drew 11–32 MiB/s from
 4–11 of them), a later difficulty change, and the light node that turns a solution into a
 block.
+
+**Filling cost from the market (Dec 29).** `FillCostPlan` and the Fill cost plan workflow
+(rents nothing) take the Vast.ai offers listed now, each machine once, at the rates fills
+measured on their host or country (else the advertised guess), cheapest per TB first,
+until together they meet a deadline; a second total has every unmeasured machine give half
+its guess. Clearing test fills had been erasing the fill reports the ranking learns from;
+it now keeps them, and `--explore` with a shorter `max_hours` rents only hosts not yet
+measured, at dearer hourly prices within the $0.05 cap. Ten fills measured 11–39 MiB/s
+(Korea 11–25, Vietnam 18, Oregon 24, Germany 34, Türkiye 39). Machine cost for 112 TB,
+from 359 offers:
+
+| deadline | machines | machine cost (expected … if unmeasured give half) | from each of 37 holders |
+|---|---|---|---|
+| 1 day | 32–44 | $57–77 ($0.51–0.69/TB) | 34 MiB/s |
+| 3 days | 10–14 | $46–64 ($0.41–0.57/TB) | 11 MiB/s |
+| 7 days | 4–7 | $42–57 ($0.38–0.51/TB) | 5 MiB/s |
+
+One node served one machine about 21 MiB/s (Dec 21), answering slower when asked more, so
+a one-day fill likely asks more of the holders than they give; three days asks about half
+that. At $0.41–0.57/TB and a three-day fill, the block estimate is $126–139 at 95%. How
+nodes answer many machines at once is still unmeasured, and would change as use changes.
+A Quebec machine packed on 64 threads though its share was 10.7 cores: packing threads
+should follow the container's CPU quota as HostMemory follows its memory limit.
 
 The "waste" in fetching is mostly encoding, not racing: a chunk comes as base64 in JSON,
 4/3 of its bytes (1,348 MiB fetched for 1,000 MiB of chunks is 1.35×); duplicate races
