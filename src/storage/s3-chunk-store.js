@@ -211,6 +211,7 @@ export class S3ChunkStore extends BucketedChunkStore {
     this.finishingPacks.add(finishing);
     finishing.catch((error) => {
       this.log(`pack ${pack.id} of ${address} could not be completed: ${error.message}`);
+      this.droppedPacks = (this.droppedPacks ?? 0) + 1; // its chunks are filled again later, but a run watching this stops (RunWatch)
       // A provider's cap refuses every later write too: kept, so the next save throws it and the fill stops
       // (Dec 21: parts went on uploading while each pack's completion was refused, and the fill hung for ten minutes).
       if (error.capExceeded) this.capError ??= error;
