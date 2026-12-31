@@ -12,6 +12,7 @@ import { VastClient } from './vast-client.mjs';
 import { FillThroughputModel } from './fill-throughput.mjs';
 import { FillCostPlan } from './fill-cost-plan.mjs';
 import { MinePlan } from './mine-plan.mjs';
+import { FillMeasurements } from './fill-measurements.mjs';
 import { SystemCertificates } from './system-certificates.mjs';
 import { TerminalPrompt } from './terminal-prompt.mjs';
 import { CommandLine } from './command-line.mjs';
@@ -871,7 +872,9 @@ export class FillLauncherCommand {
       const offer = report?.instance !== undefined && report?.instance !== null ? machinesByJob.get(key.replace(/reports\/slice-\d+\.json$/, ''))?.get(String(report.instance)) : undefined;
       return report && offer ? { ...report, offer } : report;
     }));
-    return reports.filter(Boolean);
+    // Plus what fills measured before, kept at the bucket's top where the folder's lifecycle rule cannot reach (FillMeasurements).
+    const kept = await new FillMeasurements({ bucket }).load();
+    return [...kept, ...reports.filter(Boolean)];
   }
 
   static parse(argv) {
@@ -1000,6 +1003,9 @@ export class FillLauncherCommand {
       const reports = await launcher.run(offered);
       console.log(JSON.stringify(reports, null, 2));
       await FillLauncherCommand.fetchNetworkLogs(bucket, reports);
+      const withOffers = await FillLauncherCommand.earlierReports(bucket, prefix, 50).then((all) => all.filter((report) => !report.id && report.instance !== undefined && reports.some((done) => done?.instance === report.instance)));
+      const added = await new FillMeasurements({ bucket, log: console.log }).add(job.jobId, withOffers);
+      if (added) console.log(`kept ${added} measurement(s) in ${FillMeasurements.KEY}, for later offer ranking`);
       if (options.uploadBench) await FillLauncherCommand.printUploadBenches(bucket, job);
     } catch (error) {
       console.error(`error: ${error.message}`);
