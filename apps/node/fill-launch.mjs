@@ -12,6 +12,7 @@ import { VastClient } from './vast-client.mjs';
 import { FillThroughputModel } from './fill-throughput.mjs';
 import { FillCostPlan } from './fill-cost-plan.mjs';
 import { MinePlan } from './mine-plan.mjs';
+import { RunWatch } from './run-watch.mjs';
 import { FillMeasurements } from './fill-measurements.mjs';
 import { SystemCertificates } from './system-certificates.mjs';
 import { TerminalPrompt } from './terminal-prompt.mjs';
@@ -345,9 +346,12 @@ export class FillLauncher {
    * printLogs): a bucket refusing writes left one waiting out its hour blind (Dec 8).
    * Every `progressEveryMs` it reads each machine's progress and shows the lines of its log
    * not shown yet (each a small download from the bucket: a minute apart, 60 an hour a machine).
+   * With `watch` (a RunWatch), each reading also feeds it every slice's progress and the
+   * spend so far, and a stop verdict stops every machine (docs/MINING-RUN.md); a machine it
+   * names for replacement is said, and replaced once multi-partition orchestration lands.
    */
-  constructor({ hosts, bucket, job, plan, script, maxDollars, maxHours, pollMs = 15_000, statusEveryMs = 5 * 60_000, progressEveryMs = 60_000, quietLimitMs = 20 * 60_000, stallLimitMs = 10 * 60_000, now = () => Date.now(), sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)), log = console.log }) {
-    Object.assign(this, { hosts, bucket, job, plan, script, maxDollars, maxHours, pollMs, statusEveryMs, progressEveryMs, quietLimitMs, stallLimitMs, now, sleep });
+  constructor({ hosts, bucket, job, plan, script, maxDollars, maxHours, watch = null, pollMs = 15_000, statusEveryMs = 5 * 60_000, progressEveryMs = 60_000, quietLimitMs = 20 * 60_000, stallLimitMs = 10 * 60_000, now = () => Date.now(), sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)), log = console.log }) {
+    Object.assign(this, { hosts, bucket, job, plan, script, maxDollars, maxHours, watch, pollMs, statusEveryMs, progressEveryMs, quietLimitMs, stallLimitMs, now, sleep });
     this.shownLogLines = new Map(); // slice -> log lines already shown
     this.print = log;
     this.meter = null; // a ProgressLine, set by the command when its output is a terminal
@@ -416,6 +420,12 @@ export class FillLauncher {
         if (this.now() - lastProgressAt >= this.progressEveryMs) {
           lastProgressAt = this.now();
           await this.showNewLogLines();
+          const verdict = await this.judge();
+          if (verdict?.stop) {
+            this.log(`stop check: ${verdict.stop}; stopping them all`);
+            await this.hosts.printLogs?.();
+            break;
+          }
           const silentMs = await this.progressSilentMs();
           if (silentMs > this.stallLimitMs) {
             this.log(`no machine has written progress in ${BillingClock.duration(silentMs)}: stopping them all`);
@@ -500,6 +510,27 @@ export class FillLauncher {
       for (const line of tail.filter((candidate) => !shown.has(candidate))) this.print(`  [slice ${slice}] ${line}`);
       this.shownLogLines.set(slice, new Set(tail));
     }
+  }
+
+  /**
+   * Feeds `watch` every slice's progress (not yet reported) and the spend, and answers its
+   * verdict (null without a watch). Each slice's first reading with ask and bucket counts is
+   * shown once, so the counts the checks rest on can be seen.
+   */
+  async judge() {
+    if (!this.watch) return null;
+    for (const [slice, entry] of await this.readProgress()) {
+      if (this.reports.has(slice)) continue;
+      this.watch.observeMachine(slice, entry);
+      if (entry.asks && !this.shownCounts?.has(slice)) {
+        (this.shownCounts ??= new Set()).add(slice);
+        this.log(`slice ${slice} counts: asks ${entry.asks.served} served, ${entry.asks.failed} failed; bucket ${entry.bucket?.requests} requests, ${entry.bucket?.slowDowns} slowed down, ${entry.bucket?.droppedPacks} packs dropped`);
+      }
+    }
+    if (this.clock.dollarsPerHour !== null) this.watch.observeSpend(this.clock.dollarsPerHour * this.clock.elapsedMs / 3_600_000);
+    const verdict = this.watch.verdict();
+    for (const { id, reason } of verdict.replace) this.log(`stop check: slice ${id} should be replaced (${reason}); replacing lands with multi-partition orchestration, so it fills on`);
+    return verdict;
   }
 
   /** Whether any slice has a report or a progress file yet (remembered once seen, so it is read until then only). */
@@ -648,7 +679,7 @@ export class LauncherAccount {
 
 export class FillLauncherCommand {
   /** The command line: options as in the file's header, keys from the environment. */
-  static DEFAULTS = { store: null, address: null, partition: null, machines: '1', chunks: '4000', maxDollars: '2', maxHours: '2', maxDollarsPerHour: '0.3', minCores: '8', minMbps: '500', ref: 'main', repo: 'https://github.com/fuzzyTew/weave-tab-miner', runBuffer: '2', dryRun: false, yes: false, hosts: null, akashMaxUaktPerBlock: '1000', showPassphrase: false, fetchConcurrency: 'auto', saveConcurrency: 'auto', uploadBench: null, packThreads: 'auto', packingsPerFootprint: 'auto', footprintsAtOnce: 'auto', downloadCap: null, makeLauncherAccount: false, clearBucket: false, keepReports: false, planTb: null, planDays: '1,3,7', minePlan: false, confidence: 0.95, explore: false, sharedCores: 'any', folder: null };
+  static DEFAULTS = { store: null, address: null, partition: null, machines: '1', chunks: '4000', maxDollars: '2', maxHours: '2', maxDollarsPerHour: '0.3', minCores: '8', minMbps: '500', ref: 'main', repo: 'https://github.com/fuzzyTew/weave-tab-miner', runBuffer: '2', dryRun: false, yes: false, hosts: null, akashMaxUaktPerBlock: '1000', showPassphrase: false, fetchConcurrency: 'auto', saveConcurrency: 'auto', uploadBench: null, packThreads: 'auto', packingsPerFootprint: 'auto', footprintsAtOnce: 'auto', downloadCap: null, makeLauncherAccount: false, clearBucket: false, keepReports: false, planTb: null, planDays: '1,3,7', minePlan: false, confidence: 0.95, watch: true, explore: false, sharedCores: 'any', folder: null };
 
   /** What the command asks for when it is not given: [option or environment name, question, default, secret]. */
   static QUESTIONS = [
@@ -985,6 +1016,8 @@ export class FillLauncherCommand {
       // The bucket must take writes before anything is rented: a full storage cap or a read-only key would only show on the machine.
       await FillLauncherCommand.checkWritable(bucket, prefix);
       const offered = await hosts.offer(plan, Number(options.maxHours), { maxDollars: Number(options.maxDollars) });
+      // The stop checks (RunWatch), planned at the rate the model expects of the machines chosen and the money cap.
+      if (options.watch && hosts.chosen?.length) launcher.watch = new RunWatch({ plan: { chunksPerSecond: hosts.chosen.reduce((sum, offer) => sum + model.estimateFor(offer).expected, 0), dollars: Number(options.maxDollars) } });
       for (const line of offered.lines) console.log(`  ${line}`);
       if (offered.dollarsCap !== null) console.log(`at most $${offered.dollarsCap.toFixed(2)} ($${offered.dollarsPerHour.toFixed(3)}/h for ${options.maxHours} h); cap $${options.maxDollars}.`);
       if (options.dryRun) {

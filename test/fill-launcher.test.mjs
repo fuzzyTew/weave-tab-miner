@@ -3,6 +3,7 @@
 // their reports, destroys a machine Vast.ai says will never run and the rest at the time cap; the
 // script keeps keys out of the command line; AkashHosts writes one deployment for every machine. Run: node test/fill-launcher.test.mjs
 import { FillThroughputModel } from '../apps/node/fill-throughput.mjs';
+import { RunWatch } from '../apps/node/run-watch.mjs';
 import { AkashHosts, FillLauncher, FillLauncherCommand, FillMachineScript, FillPlan, LauncherAccount, VastHosts } from '../apps/node/fill-launch.mjs';
 import { AccountBackup } from '../src/group/account-backup.js';
 import { FillJob } from '../src/storage/fill-job.js';
@@ -45,7 +46,16 @@ class StandInVast {
       this.instances.delete(id); // it destroys itself after its report
       return null;
     }
+    if (kind === 'slow') {
+      // It writes progress each look (20 chunks a second at the test's minute polls) with ask and bucket counts, and never finishes.
+      const chunks = machine.looks * 20 * 60;
+      this.bucket.objects.set(`weave/fill-jobs/job1/reports/slice-${machine.index}.progress.json`, new TextEncoder().encode(JSON.stringify({ chunks, at: this.now(), asks: { served: chunks, failed: 0 }, bucket: { requests: machine.looks, slowDowns: 0, droppedPacks: 0 } })));
+    }
     return { actual_status: 'running' };
+  }
+
+  async instanceLogs() {
+    return 'stand-in log';
   }
 
   async destroy(id) {
@@ -60,6 +70,7 @@ class FillLauncherTest extends TestCase {
     const client = new StandInVast({ prices, behaviour, bucket });
     let clock = 0;
     const hosts = new VastHosts({ client, offerFilter: {}, log: () => {} });
+    client.now = () => clock;
     const launcher = new FillLauncher({
       hosts, bucket, job: new FillJob({ prefix: 'weave/', jobId: 'job1' }), plan: new FillPlan({ machines, chunksPerMachine: 4000, partition: 62 }), script: 'fill', maxDollars, maxHours, pollMs: 60_000,
       now: () => clock, sleep: async (ms) => { clock += ms; }, log: () => {},
@@ -93,6 +104,16 @@ class FillLauncherTest extends TestCase {
     this.report('the job records which offer each machine is', recorded.machines.length === 3 && recorded.machines.map((machine) => machine.offer.id).join() === '101,102,100' && recorded.machines.every((machine) => machine.instanceId !== undefined), JSON.stringify(recorded.machines[0]));
     this.report('a report in the bucket counts its slice; the time cap ends the wait for the rest', reports.length === 1 && reports[0].slice === 0 && reports[0].chunks === 4000);
     // A machine that fails says why, and with every machine ended the launcher stops waiting.
+    // With a RunWatch, a machine under 30 chunks/s is named for replacement after its grace, and a stop verdict stops every machine early.
+    const watched = FillLauncherTest.launcher({ prices: [0.04], behaviour: () => 'slow', machines: 1, maxDollars: 5, maxHours: 3 });
+    const watchLines = [];
+    watched.launcher.print = (line) => watchLines.push(line);
+    watched.launcher.watch = new RunWatch({ plan: { chunksPerSecond: 100, dollars: 5 }, now: () => watched.launcher.now() });
+    await watched.launcher.run(await watched.hosts.offer(new FillPlan({ machines: 1, chunksPerMachine: 4000, partition: 62 }), 3));
+    const watchStopLine = watchLines.find((line) => /stop check: all machines together/.test(line));
+    this.report('a watched run names a slow machine for replacement and stops on the together check, well before its hour limit', watchLines.some((line) => /slice 0 should be replaced/.test(line)) && Boolean(watchStopLine) && watched.launcher.clock.elapsedMs < 3 * 3_600_000 && watched.client.instances.size === 0, watchStopLine ?? watchLines.slice(-3).join(' | '));
+    this.report('it shows the ask and bucket counts once', watchLines.filter((line) => /slice 0 counts: asks/.test(line)).length === 1);
+
     const failing = FillLauncherTest.launcher({ prices: [0.6], behaviour: () => 'fail', machines: 1, maxDollars: 2, maxHours: 1 });
     const failLines = [];
     failing.launcher.print = (line) => failLines.push(line);
