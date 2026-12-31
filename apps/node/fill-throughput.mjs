@@ -31,17 +31,22 @@ export class FillThroughputModel {
   /**
    * A model from fill reports (the bucket's fill-jobs/*\/reports): packing per thread from
    * those that say how many threads packed (chunks ÷ packing seconds ÷ threads, the best
-   * seen), and the sources' rate from the highest fetch rate reported. Anything no report
-   * says keeps its default.
+   * seen), and the sources' rate (the guess for a machine nothing measured) from the median
+   * steady fill rate reported, or the highest fetch rate where no report has a steady rate.
+   * The highest peak had stood for every unmeasured machine: a moment's best on one host,
+   * it made a plan expect about 51 MiB/s of machines that measure 15–25 (Dec 31). Anything
+   * no report says keeps its default.
    */
   static fromReports(reports, defaults = {}) {
     const model = new FillThroughputModel(defaults);
     const perThread = reports.filter((report) => report.packThreads && report.packSeconds > 0 && report.chunks > 0)
       .map((report) => report.chunks / report.packSeconds / report.packThreads);
     if (perThread.length) model.packChunksPerThreadSecond = Math.max(...perThread);
+    const steady = reports.map((report) => report.steadyChunksPerSecond).filter((rate) => rate > 0).sort((left, right) => left - right);
     const peaks = reports.map((report) => report.peakFetchBytesPerSecond).filter((rate) => rate > 0);
-    if (peaks.length) model.sourceBytesPerSecond = Math.max(...peaks);
-    model.calibratedFrom = { packing: perThread.length, sources: peaks.length };
+    if (steady.length) model.sourceBytesPerSecond = steady[Math.floor((steady.length - 1) / 2)] * FillThroughputModel.CHUNK_BYTES;
+    else if (peaks.length) model.sourceBytesPerSecond = Math.max(...peaks);
+    model.calibratedFrom = { packing: perThread.length, sources: steady.length || peaks.length };
     for (const report of reports) model.observe(report);
     return model;
   }

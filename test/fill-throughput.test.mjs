@@ -47,6 +47,9 @@ class FillThroughputTest extends TestCase {
     const report = { chunks: 4000, seconds: 50 };
     learning.observe(report);
     this.report('a report without its machine teaches nothing per host', learning.measured.size === 2);
+    // The guess for a machine nothing measured is the median steady rate, not one host's best moment.
+    const median = FillThroughputModel.fromReports([60, 80, 100].map((steadyChunksPerSecond, index) => ({ offer: { host_id: index }, chunks: 8000, seconds: 120, steadyChunksPerSecond, peakFetchBytesPerSecond: 60 * 2 ** 20 })));
+    this.report('unmeasured machines are guessed at the median steady rate, not the highest peak', median.sourceBytesPerSecond === 80 * FillThroughputModel.CHUNK_BYTES, `${median.sourceBytesPerSecond / 2 ** 20} MiB/s`);
     this.finish();
   }
 }
