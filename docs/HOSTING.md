@@ -223,6 +223,7 @@ limited to this one bucket. 4000 chunks is about 1 GB, inside B2's free 10 GB.
 | Dec 29, 18:05 | 16 cores (Türkiye), --explore | 100 | 42 s | steady 156 chunks/s (39 MiB/s), $0.056/h, $0.40/TB |
 | Dec 29, 18:10 | 10.7 cores (Quebec), --explore | 116 | 78 s | steady 87 chunks/s (22 MiB/s), $0.056/h; packed on 64 threads though 10.7 cores were its share |
 | Dec 29, 20:21 | 10.2 of 64 cores by quota (Quebec), packer tuned on the machine | 138 | 95 s | 11 at once made 53 entropies a second, 64 at once 19: kept 11; steady 77 chunks/s |
+| Dec 31, 02:39 | 12 cores (Missouri), 8,000 chunks, $0.035/h | 116 | 34 s | steady 79 chunks/s (20 MiB/s); the first measurement kept in fill-measurements.json |
 
 The Dec 9 Korea machine measured its own uploads to B2 first (`--upload-bench 4,16,64`: 8 MiB
 objects): 10.0 MiB/s with 4 at once (2.8 MiB/s each), 19.4 with 16, 19.0 with 64. So from
@@ -395,6 +396,15 @@ CFS throttling (the kernel pausing a group that used its quota) and threads comp
 cache would lead one to expect. Without a quota a thread a core stays (two a core gained
 ~2%, Dec 10). Machines sold as whole-core shares ("10 of 20") were pinned cores, seen as
 cores, with no quota.
+
+**Measurements kept, and the mining run's sheet (Dec 31).** The Dec 29 host measurements were
+gone two days later: test-fills has a lifecycle rule, and fill reports lived in it. Each
+fill's measured facts now also go to fill-measurements.json at the bucket's top
+(FillMeasurements), which the offer ranking and plans read. The Fill cost plan workflow now
+prints the mining run's approval sheet (MinePlan) from live blocks: at height 2,073,602
+(weave 394 TB, a block every 135 s), with no hosts measured, the cheapest run held 17
+partitions for $186 expected and 12 for $257 if unmeasured machines give half (3-day fill,
+95%). Those totals rest on guessed machine rates; they fall as fills measure hosts again.
 
 The "waste" in fetching is mostly encoding, not racing: a chunk comes as base64 in JSON,
 4/3 of its bytes (1,348 MiB fetched for 1,000 MiB of chunks is 1.35×); duplicate races
