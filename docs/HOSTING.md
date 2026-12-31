@@ -224,6 +224,10 @@ limited to this one bucket. 4000 chunks is about 1 GB, inside B2's free 10 GB.
 | Dec 29, 18:10 | 10.7 cores (Quebec), --explore | 116 | 78 s | steady 87 chunks/s (22 MiB/s), $0.056/h; packed on 64 threads though 10.7 cores were its share |
 | Dec 29, 20:21 | 10.2 of 64 cores by quota (Quebec), packer tuned on the machine | 138 | 95 s | 11 at once made 53 entropies a second, 64 at once 19: kept 11; steady 77 chunks/s |
 | Dec 31, 02:39 | 12 cores (Missouri), 8,000 chunks, $0.035/h | 116 | 34 s | steady 79 chunks/s (20 MiB/s); the first measurement kept in fill-measurements.json |
+| Dec 31, 17:51 | 12 cores (Korea), 8 GB, --explore, RunWatch on | 212 | 88 s | 9.4 MiB/s; the watch read live ask and bucket counts (10 bucket requests at 1 min, none slowed) |
+| Dec 31, 18:01 | 24 cores (Korea), --explore | 121 | 84 s | steady 101 chunks/s (25 MiB/s), $0.042/h |
+| Dec 31, 18:07 | 10.7 of 64 cores by quota (Quebec), --explore | 137 | 89 s | steady 81 chunks/s (20 MiB/s), $0.056/h; packed 11 at once |
+| Dec 31, 18:13 | 16 cores (UK), --explore | 124 | 28 s | steady 72 chunks/s (18 MiB/s), $0.049/h |
 
 The Dec 9 Korea machine measured its own uploads to B2 first (`--upload-bench 4,16,64`: 8 MiB
 objects): 10.0 MiB/s with 4 at once (2.8 MiB/s each), 19.4 with 16, 19.0 with 64. So from
@@ -405,6 +409,15 @@ prints the mining run's approval sheet (MinePlan) from live blocks: at height 2,
 (weave 394 TB, a block every 135 s), with no hosts measured, the cheapest run held 17
 partitions for $186 expected and 12 for $257 if unmeasured machines give half (3-day fill,
 95%). Those totals rest on guessed machine rates; they fall as fills measure hosts again.
+
+Later that day the launcher began feeding RunWatch each progress reading (on by default):
+a stop verdict stops every machine, and a machine named for replacement is said until
+multi-partition orchestration can replace it; a live fill showed the ask and bucket counts
+arriving. Five hosts were measured again (15–25 MiB/s steady). The plan had guessed every
+unmeasured machine at the highest fetch peak any report showed, about 51 MiB/s; it now
+guesses the median steady rate (20 MiB/s). The sheet then rested 77–100% on measurements,
+and its expected and pessimistic totals met: 18 partitions (65 TB), $146 with a 3-day fill
+or $166 with a 7-day one, at 95% (height 2,074,042, a block every 146 s).
 
 The "waste" in fetching is mostly encoding, not racing: a chunk comes as base64 in JSON,
 4/3 of its bytes (1,348 MiB fetched for 1,000 MiB of chunks is 1.35×); duplicate races
