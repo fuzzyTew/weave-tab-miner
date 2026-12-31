@@ -1,6 +1,6 @@
 name: Fill cost plan
 
-# What filling an amount by a deadline would cost on the Vast.ai offers listed now, from what
+# The mining run's approval sheet (MinePlan) and what filling an amount by a deadline would cost on the Vast.ai offers listed now, from what
 # earlier fills in the folder measured (FillCostPlan). Rents nothing and spends nothing.
 on:
   workflow_dispatch:
@@ -23,6 +23,12 @@ on:
       max_dollars_per_hour:
         description: Dearest offer an hour
         default: '0.3'
+      mine_plan:
+        description: Also print the cheapest mining run's approval sheet for each deadline (yes or no)
+        default: 'yes'
+      confidence:
+        description: How likely a block within the mining window (0.95 = 95%)
+        default: '0.95'
 
 jobs:
   plan:
@@ -49,7 +55,9 @@ jobs:
           MIN_CORES: ${{ inputs.min_cores }}
           MIN_MBPS: ${{ inputs.min_mbps }}
           MAX_DPH: ${{ inputs.max_dollars_per_hour }}
+          MINE_PLAN: ${{ inputs.mine_plan }}
+          CONFIDENCE: ${{ inputs.confidence }}
         run: |
           node apps/node/fill-launcher.mjs ${WEAVE_STORE:+--store "$WEAVE_STORE"} ${WEAVE_ADDRESS:+--address "$WEAVE_ADDRESS"} \
             ${FOLDER:+--folder "$FOLDER"} --hosts vast --plan-tb "$TERABYTES" --plan-days "$DAYS" \
-            --min-cores "$MIN_CORES" --min-mbps "$MIN_MBPS" --max-dollars-per-hour "$MAX_DPH"
+            --min-cores "$MIN_CORES" --min-mbps "$MIN_MBPS" --max-dollars-per-hour "$MAX_DPH" $([ "$MINE_PLAN" = yes ] && echo --mine-plan) --confidence "$CONFIDENCE"

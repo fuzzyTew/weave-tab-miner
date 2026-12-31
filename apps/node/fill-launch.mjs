@@ -11,6 +11,7 @@ import { SourceHoldings } from '../../src/network/source-holdings.js';
 import { VastClient } from './vast-client.mjs';
 import { FillThroughputModel } from './fill-throughput.mjs';
 import { FillCostPlan } from './fill-cost-plan.mjs';
+import { MinePlan } from './mine-plan.mjs';
 import { SystemCertificates } from './system-certificates.mjs';
 import { TerminalPrompt } from './terminal-prompt.mjs';
 import { CommandLine } from './command-line.mjs';
@@ -646,7 +647,7 @@ export class LauncherAccount {
 
 export class FillLauncherCommand {
   /** The command line: options as in the file's header, keys from the environment. */
-  static DEFAULTS = { store: null, address: null, partition: null, machines: '1', chunks: '4000', maxDollars: '2', maxHours: '2', maxDollarsPerHour: '0.3', minCores: '8', minMbps: '500', ref: 'main', repo: 'https://github.com/fuzzyTew/weave-tab-miner', runBuffer: '2', dryRun: false, yes: false, hosts: null, akashMaxUaktPerBlock: '1000', showPassphrase: false, fetchConcurrency: 'auto', saveConcurrency: 'auto', uploadBench: null, packThreads: 'auto', packingsPerFootprint: 'auto', footprintsAtOnce: 'auto', downloadCap: null, makeLauncherAccount: false, clearBucket: false, keepReports: false, planTb: null, planDays: '1,3,7', explore: false, sharedCores: 'any', folder: null };
+  static DEFAULTS = { store: null, address: null, partition: null, machines: '1', chunks: '4000', maxDollars: '2', maxHours: '2', maxDollarsPerHour: '0.3', minCores: '8', minMbps: '500', ref: 'main', repo: 'https://github.com/fuzzyTew/weave-tab-miner', runBuffer: '2', dryRun: false, yes: false, hosts: null, akashMaxUaktPerBlock: '1000', showPassphrase: false, fetchConcurrency: 'auto', saveConcurrency: 'auto', uploadBench: null, packThreads: 'auto', packingsPerFootprint: 'auto', footprintsAtOnce: 'auto', downloadCap: null, makeLauncherAccount: false, clearBucket: false, keepReports: false, planTb: null, planDays: '1,3,7', minePlan: false, confidence: 0.95, explore: false, sharedCores: 'any', folder: null };
 
   /** What the command asks for when it is not given: [option or environment name, question, default, secret]. */
   static QUESTIONS = [
@@ -936,6 +937,16 @@ export class FillLauncherCommand {
         const offers = await FillLauncherCommand.hostsFor(options, env, model).client.searchOffers({ ...FillLauncherCommand.offerFilter(options), limit: 1000 });
         for (const days of options.planDays.split(',').map(Number)) {
           for (const line of new FillCostPlan({ model, targetBytes: Number(options.planTb) * 1e12, deadlineHours: days * 24 }).describe(offers)) console.log(line);
+        }
+        if (options.minePlan) {
+          // --mine-plan: the approval sheet of the cheapest mining run, from live blocks, for each fill deadline, expected and pessimistic.
+          const network = await MinePlan.networkFrom(new ArweaveGateway());
+          for (const fillDays of options.planDays.split(',').map(Number)) {
+            for (const pessimistic of [false, true]) {
+              console.log(`\nmining run, fill within ${fillDays} days, ${pessimistic ? 'if unmeasured machines give half' : 'expected'}, ${Number(options.confidence) * 100}% confidence:`);
+              for (const line of new MinePlan({ network, offers, model, fillDays, pessimistic, confidence: Number(options.confidence) }).sheet()) console.log(`  ${line}`);
+            }
+          }
         }
         return;
       }
