@@ -67,3 +67,28 @@ Always:
 - B2 storage under the account's cap minus 5% (B2 refuses writes past it).
 - Every machine has its own hour limit; the launcher's total dollar limit is set before
   renting and cannot be raised while running.
+
+## Reading from B2 while mining (Dec 31)
+
+What the miner already does, and why it suits B2:
+- **Reads by value** (RecallScheduler, docs/SLOW-STORAGE-MINING.md): each step's range 1
+  in every held partition, and range 2 only when it lands in held data (about 100× the value
+  for twice the reading); the most kept value per second of cost first; a step's reads
+  dropped when a block arrives. Value decays only as blocks come (about every 2 minutes),
+  so a B2 read's latency of tenths of a second costs well under 1% of a step's value.
+- **Stays within free egress** (ReadBudget.freeEgressRate: 3× stored a month, billed by
+  byte-hours); the plan reads about 2.3×, so the budget is headroom, not a limit. If it
+  ever binds, the least valuable reads go first.
+- **Transactions are free** on pay-as-you-go B2 (classes A–C since May 2026), so the
+  number of requests costs nothing; only B2's request rate (about 500 a second an account,
+  measured before) and latency limit them.
+
+The open choice, layout: fills write packs in entropy order (one bucket across every
+sector), so a recall range's 10 consecutive chunks sit in 10 packs.
+- **Read packs as they are**: 10 ranged reads a range. 18 partitions at about 1.05 ranges
+  a step is about 190 requests a second: under the account's rate, free, no extra pass.
+- **Compact first** (bucket-compact): runs of 64 consecutive chunks, one ranged read a
+  range (about 20 a second). Costs one read of everything (1× stored egress, inside the
+  free 3× if spread over the month) and a rewrite (free), and days of a machine.
+Measure ranged-read rate and latency on packs from the mining machine's region before
+choosing; reading packs as they are is the default if the rate holds.
