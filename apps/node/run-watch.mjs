@@ -84,6 +84,12 @@ export class RunWatch {
     if (progress.bucket?.droppedPacks > 0) this.stopReason ??= `machine ${id} dropped ${progress.bucket.droppedPacks} pack(s)`;
   }
 
+  /** Forgets machine `id` (its slice now has a new machine), so the next reports for it start afresh. */
+  forget(id) {
+    this.machines.delete(id);
+    this.replaced.delete(id);
+  }
+
   observeSpend(dollars) {
     this.dollars = dollars;
   }
@@ -124,9 +130,9 @@ export class RunWatch {
     const replace = [];
     let together = 0;
     for (const [id, machine] of this.machines) {
-      if (this.replaced.has(id)) continue;
       const steady = RunWatch.steadyChunksPerSecond(machine);
-      together += steady ?? 0;
+      together += steady ?? 0; // a machine named for replacement still fills until it is replaced (forget)
+      if (this.replaced.has(id)) continue;
       let reason = null;
       if (at - machine.last.at >= this.checks.silentMs) reason = `no report for ${Math.round((at - machine.last.at) / RunWatch.MINUTE)} min`;
       else if (machine.firstHeldAt !== null && at - machine.firstHeldAt >= this.checks.machineGraceMs && steady !== null && steady < this.checks.machineSteadyFloor) reason = `steady ${steady.toFixed(0)} chunks/s, under ${this.checks.machineSteadyFloor}, ${this.checks.machineGraceMs / RunWatch.MINUTE} min after its first batch`;
