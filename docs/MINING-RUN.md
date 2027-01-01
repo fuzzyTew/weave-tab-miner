@@ -43,7 +43,10 @@ machine and rents the next offer; "stop" ends the run, destroys every machine, a
 
 Fill:
 - A machine's steady rate under 30 chunks/s ten minutes after its first batch: replace
-  (its host is then measured, so the ranking passes over it).
+  (its host is then measured, so the ranking passes over it). Built (Jan 1): the next best
+  offer on another host is rented within the per-machine share of the money cap, the slice's
+  claim is freed so the new machine takes it (skipping what is already saved), and the old
+  machine destroyed; with no spare it keeps filling.
 - All machines together under half the planned rate for 30 minutes: stop and report;
   the holders or the market are not what the plan assumed.
 - Chunk asks failing (4xx and timeouts) over 30% for 15 minutes: stop; holders may be

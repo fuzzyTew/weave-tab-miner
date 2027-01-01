@@ -228,6 +228,7 @@ limited to this one bucket. 4000 chunks is about 1 GB, inside B2's free 10 GB.
 | Dec 31, 18:01 | 24 cores (Korea), --explore | 121 | 84 s | steady 101 chunks/s (25 MiB/s), $0.042/h |
 | Dec 31, 18:07 | 10.7 of 64 cores by quota (Quebec), --explore | 137 | 89 s | steady 81 chunks/s (20 MiB/s), $0.056/h; packed 11 at once |
 | Dec 31, 18:13 | 16 cores (UK), --explore | 124 | 28 s | steady 72 chunks/s (18 MiB/s), $0.049/h |
+| Jan 1, 09:33 | 10 cores (Korea), --explore, with replacement built | 139 | 75 s | steady 80 chunks/s (20 MiB/s), $0.040/h; nothing to replace in a short fill; the report read after the machine ended |
 
 The Dec 9 Korea machine measured its own uploads to B2 first (`--upload-bench 4,16,64`: 8 MiB
 objects): 10.0 MiB/s with 4 at once (2.8 MiB/s each), 19.4 with 16, 19.0 with 64. So from
