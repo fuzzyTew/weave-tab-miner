@@ -14,7 +14,7 @@ class StandInVast {
   /** Vast.ai's calls in memory: offers at `prices`; each instance as `behaviour(index)` says: 'report' (writes its slice's report, then destroys itself), 'crash', or 'hang'. */
   constructor({ prices, behaviour, bucket }) {
     Object.assign(this, { behaviour, bucket });
-    this.offers = prices.map((price, index) => ({ id: 100 + index, dph_total: price, cpu_cores_effective: 16, inet_up: 1000, inet_down: 1000 }));
+    this.offers = prices.map((price, index) => ({ id: 100 + index, host_id: 700 + index, dph_total: price, cpu_cores_effective: 16, inet_up: 1000, inet_down: 1000 }));
     this.instances = new Map();
     this.destroyed = [];
   }
@@ -24,8 +24,9 @@ class StandInVast {
   }
 
   async createInstance(offerId, { onstart }) {
-    const id = 9000 + this.instances.size;
-    this.instances.set(id, { onstart, looks: 0, index: this.instances.size });
+    this.created = (this.created ?? 0) + 1; // ids and indexes never reused, as Vast's are not
+    const id = 8999 + this.created;
+    this.instances.set(id, { onstart, looks: 0, index: this.created - 1 });
     return id;
   }
 
@@ -42,14 +43,16 @@ class StandInVast {
       return null;
     }
     if (kind === 'report' && machine.looks >= 2) {
-      this.bucket.objects.set(`weave/fill-jobs/job1/reports/slice-${machine.index}.json`, new TextEncoder().encode(JSON.stringify({ chunks: 4000, seconds: 600, packSeconds: 400, mebibytesPerSecond: 1.7 })));
+      // Its slice: its index, or the first slice whose claim was removed (a replacement claims the freed slice).
+      const slice = this.freedSlices?.length ? this.freedSlices.shift() : machine.index;
+      this.bucket.objects.set(`weave/fill-jobs/job1/reports/slice-${slice}.json`, new TextEncoder().encode(JSON.stringify({ chunks: 4000, seconds: 600, packSeconds: 400, mebibytesPerSecond: 1.7 })));
       this.instances.delete(id); // it destroys itself after its report
       return null;
     }
     if (kind === 'slow') {
       // It writes progress each look (20 chunks a second at the test's minute polls) with ask and bucket counts, and never finishes.
       const chunks = machine.looks * 20 * 60;
-      this.bucket.objects.set(`weave/fill-jobs/job1/reports/slice-${machine.index}.progress.json`, new TextEncoder().encode(JSON.stringify({ chunks, at: this.now(), asks: { served: chunks, failed: 0 }, bucket: { requests: machine.looks, slowDowns: 0, droppedPacks: 0 } })));
+      this.bucket.objects.set(`weave/fill-jobs/job1/reports/slice-${machine.index}.progress.json`, new TextEncoder().encode(JSON.stringify({ instance: id, chunks, at: this.now(), asks: { served: chunks, failed: 0 }, bucket: { requests: machine.looks, slowDowns: 0, droppedPacks: 0 } })));
     }
     return { actual_status: 'running' };
   }
@@ -66,7 +69,11 @@ class StandInVast {
 
 class FillLauncherTest extends TestCase {
   static launcher({ prices, behaviour, machines, maxDollars = 5, maxHours = 1 }) {
-    const bucket = { objects: new Map(), get: async (key) => bucket.objects.get(key) ?? null, put: async (key, bytes) => bucket.objects.set(key, bytes) };
+    const bucket = { objects: new Map(), get: async (key) => bucket.objects.get(key) ?? null, put: async (key, bytes) => bucket.objects.set(key, bytes), delete: async (key) => {
+      bucket.objects.delete(key);
+      const freed = /claims\/slice-(\d+)\.json$/.exec(key);
+      if (freed) (client.freedSlices ??= []).push(Number(freed[1]));
+    } };
     const client = new StandInVast({ prices, behaviour, bucket });
     let clock = 0;
     const hosts = new VastHosts({ client, offerFilter: {}, log: () => {} });
@@ -104,15 +111,24 @@ class FillLauncherTest extends TestCase {
     this.report('the job records which offer each machine is', recorded.machines.length === 3 && recorded.machines.map((machine) => machine.offer.id).join() === '101,102,100' && recorded.machines.every((machine) => machine.instanceId !== undefined), JSON.stringify(recorded.machines[0]));
     this.report('a report in the bucket counts its slice; the time cap ends the wait for the rest', reports.length === 1 && reports[0].slice === 0 && reports[0].chunks === 4000);
     // A machine that fails says why, and with every machine ended the launcher stops waiting.
-    // With a RunWatch, a machine under 30 chunks/s is named for replacement after its grace, and a stop verdict stops every machine early.
+    // With a RunWatch, a machine under 30 chunks/s after its grace is replaced: destroyed, its claim removed, the next
+    // offer on another host rented; the replacement (here one that finishes) completes the slice.
+    const replacing = FillLauncherTest.launcher({ prices: [0.04, 0.045], behaviour: (index) => (index === 0 ? 'slow' : 'report'), machines: 1, maxDollars: 5, maxHours: 3 });
+    const replaceLines = [];
+    replacing.launcher.print = (line) => replaceLines.push(line);
+    replacing.launcher.watch = new RunWatch({ plan: { chunksPerSecond: 100, dollars: 5 }, now: () => replacing.launcher.now() });
+    await replacing.launcher.run(await replacing.hosts.offer(new FillPlan({ machines: 1, chunksPerMachine: 4000, partition: 62 }), 3, { maxDollars: 5 }));
+    this.report('a slow machine is replaced by the next offer on another host, which finishes the slice', replaceLines.some((line) => /replaced slice 0's machine 9000/.test(line)) && replaceLines.some((line) => /rented offer 101 as instance 9001, replacing 9000/.test(line)) && replacing.client.destroyed.includes(9000) && replacing.launcher.reports.has(0), replaceLines.slice(-4).join(' | '));
+    this.report('it shows the ask and bucket counts once', replaceLines.filter((line) => /slice 0 counts: asks/.test(line)).length === 1);
+
+    // With no spare offer, the slow machine fills on, and the together check stops the run well before its hour limit.
     const watched = FillLauncherTest.launcher({ prices: [0.04], behaviour: () => 'slow', machines: 1, maxDollars: 5, maxHours: 3 });
     const watchLines = [];
     watched.launcher.print = (line) => watchLines.push(line);
     watched.launcher.watch = new RunWatch({ plan: { chunksPerSecond: 100, dollars: 5 }, now: () => watched.launcher.now() });
     await watched.launcher.run(await watched.hosts.offer(new FillPlan({ machines: 1, chunksPerMachine: 4000, partition: 62 }), 3));
     const watchStopLine = watchLines.find((line) => /stop check: all machines together/.test(line));
-    this.report('a watched run names a slow machine for replacement and stops on the together check, well before its hour limit', watchLines.some((line) => /slice 0 should be replaced/.test(line)) && Boolean(watchStopLine) && watched.launcher.clock.elapsedMs < 3 * 3_600_000 && watched.client.instances.size === 0, watchStopLine ?? watchLines.slice(-3).join(' | '));
-    this.report('it shows the ask and bucket counts once', watchLines.filter((line) => /slice 0 counts: asks/.test(line)).length === 1);
+    this.report('with no spare, the run stops on the together check before its hour limit', watchLines.some((line) => /no spare offer is left/.test(line)) && Boolean(watchStopLine) && watched.launcher.clock.elapsedMs < 3 * 3_600_000 && watched.client.destroyed.length >= 1, watchStopLine ?? watchLines.slice(-3).join(' | '));
 
     const failing = FillLauncherTest.launcher({ prices: [0.6], behaviour: () => 'fail', machines: 1, maxDollars: 2, maxHours: 1 });
     const failLines = [];

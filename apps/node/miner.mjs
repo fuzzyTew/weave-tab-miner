@@ -461,7 +461,7 @@ class ServerMiner {
     const asks = { served: chunkAsks.reduce((sum, group) => sum + group.requests - group.failed, 0), failed: chunkAsks.reduce((sum, group) => sum + group.failed, 0) };
     const bucketKind = kinds.bucket ?? { requests: 0, statuses: {} };
     const bucketCounts = { requests: bucketKind.requests, slowDowns: (bucketKind.statuses[503] ?? 0) + (bucketKind.statuses[429] ?? 0), droppedPacks: bucket.store.droppedPacks ?? 0 };
-    const progress = { asks, bucket: bucketCounts, chunks: this.heldSoFar ?? 0, fetched: this.fetchProgress?.fetched ?? 0, packSeconds: this.packSeconds ?? 0, skipped: this.skippedChunks ?? 0, lastSkipReason: this.lastSkipReason ?? null, fetchConcurrency: this.fetchPacer?.concurrency ?? null, bytesPerSecond: this.fetchPacer?.bytesPerSecond ?? null, saving: this.saving ?? null, code: process.env.WEAVE_CODE_REVISION ?? null, firstLines: this.timestampedConsole?.first() ?? [], logTail: this.timestampedConsole?.recent() ?? [], at: Date.now() };
+    const progress = { instance: process.env.CONTAINER_ID ?? null, asks, bucket: bucketCounts, chunks: this.heldSoFar ?? 0, fetched: this.fetchProgress?.fetched ?? 0, packSeconds: this.packSeconds ?? 0, skipped: this.skippedChunks ?? 0, lastSkipReason: this.lastSkipReason ?? null, fetchConcurrency: this.fetchPacer?.concurrency ?? null, bytesPerSecond: this.fetchPacer?.bytesPerSecond ?? null, saving: this.saving ?? null, code: process.env.WEAVE_CODE_REVISION ?? null, firstLines: this.timestampedConsole?.first() ?? [], logTail: this.timestampedConsole?.recent() ?? [], at: Date.now() };
     await bucket.store.client.put(this.fillReportKey(bucket, { progress: true }), new TextEncoder().encode(JSON.stringify(progress)));
   }
 

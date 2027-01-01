@@ -155,6 +155,8 @@ export class VastHosts {
     const found = this.sharedCores === 'only' ? unmeasured.filter(shared) : this.sharedCores === 'none' ? unmeasured.filter((offer) => !shared(offer)) : unmeasured;
     const offers = this.model ? this.model.ranked(found, plan.chunksPerMachine) : found.sort((left, right) => left.dph_total - right.dph_total);
     this.chosen = offers.slice(0, plan.machines);
+    this.spares = offers.slice(plan.machines); // the next best, for replacements (replace)
+    this.spareLimitDollarsPerHour = maxDollars === null ? Infinity : maxDollars / plan.machines / maxHours;
     if (this.chosen.length < plan.machines) throw new Error(`only ${this.chosen.length} offers match${affordable.length < all.length ? ` within $${maxDollars} for ${maxHours} h (${all.length - affordable.length} dearer left out)` : ''}${unmeasured.length < affordable.length ? ` on hosts not yet measured (${affordable.length - unmeasured.length} measured left out)` : ''}${found.length < unmeasured.length ? ` with shared cores ${this.sharedCores}` : ''}, for ${plan.machines} machines: loosen the filters`);
     const dollarsPerHour = this.chosen.reduce((total, offer) => total + offer.dph_total, 0);
     const lines = this.chosen.map((offer) => `offer ${offer.id}: $${offer.dph_total.toFixed(3)}/h, ${offer.cpu_cores_effective ?? '?'} cores, ${offer.cpu_ram ? `${(offer.cpu_ram / 1000).toFixed(0)} GB, ` : ''}${offer.inet_up ?? '?'}/${offer.inet_down ?? '?'} Mbps up/down, ${offer.geolocation ?? '?'}${this.model ? `; ${this.model.describe(offer, plan.chunksPerMachine)}` : ''}`);
@@ -206,6 +208,30 @@ export class VastHosts {
       this.log(`instance ${machine.instanceId}: the end of its log:`);
       for (const line of (text ?? '(Vast.ai gave no log)').trim().split('\n').slice(-lines)) this.log(`  [instance ${machine.instanceId}] ${line}`);
     }
+  }
+
+  /**
+   * Replaces the machine `instanceId` (named by a stop check): destroys it and rents the
+   * best spare offer on another host within the per-machine share of the money cap, running
+   * `script`. Answers the new machine, or null when no spare is left.
+   */
+  async replace(instanceId, script) {
+    const usedHosts = new Set(this.machines.map((machine) => machine.offer.host_id));
+    const index = (this.spares ?? []).findIndex((offer) => !usedHosts.has(offer.host_id) && offer.dph_total <= this.spareLimitDollarsPerHour);
+    if (index < 0) return null; // no spare: the machine is kept, slow as it is, rather than losing its slice
+    const [offer] = this.spares.splice(index, 1);
+    const old = this.machines.find((machine) => String(machine.instanceId) === String(instanceId) && !machine.gone);
+    if (old) await this.destroy(old);
+    const newInstanceId = await this.client.createInstance(offer.id, { image: this.image, diskGb: this.diskGb, onstart: script, label: `weave-fill-r${this.machines.length}` });
+    const machine = { offer, instanceId: newInstanceId, gone: false };
+    this.machines.push(machine);
+    this.log(`rented offer ${offer.id} as instance ${newInstanceId}, replacing ${instanceId}`);
+    return machine;
+  }
+
+  /** Dollars an hour of the machines still up. */
+  get liveDollarsPerHour() {
+    return this.machines.filter((machine) => !machine.gone).reduce((sum, machine) => sum + machine.offer.dph_total, 0);
   }
 
   async destroy(machine) {
@@ -304,11 +330,26 @@ export class BillingClock {
   /**
    * Stamps each line of a billed run with the local time, how long it has run, and about
    * what it has cost at `dollarsPerHour` (null when the hosts bill in another currency):
-   * "16:15:02 (up 12m 03s, about $0.04) …". `now` is the clock.
+   * "16:15:02 (up 12m 03s, about $0.04) …". `now` is the clock. When machines are replaced
+   * the rate changes (changeRate), and the spend counts each rate for its own time.
    */
   constructor({ dollarsPerHour = null, now = () => Date.now() } = {}) {
     Object.assign(this, { dollarsPerHour, now });
     this.startedAt = now();
+    this.rateSince = this.startedAt;
+    this.spentBefore = 0; // dollars at earlier rates
+  }
+
+  /** Dollars spent so far, or null when the hosts bill in another currency. */
+  get dollarsSpent() {
+    return this.dollarsPerHour === null ? null : this.spentBefore + this.dollarsPerHour * (this.now() - this.rateSince) / 3_600_000;
+  }
+
+  /** From now on, billed at `dollarsPerHour`. */
+  changeRate(dollarsPerHour) {
+    this.spentBefore = this.dollarsSpent ?? 0;
+    this.rateSince = this.now();
+    this.dollarsPerHour = dollarsPerHour;
   }
 
   /** Milliseconds since the run started. */
@@ -324,7 +365,7 @@ export class BillingClock {
 
   stamp(message) {
     const time = new Date(this.now()).toTimeString().slice(0, 8);
-    const cost = this.dollarsPerHour === null ? '' : `, about $${((this.dollarsPerHour * this.elapsedMs) / 3_600_000).toFixed(2)}`;
+    const cost = this.dollarsPerHour === null ? '' : `, about $${this.dollarsSpent.toFixed(2)}`;
     return `${time} (up ${BillingClock.duration(this.elapsedMs)}${cost}) ${message}`;
   }
 }
@@ -408,6 +449,8 @@ export class FillLauncher {
         await this.sleep(this.pollMs);
         await this.collectReports();
         await this.hosts.check();
+        // A machine writes its report and then ends itself, both possibly since the reports were read: read them once more.
+        if (this.hosts.liveCount === 0) await this.collectReports();
         if (this.hosts.liveCount === 0 && this.reports.size < this.plan.machines) {
           // Every machine ended (each ends itself after its fill), yet slices lack reports: say why, and stop waiting.
           this.log(`every machine has ended with ${this.reports.size} of ${this.plan.machines} slices reported; ${await this.progressSummary()}`);
@@ -520,17 +563,42 @@ export class FillLauncher {
   async judge() {
     if (!this.watch) return null;
     for (const [slice, entry] of await this.readProgress()) {
-      if (this.reports.has(slice)) continue;
+      if (this.reports.has(slice) || this.replacedInstances?.has(String(entry.instance))) continue; // a replaced machine's last progress is not the new one's
       this.watch.observeMachine(slice, entry);
       if (entry.asks && !this.shownCounts?.has(slice)) {
         (this.shownCounts ??= new Set()).add(slice);
         this.log(`slice ${slice} counts: asks ${entry.asks.served} served, ${entry.asks.failed} failed; bucket ${entry.bucket?.requests} requests, ${entry.bucket?.slowDowns} slowed down, ${entry.bucket?.droppedPacks} packs dropped`);
       }
     }
-    if (this.clock.dollarsPerHour !== null) this.watch.observeSpend(this.clock.dollarsPerHour * this.clock.elapsedMs / 3_600_000);
+    if (this.clock.dollarsPerHour !== null) this.watch.observeSpend(this.clock.dollarsSpent);
     const verdict = this.watch.verdict();
-    for (const { id, reason } of verdict.replace) this.log(`stop check: slice ${id} should be replaced (${reason}); replacing lands with multi-partition orchestration, so it fills on`);
+    for (const { id, reason } of verdict.replace) await this.replaceSlice(id, reason);
     return verdict;
+  }
+
+  /**
+   * Replaces slice `slice`'s machine (a stop check named it for `reason`): the hosts destroy
+   * it and rent the next best offer (hosts.replace), its claim is removed so the new machine
+   * claims that slice, and its saved chunks are skipped there (the filler leaves out what the
+   * bucket holds). Hosts that cannot replace (Akash) only say so.
+   */
+  async replaceSlice(slice, reason) {
+    const progress = (await this.readProgress()).get(slice);
+    if (!this.hosts.replace || !progress?.instance) {
+      this.log(`stop check: slice ${slice} should be replaced (${reason}); these hosts cannot replace a machine, so it fills on`);
+      return;
+    }
+    const machine = await this.hosts.replace(progress.instance, this.script);
+    if (!machine) {
+      this.log(`stop check: slice ${slice} should be replaced (${reason}), but no spare offer is left within the cap; it fills on`);
+      return;
+    }
+    this.log(`stop check: replaced slice ${slice}'s machine ${progress.instance} (${reason})`);
+    // The new machine boots for a minute or more, so removing the claim now frees the slice before it looks.
+    await this.bucket.delete(this.job.claimKey(slice)).catch((error) => this.log(`its claim could not be removed (${error.message}); the new machine takes the next free slice`));
+    (this.replacedInstances ??= new Set()).add(String(progress.instance));
+    this.watch.forget(slice);
+    this.clock.changeRate(this.hosts.liveDollarsPerHour);
   }
 
   /** Whether any slice has a report or a progress file yet (remembered once seen, so it is read until then only). */
