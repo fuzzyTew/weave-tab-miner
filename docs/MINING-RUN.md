@@ -95,3 +95,9 @@ sector), so a recall range's 10 consecutive chunks sit in 10 packs.
   free 3× if spread over the month) and a rewrite (free), and days of a machine.
 Measure ranged-read rate and latency on packs from the mining machine's region before
 choosing; reading packs as they are is the default if the rate holds.
+
+- **Write runs directly** (Jan 2, built): fills park chunks on the machine's disk
+  (DiskChunkShelf, --run-buffer-place disk) until their run of 64 is whole, then write it
+  as one object: one ranged read a range, no compaction pass. It needs 16 GiB of disk a
+  machine (asked of Vast with the machine) and a share of at least 65,536 chunks (every
+  real fill's is far more). Mining fills use --run-buffer 16.
