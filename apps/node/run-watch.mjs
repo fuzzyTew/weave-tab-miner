@@ -39,6 +39,8 @@ export class RunWatch {
     Object.assign(this, { plan, checks: { ...RunWatch.CHECKS, ...checks }, now });
     this.machines = new Map(); // id -> { firstAt, firstHeldAt, firstHeldChunks, last, slow: SustainedCondition }
     this.dollars = 0;
+    this.dollarsBySpender = new Map(); // spend reported by each launcher sharing this watch, summed as `dollars`
+    this.pendingReplacements = []; // named but not yet taken by their launcher (takeReplacements)
     this.slowTogether = new SustainedCondition(this.checks.slowTogetherMs);
     this.asksFailing = new SustainedCondition(this.checks.asksFailingMs);
     this.bucketSlowDowns = new SustainedCondition(this.checks.bucketSlowDownMs);
@@ -90,8 +92,17 @@ export class RunWatch {
     this.replaced.delete(id);
   }
 
-  observeSpend(dollars) {
-    this.dollars = dollars;
+  /** The money spent so far by `spender` (a launcher's name; several may share one watch): the total is their sum. */
+  observeSpend(dollars, spender = '') {
+    this.dollarsBySpender.set(spender, dollars);
+    this.dollars = [...this.dollarsBySpender.values()].reduce((sum, each) => sum + each, 0);
+  }
+
+  /** The replacements named so far whose id starts with `prefix`, each given out once. */
+  takeReplacements(prefix = '') {
+    const mine = this.pendingReplacements.filter(({ id }) => String(id).startsWith(prefix));
+    this.pendingReplacements = this.pendingReplacements.filter((entry) => !mine.includes(entry));
+    return mine;
   }
 
   /** Mining's figures: { stepsPerSecond, lateReadShare } over the last minute or so. */
@@ -139,6 +150,7 @@ export class RunWatch {
       if (reason) {
         this.replaced.add(id);
         replace.push({ id, reason });
+        this.pendingReplacements.push({ id, reason });
       }
     }
 
