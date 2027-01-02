@@ -120,6 +120,18 @@ export class VastHosts {
     Object.assign(this, { client, offerFilter, model, image, diskGb, log, exploreOnly, sharedCores });
     this.machines = []; // { offer, instanceId, gone }
     this.chosen = null;
+    this.usedHostIds = new Set(); // hosts rented by this and every child (child), so a replacement goes to a new host
+  }
+
+  /**
+   * Another VastHosts renting `chosen` (some of this one's chosen offers), sharing this
+   * one's client, settings, spare offers and the hosts already used: a mining run fills
+   * several partitions, one FillLauncher each, from one ranking of the offers (MineFill).
+   */
+  child(chosen) {
+    const child = new VastHosts({ client: this.client, offerFilter: this.offerFilter, model: this.model, image: this.image, diskGb: this.diskGb, log: this.log, exploreOnly: this.exploreOnly, sharedCores: this.sharedCores });
+    Object.assign(child, { chosen, spares: this.spares, spareLimitDollarsPerHour: this.spareLimitDollarsPerHour, usedHostIds: this.usedHostIds });
+    return child;
   }
 
   name = 'Vast.ai';
@@ -167,6 +179,7 @@ export class VastHosts {
     for (const [index, offer] of this.chosen.entries()) {
       const instanceId = await this.client.createInstance(offer.id, { image: this.image, diskGb: this.diskGb, onstart: script, label: `weave-fill-${index}` });
       this.machines.push({ offer, instanceId, gone: false });
+      this.usedHostIds.add(offer.host_id);
       this.log(`rented offer ${offer.id} as instance ${instanceId}`);
     }
   }
@@ -216,10 +229,11 @@ export class VastHosts {
    * `script`. Answers the new machine, or null when no spare is left.
    */
   async replace(instanceId, script) {
-    const usedHosts = new Set(this.machines.map((machine) => machine.offer.host_id));
-    const index = (this.spares ?? []).findIndex((offer) => !usedHosts.has(offer.host_id) && offer.dph_total <= this.spareLimitDollarsPerHour);
+    for (const machine of this.machines) this.usedHostIds.add(machine.offer.host_id);
+    const index = (this.spares ?? []).findIndex((offer) => !this.usedHostIds.has(offer.host_id) && offer.dph_total <= this.spareLimitDollarsPerHour);
     if (index < 0) return null; // no spare: the machine is kept, slow as it is, rather than losing its slice
     const [offer] = this.spares.splice(index, 1);
+    this.usedHostIds.add(offer.host_id);
     const old = this.machines.find((machine) => String(machine.instanceId) === String(instanceId) && !machine.gone);
     if (old) await this.destroy(old);
     const newInstanceId = await this.client.createInstance(offer.id, { image: this.image, diskGb: this.diskGb, onstart: script, label: `weave-fill-r${this.machines.length}` });
@@ -389,10 +403,11 @@ export class FillLauncher {
    * not shown yet (each a small download from the bucket: a minute apart, 60 an hour a machine).
    * With `watch` (a RunWatch), each reading also feeds it every slice's progress and the
    * spend so far, and a stop verdict stops every machine (docs/MINING-RUN.md); a machine it
-   * names for replacement is said, and replaced once multi-partition orchestration lands.
+   * names for replacement is replaced (replaceSlice). Several launchers may share one watch
+   * (MineFill), each naming its slices `watchName` + slice so each replaces only its own.
    */
-  constructor({ hosts, bucket, job, plan, script, maxDollars, maxHours, watch = null, pollMs = 15_000, statusEveryMs = 5 * 60_000, progressEveryMs = 60_000, quietLimitMs = 20 * 60_000, stallLimitMs = 10 * 60_000, now = () => Date.now(), sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)), log = console.log }) {
-    Object.assign(this, { hosts, bucket, job, plan, script, maxDollars, maxHours, watch, pollMs, statusEveryMs, progressEveryMs, quietLimitMs, stallLimitMs, now, sleep });
+  constructor({ hosts, bucket, job, plan, script, maxDollars, maxHours, watch = null, watchName = '', pollMs = 15_000, statusEveryMs = 5 * 60_000, progressEveryMs = 60_000, quietLimitMs = 20 * 60_000, stallLimitMs = 10 * 60_000, now = () => Date.now(), sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)), log = console.log }) {
+    Object.assign(this, { hosts, bucket, job, plan, script, maxDollars, maxHours, watch, watchName, pollMs, statusEveryMs, progressEveryMs, quietLimitMs, stallLimitMs, now, sleep });
     this.shownLogLines = new Map(); // slice -> log lines already shown
     this.print = log;
     this.meter = null; // a ProgressLine, set by the command when its output is a terminal
@@ -564,15 +579,15 @@ export class FillLauncher {
     if (!this.watch) return null;
     for (const [slice, entry] of await this.readProgress()) {
       if (this.reports.has(slice) || this.replacedInstances?.has(String(entry.instance))) continue; // a replaced machine's last progress is not the new one's
-      this.watch.observeMachine(slice, entry);
+      this.watch.observeMachine(`${this.watchName}${slice}`, entry);
       if (entry.asks && !this.shownCounts?.has(slice)) {
         (this.shownCounts ??= new Set()).add(slice);
         this.log(`slice ${slice} counts: asks ${entry.asks.served} served, ${entry.asks.failed} failed; bucket ${entry.bucket?.requests} requests, ${entry.bucket?.slowDowns} slowed down, ${entry.bucket?.droppedPacks} packs dropped`);
       }
     }
-    if (this.clock.dollarsPerHour !== null) this.watch.observeSpend(this.clock.dollarsSpent);
+    if (this.clock.dollarsPerHour !== null) this.watch.observeSpend(this.clock.dollarsSpent, this.watchName);
     const verdict = this.watch.verdict();
-    for (const { id, reason } of verdict.replace) await this.replaceSlice(id, reason);
+    for (const { id, reason } of this.watch.takeReplacements(this.watchName)) await this.replaceSlice(Number(id.slice(this.watchName.length)), reason);
     return verdict;
   }
 
@@ -597,7 +612,7 @@ export class FillLauncher {
     // The new machine boots for a minute or more, so removing the claim now frees the slice before it looks.
     await this.bucket.delete(this.job.claimKey(slice)).catch((error) => this.log(`its claim could not be removed (${error.message}); the new machine takes the next free slice`));
     (this.replacedInstances ??= new Set()).add(String(progress.instance));
-    this.watch.forget(slice);
+    this.watch.forget(`${this.watchName}${slice}`);
     this.clock.changeRate(this.hosts.liveDollarsPerHour);
   }
 
