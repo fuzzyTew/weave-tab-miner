@@ -13,9 +13,12 @@ export class RunCollector {
    * Waiting costs memory: runBuckets positions × sectors chunks (64 × 1024 × 256 KiB =
    * 16 GiB for a whole partition), so at most `maxHeldChunks` wait; past that the
    * longest-waiting runs are let go as single chunks (bucket-compact can join them later).
+   * With a `shelf` (put(bytes) → place, take(place) → bytes; DiskChunkShelf on a node) the
+   * waiting chunks' bytes sit on disk and only their places in memory, so a machine with
+   * 16 GiB of disk, not of memory, still writes whole runs.
    */
-  constructor({ runBuckets = 64, maxHeldChunks = 16_384 }) {
-    Object.assign(this, { runBuckets, maxHeldChunks });
+  constructor({ runBuckets = 64, maxHeldChunks = 16_384, shelf = null }) {
+    Object.assign(this, { runBuckets, maxHeldChunks, shelf });
     this.waiting = new Map(); // run number -> Map(bucket -> entry), in the order runs began
     this.heldCount = 0;
   }
@@ -34,8 +37,8 @@ export class RunCollector {
     return Math.floor(bucket / this.runBuckets);
   }
 
-  /** Takes packed entries ([[endOffset, chunk]]); returns those ready to save now. */
-  add(entries) {
+  /** Takes packed entries ([[endOffset, chunk]]); resolves to those ready to save now. */
+  async add(entries) {
     const ready = [];
     for (const entry of entries) {
       const bucket = HeldStorage.bucketNumber(BigInt(entry[0]));
@@ -47,28 +50,30 @@ export class RunCollector {
       if (!this.waiting.has(run)) this.waiting.set(run, new Map());
       const chunks = this.waiting.get(run);
       if (!chunks.has(bucket)) this.heldCount++;
-      chunks.set(bucket, entry);
+      chunks.set(bucket, this.shelf ? [entry[0], await this.shelf.put(entry[1])] : entry);
       if (chunks.size === this.runBuckets) {
-        ready.push(...this.release(run));
+        ready.push(...await this.release(run));
       }
     }
-    // Over the memory allowed: the runs waiting longest go as they are.
+    // Over the room allowed: the runs waiting longest go as they are.
     for (const run of this.waiting.keys()) {
       if (this.heldCount <= this.maxHeldChunks) break;
-      ready.push(...this.release(run));
+      ready.push(...await this.release(run));
     }
     return ready;
   }
 
-  release(run) {
+  async release(run) {
     const chunks = [...this.waiting.get(run).values()];
     this.waiting.delete(run);
     this.heldCount -= chunks.length;
-    return chunks;
+    return this.shelf ? Promise.all(chunks.map(async ([endOffset, place]) => [endOffset, await this.shelf.take(place)])) : chunks;
   }
 
   /** Everything still waiting (at the end of a fill), as single chunks. */
-  flush() {
-    return [...this.waiting.keys()].flatMap((run) => this.release(run));
+  async flush() {
+    const ready = [];
+    for (const run of [...this.waiting.keys()]) ready.push(...await this.release(run));
+    return ready;
   }
 }

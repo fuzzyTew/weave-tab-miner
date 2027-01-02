@@ -154,7 +154,7 @@ export class ChunkFiller {
     if (this.collecting) {
       // Chunks still waiting for whole runs go now; in the fill's spread-out order that is most of
       // them, and can take minutes, so it is announced (onSaving({ chunks, bytes })) and timed.
-      const waiting = this.collecting.flush();
+      const waiting = await this.collecting.flush();
       const started = performance.now();
       this.onSaving({ chunks: waiting.length, bytes: waiting.length * ConsensusConstants.DATA_CHUNK_SIZE });
       await this.saveEntries(waiting);
@@ -222,7 +222,7 @@ export class ChunkFiller {
     const phases = { unpack: (unpackedAt - started) / 1000, check: (checkedAt - unpackedAt) / 1000, pack: (heldAt - checkedAt) / 1000 };
     this.onBatchHeld({ count: chunks.length, seconds: (heldAt - started) / 1000, phases });
     // With a runCollector, chunks wait until their run is whole, then save as one object.
-    await this.queueSave(this.collecting ? this.collecting.add(entries) : entries);
+    await this.queueSave(this.collecting ? await this.collecting.add(entries) : entries);
     if (waitForSave) await this.drainSaves();
   }
 
