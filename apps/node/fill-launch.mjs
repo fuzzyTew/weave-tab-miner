@@ -997,7 +997,8 @@ export class FillLauncherCommand {
 
   /** The hosts `options.hosts` names, set up from the options. */
   static hostsFor(options, env, model = null) {
-    if (options.hosts === 'vast') return new VastHosts({ client: new VastClient({ apiKey: env.VAST_API_KEY }), offerFilter: FillLauncherCommand.offerFilter(options), model, exploreOnly: options.explore, sharedCores: options.sharedCores });
+    // Disk for the system and the code (16 GB), plus the run buffer parked there (--run-buffer GiB, DiskChunkShelf).
+    if (options.hosts === 'vast') return new VastHosts({ client: new VastClient({ apiKey: env.VAST_API_KEY }), offerFilter: FillLauncherCommand.offerFilter(options), model, exploreOnly: options.explore, sharedCores: options.sharedCores, diskGb: 16 + Math.ceil(Number(options.runBuffer) * 1.08) });
     if (options.hosts === 'akash') return new AkashHosts({ path: join(tmpdir(), 'weave-fill-akash.yaml'), cpu: Number(options.minCores), maxUaktPerBlock: Number(options.akashMaxUaktPerBlock), writeFile });
     throw new Error(`unknown hosts ${options.hosts}: vast or akash`);
   }

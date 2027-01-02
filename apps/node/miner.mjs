@@ -4,7 +4,7 @@
 //                       [--partition 62] [--chunks 16] [--state ~/.weave-tab-miner] [--localnet <node URL>]
 //                       [--vdf server|local|replay] [--sample data/sample-block.json]
 //                       [--stub-randomx] [--test-ease 1000000000] [--aim-at-held]
-//                       [--store /path/to/folder | s3://bucket/prefix]... [--run-buffer GiB] [--medium nvme|hard-drive|usb-flash|disc-library]
+//                       [--store /path/to/folder | s3://bucket/prefix]... [--run-buffer GiB] [--run-buffer-place disk|memory] [--medium nvme|hard-drive|usb-flash|disc-library]
 //                       [--fill-only] [--fill-start 0.25 | --fill-slices 8 --fill-job <id>] [--log-times] [--fetch-concurrency auto|32] [--most-fetches 256] [--download-cap MB/s] [--progress-seconds 30] [--pack-threads auto|1.5x|4] [--entropy-cache auto|160] [--entropy-disk auto|0] [--native-entropy auto|off|<path>] [--packings-per-footprint auto|N] [--footprints-at-once auto|N] [--save-concurrency auto|N] [--pack-parts auto|N]
 //
 // --keyfile is an Arweave wallet (JWK JSON): it mines for the wallet's address and, with live
@@ -60,6 +60,7 @@ import { readFileSync } from 'node:fs';
 import { homedir, hostname } from 'node:os';
 import { HostMemory } from './host-memory.mjs';
 import { HostCpu } from './host-cpu.mjs';
+import { DiskChunkShelf } from './disk-chunk-shelf.mjs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Bytes } from '../../src/core/bytes.js';
@@ -109,7 +110,7 @@ class CommandLineOptions {
   /**
    * `--name value` pairs and bare `--flag`s, with defaults.
    */
-  static DEFAULTS = { partition: null, chunks: '8', vdf: 'server', sample: null, testEase: '1', aimAtHeld: false, stubRandomx: false, address: null, keyfile: null, localnet: null, readBudget: null, state: join(homedir(), '.weave-tab-miner'), store: [], medium: null, runBuffer: '0', fillOnly: false, fillStart: null, fillSlices: null, fetchConcurrency: null, downloadCap: null, fillJob: null, logTimes: false, progressSeconds: '30', packThreads: 'auto', mostFetches: '256', entropyCache: 'auto', entropyDisk: 'auto', nativeEntropy: 'auto', packingsPerFootprint: 'auto', footprintsAtOnce: 'auto', saveConcurrency: 'auto', packParts: 'auto' };
+  static DEFAULTS = { partition: null, chunks: '8', vdf: 'server', sample: null, testEase: '1', aimAtHeld: false, stubRandomx: false, address: null, keyfile: null, localnet: null, readBudget: null, state: join(homedir(), '.weave-tab-miner'), store: [], medium: null, runBuffer: '0', runBufferPlace: 'disk', fillOnly: false, fillStart: null, fillSlices: null, fetchConcurrency: null, downloadCap: null, fillJob: null, logTimes: false, progressSeconds: '30', packThreads: 'auto', mostFetches: '256', entropyCache: 'auto', entropyDisk: 'auto', nativeEntropy: 'auto', packingsPerFootprint: 'auto', footprintsAtOnce: 'auto', saveConcurrency: 'auto', packParts: 'auto' };
 
   static parse(argv) {
     const options = CommandLine.parse(argv, CommandLineOptions.DEFAULTS);
@@ -120,16 +121,22 @@ class CommandLineOptions {
 
 class ServerMiner {
   /**
-   * With --run-buffer GiB (and a bucket among the stores), chunks wait in memory until their
-   * run is whole, so each run is written as one object (RunCollector); 0, the default, saves
-   * each batch as it is packed. A whole partition's runs need 16 GiB; less still makes runs,
+   * With --run-buffer GiB (and a bucket among the stores), chunks wait until their run is
+   * whole, so each run is written as one object (RunCollector); 0, the default, saves each
+   * batch as it is packed. A whole partition's runs need 16 GiB; less still makes runs,
    * letting the longest-waiting ones go as single chunks (bucket-compact joins them later).
+   * --run-buffer-place disk (the default) parks the waiting chunks on the machine's disk
+   * (DiskChunkShelf, under --state) and keeps only their places in memory, so rented machines
+   * with 8–16 GB of memory still write whole runs; memory keeps them in memory.
    */
-  runCollector() {
+  async runCollector() {
     const gibibytes = Number(this.options.runBuffer);
     const bucket = this.store?.places.find((place) => place.kind === 's3');
     if (!(gibibytes > 0) || !bucket) return null;
-    return new RunCollector({ runBuckets: bucket.store.runBuckets, maxHeldChunks: Math.floor(gibibytes * 2 ** 30 / ConsensusConstants.DATA_CHUNK_SIZE) });
+    if (!['disk', 'memory'].includes(this.options.runBufferPlace)) throw new Error(`--run-buffer-place is disk or memory, not ${this.options.runBufferPlace}`);
+    const shelf = this.options.runBufferPlace === 'disk' ? await DiskChunkShelf.open({ directory: join(this.options.state, 'run-buffer') }) : null;
+    this.runShelf = shelf;
+    return new RunCollector({ runBuckets: bucket.store.runBuckets, maxHeldChunks: Math.floor(gibibytes * 2 ** 30 / ConsensusConstants.DATA_CHUNK_SIZE), shelf });
   }
 
   /** The command's entry point: parses `argv`, runs, and reports an error as the exit code. */
@@ -381,7 +388,7 @@ class ServerMiner {
         if (!saved && this.store.capError) throw this.store.capError;
         return saved;
       } : undefined,
-      runCollector: this.runCollector(),
+      runCollector: await this.runCollector(),
       onPackProgress: (done, total) => process.stdout.write(`\rpacking: entropy ${done}/${total}`),
       onProofsUnplaced: (error) => console.log(`checking chunks' proofs against themselves only, not their blocks: ${error.message}`),
       onSkip: (weaveByte, error) => {
@@ -441,7 +448,7 @@ class ServerMiner {
     // Packs still taking parts complete now, so their chunks are readable before the fill reports them.
     await this.store?.flush();
     await this.weaveHoles?.save().catch((error) => console.error(`warn: holes not saved: ${error.message}`));
-    this.fillSummary = { instance: process.env.CONTAINER_ID ?? null, chunks: held, steadyChunksPerSecond: this.lastHeld && this.lastHeld.at > this.firstHeld.at ? (this.lastHeld.chunks - this.firstHeld.chunks) / ((this.lastHeld.at - this.firstHeld.at) / 1000) : null, seconds: (performance.now() - started) / 1000, packSeconds: this.packSeconds ?? 0, packPhases: this.packPhases ?? null, footprintsAtOnce: this.footprintsAtOnce ?? null, packingsPerFootprint: this.gateway.packingAffinity.addressesPerFootprint, randomFraction, partition: this.partitionNumber, code: process.env.WEAVE_CODE_REVISION ?? null, packThreads: this.randomxHost?.parallelism ?? null, packThreadTuning: this.packThreadTuning ?? null, packer: this.randomxHost?.host?.mode ? `native, ${this.randomxHost.host.mode}` : 'WebAssembly', peakFetchBytesPerSecond: this.peakFetchBytesPerSecond ?? null, machine: NodeRandomxPool.machineSummary(), fetchConcurrency: `${fetchConcurrency}, ended at ${this.fetchPacer.concurrency}`, saveConcurrency: this.saveConcurrency ?? null, fetchPacing: this.fetchPacer.fixed ? null : this.fetchPacer.history.map(({ concurrency, servedPerSecond, crowded }) => `${concurrency}${crowded ? '!' : ''}:${servedPerSecond ?? '-'}`).join(' '), fetchWaits: this.fetchWaits?.() ?? null, sources: this.gateway.chunkSources.summary(), entropies: this.entropySummary?.() ?? null };
+    this.fillSummary = { instance: process.env.CONTAINER_ID ?? null, chunks: held, steadyChunksPerSecond: this.lastHeld && this.lastHeld.at > this.firstHeld.at ? (this.lastHeld.chunks - this.firstHeld.chunks) / ((this.lastHeld.at - this.firstHeld.at) / 1000) : null, seconds: (performance.now() - started) / 1000, packSeconds: this.packSeconds ?? 0, packPhases: this.packPhases ?? null, footprintsAtOnce: this.footprintsAtOnce ?? null, packingsPerFootprint: this.gateway.packingAffinity.addressesPerFootprint, randomFraction, partition: this.partitionNumber, code: process.env.WEAVE_CODE_REVISION ?? null, packThreads: this.randomxHost?.parallelism ?? null, packThreadTuning: this.packThreadTuning ?? null, runBufferMostParked: this.runShelf?.mostParked ?? null, packer: this.randomxHost?.host?.mode ? `native, ${this.randomxHost.host.mode}` : 'WebAssembly', peakFetchBytesPerSecond: this.peakFetchBytesPerSecond ?? null, machine: NodeRandomxPool.machineSummary(), fetchConcurrency: `${fetchConcurrency}, ended at ${this.fetchPacer.concurrency}`, saveConcurrency: this.saveConcurrency ?? null, fetchPacing: this.fetchPacer.fixed ? null : this.fetchPacer.history.map(({ concurrency, servedPerSecond, crowded }) => `${concurrency}${crowded ? '!' : ''}:${servedPerSecond ?? '-'}`).join(' '), fetchWaits: this.fetchWaits?.() ?? null, sources: this.gateway.chunkSources.summary(), entropies: this.entropySummary?.() ?? null };
   }
 
   /**
